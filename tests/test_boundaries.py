@@ -27,7 +27,7 @@ TRADING = {
 }
 #: The tables that say what trading may do and what it has done.
 KEPT = {"controls", "intents", "risk_days", "risk_state", "strategies"}
-#: Ways to get hold of code that no import shows.
+#: Ways to get hold of code that no import shows. `desk mode demo` can be started like any other program.
 BY_NAME = {
     "__import__",
     "eval",
@@ -37,6 +37,7 @@ BY_NAME = {
     "importlib.machinery",
     "importlib.util",
     "runpy",
+    "subprocess",
 }
 #: The switches by which something may trade that did not before.
 OPENING = {"release", "set_experiments", "set_mode"}
@@ -124,7 +125,8 @@ def changed(tree: ast.AST) -> set[str]:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             found.update(CHANGE.findall(node.value))
         elif isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == "insert":
-            found.update(a.value for a in node.args if isinstance(a, ast.Constant))
+            given = (*node.args, *(k.value for k in node.keywords))
+            found.update(a.value for a in given if isinstance(a, ast.Constant))
     return found
 
 
@@ -203,13 +205,19 @@ def test_past_the_switches_language_models_set_nothing_and_the_panel_only_stops(
     assert {text for module in hands for text in settings(TREES[module])} == may
 
 
+def test_past_the_switches_nobody_moves_one_but_to_stop():
+    others = [tree for module, tree in TREES.items() if module != "desk.switches"]
+    found = {text for tree in others for text in settings(tree)}
+    assert {text for text in found if re.search("'(mode|kill|experiments)'", text)} == {"'kill', 'on'"}
+
+
 def test_language_models_cannot_touch_a_switch():
     ai = [tree for module, tree in TREES.items() if module.startswith("desk.ai")]
     assert {name for tree in ai for name in taken(tree, "desk.switches")} == {"mode"}
 
 
-def test_modules_are_loaded_by_name_only_where_the_processes_start():
-    assert [module for module, tree in TREES.items() if by_name(tree)] == ["desk.cli"]
+def test_code_is_loaded_by_name_and_programs_are_started_only_where_the_processes_start():
+    assert {module for module, tree in TREES.items() if by_name(tree)} == {"desk.cli", "desk.supervisor"}
 
 
 def test_the_time_comes_from_the_clock_of_the_desk():
@@ -263,6 +271,7 @@ def test_an_import_is_found_wherever_it_stands(code):
         "from importlib.util import find_spec",
         "from runpy import run_module",
         "exec('import desk.broker')",
+        "import subprocess\nsubprocess.run(['desk', 'mode', 'demo'])",
     ],
 )
 def test_a_module_that_is_loaded_by_name_is_found(code):
@@ -326,6 +335,7 @@ def test_a_control_that_is_set_past_the_switches_is_found(code, found):
         ("con.execute(f'DELETE FROM intents WHERE id = {name}')", {"intents"}),
         ("insert(con, 'strategies', row)", {"strategies"}),
         ("ctx.db.insert('risk_days', row)", {"risk_days"}),
+        ("db.insert(table='controls', row=row)", {"controls"}),
         ("db.query('SELECT value FROM controls')", set()),
     ],
 )
