@@ -3,7 +3,7 @@
 function New-UsedComputer([hashtable] $Changes = @{}) {
     New-InstalledComputer $Changes
     foreach ($name in '.env', 'data/bars/XAUUSD.parquet', 'var/backup/desk.db') { New-EmptyFile (Join-Path $FakeWorld.Root $name) }
-    New-EmptyFile (Join-Path $FakeWorld.Home '.local\bin\desk.cmd')
+    New-EmptyFile (Join-Path $FakeWorld.Home '.local\bin\desk.exe')
 }
 
 Test 'the program is removed and the property of the owner stays' {
@@ -13,12 +13,13 @@ Test 'the program is removed and the property of the owner stays' {
     Confirm-Order '^Disable-ScheduledTask', '^Stop-ScheduledTask', '^Stop-Process', '^Unregister-ScheduledTask Desk$'
     Confirm-True ($null -eq $FakeWorld.Task) 'the task is gone'
     Confirm-True (-not (Test-Path -LiteralPath (Join-Path $FakeWorld.Root '.venv'))) 'the libraries are gone'
-    Confirm-True (-not (Test-Path -LiteralPath (Join-Path $FakeWorld.Home '.local\bin\desk.cmd'))) 'the command is gone'
+    Confirm-True (-not (Test-Path -LiteralPath (Join-Path $FakeWorld.Home '.local\bin\desk.exe'))) 'the command is gone'
     foreach ($name in '.env', 'config/desk.toml', 'data/bars/XAUUSD.parquet', 'var/desk.db', 'var/backup/desk.db') {
         Confirm-True (Test-Path -LiteralPath (Join-Path $FakeWorld.Root $name)) "$name stays"
     }
     Confirm-True (Test-Path -LiteralPath $FakeWorld.Uv) 'uv may serve other programs'
     Confirm-Text $run.Text ([regex]::Escape((Join-Path $FakeWorld.Root 'var')))
+    Confirm-Text $run.Text 'uv'  # nobody is told that nothing else is left
 }
 
 Test 'removing twice is no error' {

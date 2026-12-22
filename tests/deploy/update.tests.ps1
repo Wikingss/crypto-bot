@@ -18,7 +18,8 @@ function Publish-Version([string] $Name, [int] $InstallExit = 0, [scriptblock] $
     <# The lead commits and pushes a version of the desk. #>
     $lead = Join-Path $FakeWorld.Home 'lead'
     $installer = '[CmdletBinding(SupportsShouldProcess)] param([switch] $Stop, [switch] $NoStart, [switch] $Force)', (
-        "`$FakeCalls.Add(`"install $Name stop=`$Stop nostart=`$NoStart force=`$Force whatif=`$WhatIfPreference`")"),
+        "`$call = `"install $Name stop=`$Stop nostart=`$NoStart force=`$Force whatif=`$WhatIfPreference`"; `$FakeCalls.Add(`$call)"),
+    'Set-ExitCode $call',
     "if (`$Stop) { if (`$FakeWorld.Open -eq '0' -or `$Force) { exit 0 } else { exit 1 } }",
     "exit $InstallExit"
     Set-Content -LiteralPath (Join-Path $lead 'deploy\windows\install.ps1') -Value $installer
@@ -105,7 +106,20 @@ Test 'a version that cannot be installed is taken back' {
     Confirm-Order '^install v1 stop=True', '^install v2 stop=False', '^install v1 stop=False nostart=False force=True'
 }
 
-Test 'when even the way back fails, the owner hears that the desk is off' {
+Test 'an update that is interrupted is taken back like one that failed' {
+    foreach ($wasOff in $false, $true) {
+        New-ClonedComputer $(if ($wasOff) { @{ Task = [pscustomobject]@{ State = 'Disabled' } } } else { @{} })
+        $settings = Get-Setting
+        Publish-Version v2 0 { Edit-Setting 'positions = 4' 'positions = 3' (Get-Location).Path }
+        $text = Stop-ScriptAt '^install v2 stop=False' update.ps1
+        Confirm-Order '^install v1 stop=True', '^install v2 stop=False', "^install v1 stop=False nostart=$wasOff force=True"
+        Confirm-Equal 'v1' (Get-Version)
+        Confirm-Equal $settings (Get-Setting) 'settings'
+        Confirm-Text $text 'Zostala poprzednia wersja'
+    }
+}
+
+Test 'when even the way back fails, the owner hears that he needs help' {
     New-ClonedComputer
     Publish-Version v2 0 { Edit-Setting 'login = 0 ' 'login = 1 ' (Get-Location).Path }
     # the old installer fails as well
@@ -113,7 +127,7 @@ Test 'when even the way back fails, the owner hears that the desk is off' {
     Set-Content -LiteralPath $old -Value ((Get-Content -Raw -LiteralPath $old) -replace 'exit 0\s*$', 'exit 1')
     $run = Invoke-Script update.ps1
     Confirm-Equal 1 $run.Code
-    Confirm-Text $run.Text 'BLAD[\s\S]*System jest wylaczony'
+    Confirm-Text $run.Text 'BLAD[\s\S]*potrzebna jest pomoc'
 
     # and a git that cannot put the files back, because something holds its lock since the installation
     New-ClonedComputer
@@ -124,7 +138,7 @@ Test 'when even the way back fails, the owner hears that the desk is off' {
     }
     $run = Invoke-Script update.ps1
     Confirm-Equal 1 $run.Code
-    Confirm-Text $run.Text 'BLAD[\s\S]*system jest wylaczony'
+    Confirm-Text $run.Text 'BLAD[\s\S]*system moze nie dzialac'
 }
 
 Test 'whatever may fail is tried before the desk is stopped' {
@@ -241,6 +255,14 @@ Test 'a rehearsal of an update changes nothing' {
     Confirm-Equal $settings (Get-Setting) 'settings'
     Confirm-NotCalled 'whatif=False|^python'
     Confirm-True ($run.Text -notmatch 'GOTOWE') 'no success is announced'
+
+    # nor does a rehearsal that fails, on its way back
+    $installer = Join-Path $FakeWorld.Root 'deploy\windows\install.ps1'
+    Set-Content -LiteralPath $installer -Value ((Get-Content -Raw -LiteralPath $installer) -replace 'exit 0\s*$', 'exit 1')
+    Confirm-Equal 1 (Invoke-Script update.ps1 @{ WhatIf = $true }).Code
+    Confirm-Equal 'v1' (Get-Version)
+    Confirm-Text (Get-Content -Raw -LiteralPath $installer) 'exit 1\s*$'
+    Confirm-NotCalled 'whatif=False|^python'
 }
 
 Test 'a branch that disappeared from the server is not taken for the newest version' {

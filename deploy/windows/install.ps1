@@ -53,8 +53,9 @@ function Invoke-Program {
     if (-not $PSCmdlet.ShouldProcess("$Arguments", $name)) { return }
     $ErrorActionPreference = 'Continue'  # otherwise 5.1 may take the first line on stderr for a failure
     $said = ''
-    if ($ShowOutput) { & $Program @Arguments } else { $said = & $Program @Arguments 2>&1 | Out-String }
-    if ($LASTEXITCODE -notin $Accept) { throw "$name zakonczyl sie bledem $LASTEXITCODE. $said" }
+    if ($ShowOutput) { & $Program @Arguments }
+    else { $said = (& $Program @Arguments 2>&1 | ForEach-Object { "$_" }) -join "`n" }  # without the frame of an error
+    if ($LASTEXITCODE -notin $Accept) { throw "$name zakonczyl sie bledem $LASTEXITCODE.`n$said" }
 }
 # ---
 
@@ -97,16 +98,8 @@ print(connection.execute(unfinished).fetchone()[0])
 '@ | & $python - $config
 }
 
-Write-Step 'Sprawdzam komputer'
-if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
-    throw 'Potrzebny jest 64-bitowy Windows na procesorze Intel lub AMD i zwykly (nie 32-bitowy) PowerShell.'
-}
-if ($root -match '^\\\\|OneDrive') {
-    throw "Projekt lezy w $root. Baza danych nie moze lezec w OneDrive ani na dysku sieciowym. Przenies projekt, np. do C:\desk."
-}
-Write-Host "Projekt: $root`nUzytkownik: $user"
-
-if (-not $Force -and (Test-Path -LiteralPath $python)) {
+function Assert-NothingOpen {
+    if (-not (Test-Path -LiteralPath $python)) { return }  # not installed yet
     $open = Get-OpenPositionCount
     if ($LASTEXITCODE -ne 0) {
         throw 'Nie umiem sprawdzic, czy system ma otwarte pozycje. Popraw blad wypisany wyzej albo dodaj -Force.'
@@ -117,12 +110,68 @@ if (-not $Force -and (Test-Path -LiteralPath $python)) {
     }
 }
 
+function Test-Desk {
+    <# Can this version work with these settings at all? If not, the reason is on the screen. #>
+    $ErrorActionPreference = 'Continue'
+    @'
+import sys
+from importlib import import_module
+from desk.cli import PROCESSES, main
+
+for module in ("desk.doctor", "desk.supervisor", *(module for _, module in PROCESSES.values())):
+    import_module(module)
+sys.exit(main(["--config", sys.argv[1], "status"]))
+'@ | & $python - $config | Out-Null
+    $LASTEXITCODE -eq 0
+}
+
+function Get-SilentPart([long] $Since) {
+    <# Waits for a sign of life from every process of the desk. Returns the names of those that gave none. #>
+    $ErrorActionPreference = 'Continue'
+    @'
+import sys, time
+from datetime import UTC, datetime
+from pathlib import Path
+from desk.board import beats
+from desk.config import load
+from desk.reports import LABELS
+from desk.store.db import Database
+
+since, patience = datetime.fromtimestamp(int(sys.argv[2]), UTC), time.monotonic() + int(sys.argv[3])
+with Database(load(Path(sys.argv[1])).state_dir / "desk.db") as db:
+    while True:
+        last = beats(db)
+        silent = [label for name, label in LABELS.items() if name not in last or last[name].time < since]
+        if not silent or time.monotonic() > patience:
+            break
+        time.sleep(2)
+print(", ".join(silent))
+'@ | & $python - $config $Since 180
+}
+
+Write-Step 'Sprawdzam komputer'
+if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
+    throw 'Potrzebny jest 64-bitowy Windows na procesorze Intel lub AMD i zwykly (nie 32-bitowy) PowerShell.'
+}
+$elsewhere = Get-CimInstance -ClassName Win32_LogicalDisk -Filter 'DriveType=4' | Where-Object {
+    $root.StartsWith($_.DeviceID, [StringComparison]::OrdinalIgnoreCase)  # a letter that belongs to another computer
+}
+if ($elsewhere -or $root -match '^\\\\|OneDrive') {
+    throw "Projekt lezy w $root. Baza danych nie moze lezec w OneDrive ani na dysku sieciowym. Przenies projekt, np. do C:\desk."
+}
+Write-Host "Projekt: $root`nUzytkownik: $user"
+# the built-in Administrator (-500) has these rights in every window, other users only in one opened for that
+$elevated = (whoami.exe /groups /fo csv /nh) -match 'S-1-16-12288' -and (whoami.exe /user /fo csv /nh) -notmatch '-500"$'
+
+if (-not $Force) { Assert-NothingOpen }
+
 $task = Get-ScheduledTask -TaskName Desk -ErrorAction SilentlyContinue
-$wasOn = $task -and $task.State -ne 'Disabled'
+$owed = $false  # a desk that was on has been stopped and is not back yet
 
 try {
     Write-Step 'Zatrzymuje system, jesli dziala'
     if ($task -and $PSCmdlet.ShouldProcess('Desk', 'Disable-ScheduledTask, Stop-ScheduledTask')) {
+        $owed = $task.State -ne 'Disabled'
         Disable-ScheduledTask -TaskName Desk | Out-Null  # or the scheduler starts it again within minutes
         Stop-ScheduledTask -TaskName Desk
     }
@@ -135,8 +184,11 @@ try {
             $running = @(Get-DeskProcess)
         }
     }
+    if (-not $Force) { Assert-NothingOpen }  # once more: it may have sent an order since the first question
+    $stopped = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 
     if ($Stop) {
+        $owed = $false
         if (-not $WhatIfPreference) {
             Write-Host "`nSystem jest wylaczony. Wlaczysz go, uruchamiajac install.ps1 bez -Stop." -ForegroundColor Green
         }
@@ -162,16 +214,32 @@ try {
     }
 
     Write-Step 'Python 3.13 i biblioteki (za pierwszym razem kilka minut)'
-    Invoke-Program $uv @('sync', '--directory', $root, '--frozen', '--no-dev', '--managed-python') -ShowOutput
+    $sync = 'sync', '--directory', $root, '--frozen', '--no-dev', '--managed-python'
+    try { Invoke-Program $uv $sync -ShowOutput }
+    catch {
+        # uv asks the internet even for the way back to a version whose every file is still here
+        Write-Host 'Nie udalo sie. Probuje bez internetu, z tego, co juz jest na tym komputerze.' -ForegroundColor Yellow
+        Invoke-Program $uv ($sync + '--offline') -ShowOutput
+    }
+
+    # here and not by the doctor, who ends with 1 also when only MetaTrader is missing
+    Write-Step 'Sprawdzam, czy ta wersja dziala z tymi ustawieniami'
+    if (-not $WhatIfPreference -and -not (Test-Desk)) {
+        throw 'System w tej wersji i z tymi ustawieniami nie daje sie uruchomic. Przyczyna jest wypisana wyzej.'
+    }
 
     Write-Step 'Plik .env na klucze, do odczytu tylko dla tego uzytkownika'
     $secrets = Join-Path $root '.env'
     if (-not (Test-Path -LiteralPath $secrets)) { Copy-Item -LiteralPath "$secrets.example" -Destination $secrets }
+    Invoke-Program icacls.exe @($secrets, '/reset', '/q')  # or those keep their rights who once got them by name
     Invoke-Program icacls.exe @($secrets, '/inheritance:r', '/grant:r', "${user}:F", '/q')
 
     Write-Step 'Polecenie desk'
-    $command = "`"$python`" -m desk --config `"$config`""
-    Set-Content -LiteralPath (Join-Path $bin 'desk.cmd') -Encoding Oem -Value '@echo off', "$command %*"
+    if ($PSCmdlet.ShouldProcess($bin, 'Copy-Item desk.exe')) {
+        # this launcher knows the full path of its Python. A .cmd file is read in the code page of the computer, and
+        # that of an English Windows lacks Polish letters
+        Copy-Item -LiteralPath (Join-Path $root '.venv\Scripts\desk.exe') -Destination (Join-Path $bin 'desk.exe') -Force
+    }
     Invoke-Program $uv @('tool', 'update-shell')
 
     Write-Step 'Zadanie Desk w Harmonogramie zadan'
@@ -206,24 +274,40 @@ try {
     Write-Step 'Sprawdzenie calosci (desk doctor, do 2 minut)'
     Invoke-Program $python @('-m', 'desk', '--config', $config, 'doctor') -ShowOutput -Accept 0, 1
     $healthy = $WhatIfPreference -or $LASTEXITCODE -eq 0
-}
-catch {
-    if ($wasOn) {
-        Write-Host "`nCos poszlo nie tak. Wlaczam z powrotem to, co dzialalo." -ForegroundColor Yellow
-        Enable-ScheduledTask -TaskName Desk -ErrorAction Continue | Out-Null
-        Start-ScheduledTask -TaskName Desk -ErrorAction Continue
-    }
-    throw
-}
 
-if (-not $NoStart -and $PSCmdlet.ShouldProcess('Desk', 'Start-ScheduledTask')) {
-    Write-Step 'Wlaczam system i czekam, czy dziala dalej'
-    Start-ScheduledTask -TaskName Desk
-    Start-Sleep -Seconds 10
-    if ((Get-ScheduledTask -TaskName Desk).State -ne 'Running') {
-        throw ("System nie dziala (kod $((Get-ScheduledTaskInfo -TaskName Desk).LastTaskResult)). " +
-            'Otworz nowe okno PowerShell i wpisz: desk up. Wypisze przyczyne. ' +
-            'Bez pulpitu Windows (np. przez SSH) system rusza dopiero po zalogowaniu na pulpit.')
+    if (-not $NoStart -and $PSCmdlet.ShouldProcess('Desk', 'Start-ScheduledTask')) {
+        Write-Step 'Wlaczam system i czekam, az odezwie sie kazda jego czesc (do 3 minut)'
+        # after a long check its second trigger may have been faster
+        if ((Get-ScheduledTask -TaskName Desk).State -ne 'Running') { Start-ScheduledTask -TaskName Desk }
+        $owed = $false
+        Start-Sleep -Seconds 10
+        if ((Get-ScheduledTask -TaskName Desk).State -ne 'Running') {
+            throw ("System nie dziala (kod $((Get-ScheduledTaskInfo -TaskName Desk).LastTaskResult)). " +
+                'Otworz nowe okno PowerShell i wpisz: desk up. Wypisze przyczyne. ' +
+                'Bez pulpitu Windows (np. przez SSH) system rusza dopiero po zalogowaniu na pulpit.')
+        }
+        $silent = Get-SilentPart $stopped
+        if ($LASTEXITCODE -ne 0) { throw 'System jest wlaczony, ale nie umiem sprawdzic, czy pracuje. Przyczyna jest wypisana wyzej.' }
+        if ($silent) {
+            throw "System jest wlaczony, ale nie pracuje caly. Nie odezwaly sie: $silent. Przyczyna jest w plikach w var\logs."
+        }
+    }
+    $owed = $false
+}
+finally {
+    # not "catch", which does not run after Ctrl+C. Deeds before words, because the first word may end such a block
+    if ($owed) {
+        try {
+            Enable-ScheduledTask -TaskName Desk | Out-Null
+            Start-ScheduledTask -TaskName Desk
+            Write-Host "`nNie udalo sie. System jest znowu wlaczony, tak jak przedtem." -ForegroundColor Yellow
+        }
+        catch {
+            if (Get-ScheduledTask -TaskName Desk -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Running' }) {
+                Write-Host "`nSystem dziala dalej, tak jak przedtem." -ForegroundColor Yellow  # it could not even be switched off
+            }
+            else { Write-Host "`nSystem jest wylaczony i nie daje sie wlaczyc z powrotem: $($_.Exception.Message)" -ForegroundColor Red }
+        }
     }
 }
 if ($WhatIfPreference) { exit 0 }
@@ -234,6 +318,10 @@ else { Write-Host "`nGOTOWE. System dziala i sam wystartuje po kazdym zalogowani
 if (-not $healthy) {
     Write-Host ("Lista powyzej pokazuje, czego jeszcze brakuje. Przed pierwszym logowaniem w MetaTrader 5 to normalne: " +
         "system czeka i niczego nie wysyla.`nPo poprawkach otworz nowe okno PowerShell i wpisz: desk doctor") -ForegroundColor Yellow
+}
+if ($elevated) {
+    Write-Host ('UWAGA: to okno ma prawa administratora, a system pracuje bez nich. Jesli sprawdzenie otworzylo MetaTrader 5, zamknij go: ' +
+        'system nie polaczy sie z programem otwartym stad, otworzy go sobie sam.') -ForegroundColor Yellow
 }
 Write-Host 'Po kazdej zmianie w .env albo config\desk.toml uruchom ten skrypt jeszcze raz.'
 exit 0

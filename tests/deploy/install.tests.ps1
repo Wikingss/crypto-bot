@@ -74,7 +74,11 @@ Test 'the file for secrets is made from the example and closed for everybody els
     Invoke-Script install.ps1 | Out-Null
     $file = Join-Path $FakeWorld.Root '.env'
     Confirm-Equal (Get-Content -LiteralPath "$file.example") (Get-Content -LiteralPath $file)
-    Confirm-Called ('^icacls ' + [regex]::Escape($file) + ' /inheritance:r /grant:r .*' + [regex]::Escape([Environment]::UserName) + ':F /q$')
+    $name = [regex]::Escape($file)
+    Confirm-Order @(
+        "^icacls $name /reset /q$"  # the next line takes back only what is inherited, not what somebody was given by name
+        "^icacls $name /inheritance:r /grant:r .*$([regex]::Escape([Environment]::UserName)):F /q$"
+    )
 }
 
 Test 'secrets that are already there stay, and are closed again' {
@@ -155,6 +159,21 @@ Test 'open positions are not left alone' {
     Confirm-NotCalled '.'
 }
 
+Test 'an order sent in the last second before the stop is not left alone' {
+    foreach ($stop in $false, $true) {
+        New-InstalledComputer @{ Open = '0', '1' }
+        if ($stop) { $FakeWorld.Processes = @() }  # Windows has ended them together with the task
+        $run = Invoke-Script install.ps1 @{ Stop = $stop }
+        Confirm-Equal 1 $run.Code
+        Confirm-Text $run.Text '-Force'
+        Confirm-Equal 'Running' $FakeWorld.Task.State 'the desk looks after it again'
+        Confirm-NotCalled '^uv sync'
+
+        New-InstalledComputer @{ Open = '0', '1' }
+        Confirm-Equal 0 (Invoke-Script install.ps1 @{ Stop = $stop; Force = $true }).Code 'the owner insists'
+    }
+}
+
 Test 'an unreadable database is treated like an open position' {
     New-InstalledComputer @{ Open = 'broken' }
     $run = Invoke-Script install.ps1
@@ -179,12 +198,40 @@ Test 'a failed installation brings back the desk that was running' {
     Confirm-Order '^uv sync', '^Enable-ScheduledTask', '^Start-ScheduledTask'
     Confirm-Equal 'Running' $FakeWorld.Task.State
     Confirm-NotCalled '^Register-'
+
+    New-InstalledComputer @{ SyncExit = 2; Failing = @('Start-ScheduledTask') }
+    $run = Invoke-Script install.ps1
+    Confirm-Equal 1 $run.Code
+    Confirm-Text $run.Text 'wylaczony i nie daje sie wlaczyc'
+    Confirm-True ($run.Text -notmatch 'znowu wlaczony') 'no false comfort'
+}
+
+Test 'Ctrl+C in the middle brings back the desk that was running, and only that one' {
+    foreach ($call in '^uv sync', '^python .* doctor$') {
+        New-InstalledComputer
+        Confirm-Text (Stop-ScriptAt $call install.ps1) 'znowu wlaczony'
+        Confirm-Equal 'Running' $FakeWorld.Task.State "the task after Ctrl+C at $call"
+    }
+    New-InstalledComputer @{ Task = [pscustomobject]@{ State = 'Disabled' } }
+    Stop-ScriptAt '^uv sync' install.ps1 | Out-Null
+    Confirm-Equal 'Disabled' $FakeWorld.Task.State 'a desk that was off'
+}
+
+Test 'without the internet it is enough to have everything on this computer' {
+    New-InstalledComputer @{ Internet = $false }
+    $run = Invoke-Script install.ps1
+    Confirm-Equal 0 $run.Code $run.Text
+    Confirm-Order '^uv sync .*--frozen --no-dev --managed-python$', '^uv sync .*--frozen --no-dev --managed-python --offline$', '^Register-'
+
+    New-InstalledComputer
+    Invoke-Script install.ps1 | Out-Null
+    Confirm-NotCalled '--offline'
 }
 
 Test 'a failed installation leaves a desk off that was off' {
     New-InstalledComputer @{ SyncExit = 2; Task = [pscustomobject]@{ State = 'Disabled' } }
     Confirm-Equal 1 (Invoke-Script install.ps1).Code
-    Confirm-NotCalled '^(Enable|Start)-'
+    Confirm-NotCalled '^(Enable|Start)-ScheduledTask'
 }
 
 Test 'problems found by the doctor are not a failed installation' {
@@ -207,9 +254,30 @@ Test 'a doctor that cannot run is a failed installation' {
     }
 }
 
-Test 'a program that writes to stderr has not failed' {
+Test 'a desk that cannot even start is a failed installation, and everything stays as it was' {
+    foreach ($without in $false, $true) {
+        New-InstalledComputer @{ Starts = $false }
+        $run = Invoke-Script install.ps1 @{ NoStart = $without }
+        Confirm-Equal 1 $run.Code "without a start: $without"
+        Confirm-Text $run.Text 'nie daje sie uruchomic'
+        Confirm-NotCalled '^icacls|^uv tool|^Register-|doctor$'
+        Confirm-Equal 'Running' $FakeWorld.Task.State 'the desk that was running'
+    }
+    New-InstalledComputer
+    $run = Invoke-Script install.ps1
+    Confirm-Order '^uv sync', '^does it start$', '^Register-', '^python .* doctor$'
+    Confirm-True ($run.Text -notmatch 'Stan z') 'its answer is not for the owner'
+}
+
+Test 'a program that writes to stderr has not failed, and what it says is easy to read' {
     New-InstalledComputer @{ Chatty = $true }
     Confirm-Equal 0 (Invoke-Script install.ps1).Code
+
+    New-InstalledComputer @{ Chatty = $true; Failing = @('^icacls') }
+    $run = Invoke-Script install.ps1
+    Confirm-Equal 1 $run.Code
+    Confirm-Text $run.Text '(?m)^stderr of icacls '  # a line of its own, without the frame that PowerShell draws around errors
+    Confirm-True ($run.Text -notmatch 'Write-Error|CategoryInfo') 'no noise'
 }
 
 Test 'a desk that ends right after its start is reported' {
@@ -217,16 +285,51 @@ Test 'a desk that ends right after its start is reported' {
     $run = Invoke-Script install.ps1
     Confirm-Equal 1 $run.Code
     Confirm-Text $run.Text 'desk up'
-    Confirm-True ($run.Text -notmatch 'GOTOWE') 'no success is announced'
+    Confirm-True ($run.Text -notmatch 'GOTOWE|znowu wlaczony') 'no success is announced'
 }
 
-Test 'the command desk works in any directory' {
+Test 'every part of the desk has to report after the start' {
+    New-InstalledComputer
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    Confirm-Equal 0 (Invoke-Script install.ps1).Code
+    # a desk that dies at once needs some seconds for it
+    Confirm-Order '^Stop-Process', '^Start-ScheduledTask', '^Start-Sleep 10$', '^signs of life since \d+$'
+    $since = [long] (@($FakeCalls -match '^signs of life')[0] -replace '\D')
+    Confirm-True ($since -ge $now -and $since -le $now + 60) 'signs from before the stop do not count'
+
+    foreach ($case in @('handel, panel', 'Nie odezwaly sie: handel, panel'), @('broken', 'nie umiem sprawdzic, czy pracuje')) {
+        New-InstalledComputer @{ Silent = $case[0] }
+        $run = Invoke-Script install.ps1
+        Confirm-Equal 1 $run.Code
+        Confirm-Text $run.Text $case[1]
+        Confirm-True ($run.Text -notmatch 'GOTOWE|znowu wlaczony') 'no success is announced'
+        Confirm-Equal 'Running' $FakeWorld.Task.State 'the rest goes on'
+    }
+}
+
+Test 'a desk that its second trigger has started meanwhile is not started twice' {
+    New-InstalledComputer @{ StartsMeanwhile = $true }
+    $run = Invoke-Script install.ps1
+    Confirm-Equal 0 $run.Code $run.Text
+    Confirm-Text $run.Text 'GOTOWE'
+}
+
+Test 'the command desk works in any directory and with any letters in the path' {
     New-InstalledComputer
     Invoke-Script install.ps1 | Out-Null
-    $shim = Get-Content -LiteralPath (Join-Path $FakeWorld.Home '.local\bin\desk.cmd')
-    $config = Join-Path $FakeWorld.Root 'config\desk.toml'
-    Confirm-Equal @('@echo off', "`"$($FakeWorld.Python)`" -m desk --config `"$config`" %*") $shim
+    # not a .cmd file: it would have to be written in a code page, and that of an English Windows lacks Polish letters
+    Confirm-Equal @('desk.exe', 'uv.exe') @(Get-ChildItem -LiteralPath (Join-Path $FakeWorld.Home '.local\bin') | ForEach-Object { $_.Name })
+    Confirm-Equal "launcher for $($FakeWorld.Python)" (Get-Content -LiteralPath (Join-Path $FakeWorld.Home '.local\bin\desk.exe'))
     Confirm-Called '^uv tool update-shell$'
+}
+
+Test 'a window with the rights of an administrator is warned about MetaTrader' {
+    foreach ($case in @($true, 'S-1-5-21-1-2-3-1001', $true), @($true, 'S-1-5-21-1-2-3-500', $false), @($false, 'S-1-5-21-1-2-3-1001', $false)) {
+        New-InstalledComputer @{ Elevated = $case[0]; Account = $case[1] }
+        $run = Invoke-Script install.ps1
+        Confirm-Equal 0 $run.Code $run.Text
+        Confirm-Equal $case[2] ($run.Text -match 'prawa administratora.*MetaTrader 5') "elevated: $($case[0]), account: $($case[1])"
+    }
 }
 
 Test 'stopping only stops, and lasts' {
@@ -234,7 +337,7 @@ Test 'stopping only stops, and lasts' {
     $run = Invoke-Script install.ps1 @{ Stop = $true }
     Confirm-Equal 0 $run.Code $run.Text
     Confirm-Equal 'Disabled' $FakeWorld.Task.State
-    Confirm-NotCalled '^(uv|download|icacls|python|Register|Enable|Start)'
+    Confirm-NotCalled '^(uv|download|icacls|python|Register|Enable|Start-Scheduled)'
     Confirm-Text $run.Text 'install\.ps1'
 }
 
@@ -281,6 +384,13 @@ Test 'a rehearsal changes nothing' {
     }
 }
 
+Test 'a rehearsal that fails has changed nothing either' {
+    New-InstalledComputer
+    Remove-Item -LiteralPath (Join-Path $FakeWorld.Root '.env.example') -Force
+    Confirm-Equal 1 (Invoke-Script install.ps1 @{ WhatIf = $true }).Code
+    Confirm-NotCalled '.'
+}
+
 Test 'computers on which MetaTrader and SQLite cannot work are refused' {
     New-Computer
     $env:PROCESSOR_ARCHITECTURE = 'ARM64'
@@ -295,6 +405,12 @@ Test 'computers on which MetaTrader and SQLite cannot work are refused' {
     $run = Invoke-Script install.ps1
     Confirm-Equal 1 $run.Code
     Confirm-Text $run.Text 'OneDrive'
+    Confirm-NotCalled '.'
+
+    New-Computer @{ NetworkDrives = 'X:', $Scratch.ToUpper() }  # stands for a letter that belongs to another computer
+    $run = Invoke-Script install.ps1
+    Confirm-Equal 1 $run.Code
+    Confirm-Text $run.Text 'dysku sieciowym'
     Confirm-NotCalled '.'
 }
 
@@ -314,6 +430,12 @@ Test 'a scheduler that refuses is noticed, although its commands only print the 
         Confirm-Text $run.Text 'jako administrator'
         Confirm-NotCalled '^uv sync'
     }
+    # a task made in the window of an administrator, touched from an ordinary one
+    New-InstalledComputer @{ Failing = 'Disable-ScheduledTask', 'Enable-ScheduledTask' }
+    $run = Invoke-Script install.ps1
+    Confirm-Text $run.Text 'System dziala dalej[\s\S]*jako administrator'
+    Confirm-True ($run.Text -notmatch 'wylaczony') 'no false alarm'
+    Confirm-Equal 'Running' $FakeWorld.Task.State
     foreach ($command in 'Register-ScheduledTask', 'Start-ScheduledTask') {
         New-Computer @{ Hash = $PinnedHash; Failing = @($command) }
         $run = Invoke-Script install.ps1

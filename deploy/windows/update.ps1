@@ -44,8 +44,9 @@ function Invoke-Program {
     if (-not $PSCmdlet.ShouldProcess("$Arguments", $name)) { return }
     $ErrorActionPreference = 'Continue'  # otherwise 5.1 may take the first line on stderr for a failure
     $said = ''
-    if ($ShowOutput) { & $Program @Arguments } else { $said = & $Program @Arguments 2>&1 | Out-String }
-    if ($LASTEXITCODE -notin $Accept) { throw "$name zakonczyl sie bledem $LASTEXITCODE. $said" }
+    if ($ShowOutput) { & $Program @Arguments }
+    else { $said = (& $Program @Arguments 2>&1 | ForEach-Object { "$_" }) -join "`n" }  # without the frame of an error
+    if ($LASTEXITCODE -notin $Accept) { throw "$name zakonczyl sie bledem $LASTEXITCODE.`n$said" }
 }
 # ---
 
@@ -94,6 +95,7 @@ $edits = if (-not $WhatIfPreference) { Get-GitAnswer 'stash', 'create' }
 & $install -Stop -Force:$Force -WhatIf:$WhatIfPreference
 if ($LASTEXITCODE -ne 0) { exit 1 }  # it has said why, and the files are still the old ones
 
+$settled = $false
 try {
     Write-Step 'Podmieniam pliki'
     Invoke-Program git @('-C', $root, 'merge', '--ff-only', '--autostash', '@{upstream}')
@@ -101,17 +103,20 @@ try {
     if ($clash) { throw "nowa wersja zmienia te same linie, ktore zmieniono tutaj, w pliku: $clash" }
     & $install -NoStart:$wasOff -Force:$Force -WhatIf:$WhatIfPreference
     if ($LASTEXITCODE -ne 0) { throw 'instalacja zakonczyla sie bledem, opis jest wyzej' }
+    $settled = $true
 }
-catch {
-    Write-Host "`nNowa wersja nie dziala: $($_.Exception.Message)" -ForegroundColor Red
-    Write-Step 'Wracam do poprzedniej wersji. Dopoki to sie nie uda, system jest wylaczony'
-    Invoke-Program git @('-C', $root, 'reset', '--hard', $before)
-    if ($edits) { Invoke-Program git @('-C', $root, 'stash', 'apply', $edits) }
-    & $install -NoStart:$wasOff -Force
-    if ($LASTEXITCODE -ne 0) { throw 'Poprzednia wersja tez nie daje sie wlaczyc. System jest wylaczony, potrzebna jest pomoc.' }
-    Write-Host "`nBLAD. Aktualizacja sie nie udala. Zostala poprzednia wersja, razem z Twoimi ustawieniami." -ForegroundColor Red
-    exit 1
+catch { Write-Host "`nNowa wersja nie dziala: $($_.Exception.Message)" -ForegroundColor Red }
+finally {
+    if (-not $settled) {  # not in "catch", which does not run after Ctrl+C
+        Write-Step 'Wracam do poprzedniej wersji. Dopoki to sie nie uda, system moze nie dzialac'
+        Invoke-Program git @('-C', $root, 'reset', '--hard', $before)
+        if ($edits) { Invoke-Program git @('-C', $root, 'stash', 'apply', $edits) }
+        & $install -NoStart:$wasOff -Force -WhatIf:$WhatIfPreference
+        if ($LASTEXITCODE -ne 0) { throw 'Poprzednia wersja tez nie dziala. Opis jest wyzej, potrzebna jest pomoc.' }
+        Write-Host "`nBLAD. Aktualizacja sie nie udala. Zostala poprzednia wersja, razem z Twoimi ustawieniami." -ForegroundColor Red
+    }
 }
+if (-not $settled) { exit 1 }
 if ($WhatIfPreference) { exit 0 }
 
 Write-Host "`nGOTOWE. Nowa wersja jest zainstalowana." -ForegroundColor Green

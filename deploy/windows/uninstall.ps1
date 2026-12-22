@@ -42,8 +42,9 @@ function Invoke-Program {
     if (-not $PSCmdlet.ShouldProcess("$Arguments", $name)) { return }
     $ErrorActionPreference = 'Continue'  # otherwise 5.1 may take the first line on stderr for a failure
     $said = ''
-    if ($ShowOutput) { & $Program @Arguments } else { $said = & $Program @Arguments 2>&1 | Out-String }
-    if ($LASTEXITCODE -notin $Accept) { throw "$name zakonczyl sie bledem $LASTEXITCODE. $said" }
+    if ($ShowOutput) { & $Program @Arguments }
+    else { $said = (& $Program @Arguments 2>&1 | ForEach-Object { "$_" }) -join "`n" }  # without the frame of an error
+    if ($LASTEXITCODE -notin $Accept) { throw "$name zakonczyl sie bledem $LASTEXITCODE.`n$said" }
 }
 # ---
 
@@ -57,7 +58,7 @@ $task = Get-ScheduledTask -TaskName Desk -ErrorAction SilentlyContinue
 if ($task -and $PSCmdlet.ShouldProcess('Desk', 'Unregister-ScheduledTask')) {
     Unregister-ScheduledTask -TaskName Desk -Confirm:$false
 }
-foreach ($path in (Join-Path $root '.venv'), (Join-Path $env:USERPROFILE '.local\bin\desk.cmd')) {
+foreach ($path in (Join-Path $root '.venv'), (Join-Path $env:USERPROFILE '.local\bin\desk.exe')) {
     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
 }
 if ($WhatIfPreference) { exit 0 }
@@ -66,5 +67,6 @@ Write-Host "`nUsuniete. W $root zostaly:" -ForegroundColor Green
 Write-Host "  $(Join-Path $root 'var')  baza, dziennik i kopie zapasowe"
 Write-Host "  $(Join-Path $root 'data')  historia notowan"
 Write-Host "  $(Join-Path $root '.env') i $(Join-Path $root 'config')  klucze i ustawienia"
-Write-Host 'Zostaly tez ustawienia Windows z harden.ps1. Zeby skasowac wszystko, usun caly ten katalog.'
+Write-Host 'Zeby skasowac takze to, usun caly ten katalog.'
+Write-Host "Poza nim zostaja: program uv z Pythonem (w $env:USERPROFILE) i ustawienia Windows z harden.ps1."
 exit 0

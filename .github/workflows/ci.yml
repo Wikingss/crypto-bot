@@ -20,7 +20,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 45 # the first run on Windows took 19
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,9 @@ jobs:
       - run: uv run --no-sync ruff check
       - run: uv run --no-sync ruff format --check
       - run: uv run --no-sync mypy
-      - run: uv run --no-sync pytest -n logical
+      - run: uv run --no-sync pytest -n logical --dist worksteal --durations=25
+        env:
+          TMPDIR: ${{ runner.temp }} # on Windows this disk is much faster than that of the system
 
   dashboard:
     name: Dashboard
@@ -60,7 +62,10 @@ jobs:
       - run: npm test
       - run: npm run build
       - name: The generated types and the built panel in the repository are up to date
-        run: test -z "$(git status --porcelain | tee /dev/stderr)"
+        run: |
+          changes="$(git status --porcelain)"
+          echo "$changes"
+          test -z "$changes"
 
   installation:
     name: Installation, ${{ matrix.os }}

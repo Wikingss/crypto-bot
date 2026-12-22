@@ -13,13 +13,13 @@ $lead = Join-Path $env:RUNNER_TEMP 'lead'
 $root = Join-Path $env:RUNNER_TEMP 'moj desk'  # with a space, like the names of many users
 $config = Join-Path $root 'config\desk.toml'
 $python = Join-Path $root '.venv\Scripts\python.exe'
-$shim = Join-Path $env:USERPROFILE '.local\bin\desk.cmd'
+$shim = Join-Path $env:USERPROFILE '.local\bin\desk.exe'
 $user = '{0}\{1}' -f [Environment]::UserDomainName, [Environment]::UserName
 
 function Invoke-Program([string] $Program, [string[]] $Arguments) {
-    <# Shows and returns what a program says. Its exit code stays in $LASTEXITCODE. #>
+    <# Shows and returns what a program says. Its exit code stays in $LASTEXITCODE. Whoever asks gets no answer. #>
     $ErrorActionPreference = 'Continue'  # otherwise 5.1 takes the first line on stderr for a failure
-    @(& $Program @Arguments 2>&1 | ForEach-Object { Write-Host "$_"; "$_" }) -join "`n"
+    @(@() | & $Program @Arguments 2>&1 | ForEach-Object { Write-Host "$_"; "$_" }) -join "`n"
 }
 
 function Invoke-Script([string] $Name, [string[]] $Options = @(), [int[]] $Expected = 0) {
@@ -46,6 +46,14 @@ function Publish-Version([string] $Name, [scriptblock] $Change) {
     Invoke-Git $lead push, --quiet, origin, main | Out-Null
 }
 
+function Confirm-WayBack([string] $Reason) {
+    Confirm-Text (Invoke-Script update.ps1 -Expected 1) "$Reason[\s\S]*Zostala poprzednia wersja"
+    Confirm-Equal $good (Invoke-Git $root rev-parse, HEAD) 'version after the way back'
+    Confirm-Equal $settings ([IO.File]::ReadAllText($config)) 'settings after the way back'
+    Confirm-Equal $state (Get-DeskState) 'task after the way back'
+    Confirm-Text (Invoke-Program $shim status) 'Stan z '
+}
+
 function Wait-Until([string] $What, [scriptblock] $Condition) {
     for ($attempt = 1; -not (& $Condition); $attempt += 1) {
         if ($attempt -gt 60) { throw "not true after two minutes: $What" }
@@ -54,6 +62,11 @@ function Wait-Until([string] $What, [scriptblock] $Condition) {
 }
 
 function Get-DeskState { "$((Get-ScheduledTask -TaskName Desk).State)" }
+
+function Get-FirewallState {
+    Get-NetFirewallProfile -All | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Enabled)" }
+    Get-NetFirewallRule -Group Desk -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }
+}
 
 try {
     Invoke-Git $env:RUNNER_TEMP init, --quiet, --bare, --initial-branch=main, $server | Out-Null
@@ -67,6 +80,8 @@ try {
 
     Write-Host '== The installation, twice'
     Invoke-Script install.ps1 '-NoStart' | Out-Null
+    Invoke-Program icacls.exe (Join-Path $root '.env'), '/grant', '*S-1-1-0:R' | Out-Null  # everybody may read the secrets
+    Confirm-Equal 0 $LASTEXITCODE 'icacls'
     Confirm-Text (Invoke-Script install.ps1 '-NoStart') 'Jest: uv '
 
     Write-Host '== The doctor misses MetaTrader and the key for the AI, and nothing else'
@@ -131,7 +146,13 @@ try {
     Confirm-Equal @() $left 'processes that are left'
     Confirm-Equal 'Disabled' (Get-DeskState) 'task'
 
-    Write-Host '== A new version, and one that does not work'
+    Write-Host '== A way back that does not need the internet'
+    # without --offline this would prove nothing: for ten minutes uv believes what it has read at PyPI
+    $uv = Join-Path (Split-Path $shim) 'uv.exe'
+    Invoke-Program $uv sync, --directory, $root, --frozen, --no-dev, --managed-python, --offline, --reinstall-package, desk | Out-Null
+    Confirm-Equal 0 $LASTEXITCODE 'uv builds the desk again from what it has kept'
+
+    Write-Host '== A new version, and two that do not work'
     if ($desktop) { Invoke-Script install.ps1 | Out-Null }
     $state = Get-DeskState
     Add-Content -LiteralPath $config -Value '# zmiana wlasciciela'
@@ -146,12 +167,18 @@ try {
     Confirm-Text $settings '^# wersja druga[\s\S]*# zmiana wlasciciela'
     Confirm-Equal $state (Get-DeskState) 'task after the update'
 
-    Publish-Version 'Wersja zepsuta' { Set-Content -LiteralPath 'src\desk\__main__.py' -Value 'raise SystemExit(3)' }
-    Confirm-Text (Invoke-Script update.ps1 -Expected 1) 'Zostala poprzednia wersja'
-    Confirm-Equal $good (Invoke-Git $root rev-parse, HEAD) 'version after the way back'
-    Confirm-Equal $settings ([IO.File]::ReadAllText($config)) 'settings after the way back'
-    Confirm-Equal $state (Get-DeskState) 'task after the way back'
-    Confirm-Text (Invoke-Program $shim status) 'Stan z '
+    Publish-Version 'Wersja trzecia' {
+        # it needs something that has never been on this computer
+        $project = [IO.File]::ReadAllText((Join-Path $lead 'pyproject.toml')) -replace '(?m)^requires = \[', 'requires = ["wheel", '
+        [IO.File]::WriteAllText((Join-Path $lead 'pyproject.toml'), $project)
+    }
+    $env:HTTPS_PROXY = 'http://127.0.0.1:9'  # nobody answers there: no internet, neither for the new version nor for the way back
+    Confirm-WayBack 'Probuje bez internetu'
+    Remove-Item -LiteralPath env:HTTPS_PROXY
+
+    # Python ends with 1 here, like a doctor that only misses MetaTrader
+    Publish-Version 'Wersja czwarta' { Set-Content -LiteralPath 'src\desk\collector.py' -Value 'import czegos_brakuje' }
+    Confirm-WayBack 'nie daje sie uruchomic'
 
     Write-Host '== A Windows that runs for months'
     Confirm-Text (Invoke-Script harden.ps1) 'zdalny pulpit NIE jest zamkniety'
@@ -178,8 +205,27 @@ public static class Tailscale {
     }
 }
 '@
-    foreach ($attempt in 1, 2) {
-        Confirm-Text (Invoke-Script harden.ps1) 'GOTOWE\. Zdalny pulpit[\s\S]*100\.101\.102\.103'
+    $before = Get-FirewallState
+    Confirm-Text (Invoke-Script harden.ps1) 'NIE jest zamkniety[\s\S]*Nikt nie jest teraz polaczony'
+    Confirm-Equal $before (Get-FirewallState) 'firewall while nobody has come in that way'
+
+    # the owner comes in that way: a connection inside this computer to a port that stands for the remote desktop
+    $address = [Net.IPAddress]::Parse('100.101.102.103')
+    Invoke-Program netsh.exe interface, ipv4, add, address, 'Loopback Pseudo-Interface 1', "$address", '255.255.0.0' | Out-Null
+    Wait-Until "$address is ready" { Get-NetIPAddress -IPAddress "$address" -AddressState Preferred -ErrorAction SilentlyContinue }
+    $listener = New-Object Net.Sockets.TcpListener $address, 0
+    $listener.Start()
+    $port = $listener.LocalEndpoint.Port
+    $owner = New-Object Net.Sockets.TcpClient (New-Object Net.IPEndPoint $address, 0)
+    $owner.Connect($address, $port)
+    $session = $listener.AcceptTcpClient()
+    Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name PortNumber -Value $port
+
+    Confirm-Text (Invoke-Script harden.ps1 -Expected 1) 'Sprawdzam, czy Ty nadal masz[\s\S]*znowu otwarty'
+    Confirm-Equal $before (Get-FirewallState) 'firewall after nobody has pressed the key'
+
+    foreach ($options in @('-Force'), @()) {  # the second time it is closed already, and nobody has to press a key
+        Confirm-Text (Invoke-Script harden.ps1 $options) 'GOTOWE\. Zdalny pulpit[\s\S]*100\.101\.102\.103'
         $rules = @(Get-NetFirewallRule -Group Desk | Sort-Object Name)
         Confirm-Equal @('Desk-RDP-Allow-TCP', 'Desk-RDP-Allow-UDP', 'Desk-RDP-Block-TCP', 'Desk-RDP-Block-UDP') @($rules | ForEach-Object { $_.Name }) 'rules'
     }
@@ -187,11 +233,12 @@ public static class Tailscale {
         $addresses = @((Get-NetFirewallAddressFilter -AssociatedNetFirewallRule $rule).RemoteAddress)
         if ($rule.Name -match 'Allow') { Confirm-Text "$addresses" '^100\.64\.0\.0/(10|255\.192\.0\.0)$' }
         else { Confirm-Equal @('0.0.0.1-100.63.255.255', '100.128.0.0-255.255.255.254') @($addresses -notmatch ':') "$($rule.Name)" }
-        Confirm-Equal @('True', 'Inbound', '3389') @($rule.Enabled, $rule.Direction, (Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rule).LocalPort) "$($rule.Name)"
+        Confirm-Equal @('True', 'Inbound', "$port") @($rule.Enabled, $rule.Direction, (Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rule).LocalPort) "$($rule.Name)"
     }
     Confirm-Equal @('True', 'True', 'True') @(Get-NetFirewallProfile -All | ForEach-Object { $_.Enabled }) 'firewall'
     Remove-NetFirewallRule -Group Desk
     Confirm-Equal @() @(Get-NetFirewallRule -Group Desk -ErrorAction SilentlyContinue) 'rules after the way back that harden.ps1 describes'
+    $session.Close(); $owner.Close(); $listener.Stop()
 
     Write-Host '== The end'
     Invoke-Script uninstall.ps1 | Out-Null

@@ -17,7 +17,7 @@ import pytest
 from desk import board
 from desk.context import open_context
 from desk.doctor import NAMES
-from desk.reports import status
+from desk.reports import LABELS, status
 from desk.store.db import Database
 from tests.factories import intent
 
@@ -110,6 +110,12 @@ def test_no_run_goes_on_for_hours_or_after_a_newer_push():
     assert "cancel-in-progress: true" in WORKFLOW
 
 
+def test_a_command_that_fails_ends_its_step():
+    """The shell goes on after `test -z "$(git status)"` when git fails, but not after an assignment."""
+    for line in WORKFLOW.splitlines():
+        assert "$(" not in line or re.fullmatch(r' +\w+="\$\([^()]+\)"', line), line
+
+
 def test_the_workflow_calls_only_what_exists():
     assert set(re.findall(r" version: (.+)", WORKFLOW)) == {found(r"^\$UvVersion = '(.+?)'$", INSTALL)}
     scripts = re.findall(r"run: \./(.+)", WORKFLOW)
@@ -137,9 +143,11 @@ def test_the_real_run_knows_the_words_of_the_desk(config):
     assert [bool(re.search(missing, text)) for text in (never, now, later)] == [True, False, True]
 
 
-# -- the question of install.ps1 to the database ---------------------------------------------------
+# -- the questions of install.ps1 to the desk -------------------------------------------------------
 
-QUESTION = found(r"^    @'\n(.+?)\n'@ \| & \$python - \$config$", INSTALL)
+QUESTION = found(r"^    @'\n([^@]+)\n'@ \| & \$python - \$config$", INSTALL)
+SIGNS_OF_LIFE = found(r"^    @'\n([^@]+)\n'@ \| & \$python - \$config \$Since 180$", INSTALL)
+IT_STARTS = found(r"^    @'\n([^@]+)\n'@ \| & \$python - \$config \| Out-Null$", INSTALL)
 STATES = re.findall(
     r"'(\w+)'",
     found(r"CHECK \(state IN\s+\((.+?)\)", files("desk.store").joinpath("schema.sql").read_text("utf-8")),
@@ -155,9 +163,9 @@ def config(tmp_path: Path) -> Path:
     return path
 
 
-def ask(config: Path) -> subprocess.CompletedProcess[str]:
-    words = [sys.executable, "-", str(config)]
-    return subprocess.run(words, input=QUESTION, capture_output=True, text=True, timeout=60)
+def ask(config: Path, *more: object, question: str = QUESTION) -> subprocess.CompletedProcess[str]:
+    words = [sys.executable, "-", str(config), *map(str, more)]
+    return subprocess.run(words, input=question, capture_output=True, text=True, timeout=60)
 
 
 @pytest.mark.parametrize("mode", ["DRY_RUN", "DEMO"])
@@ -191,3 +199,46 @@ def test_wrong_settings_are_named_in_a_sentence_while_the_desk_still_runs(config
     assert done.returncode == 1
     assert done.stderr.startswith("BLAD: desk.toml: risk.per_trade: ")
     assert "Traceback" not in done.stderr
+
+
+def test_every_process_counts_as_silent_until_it_has_spoken_since_the_stop(config):
+    stopped, second = datetime(2026, 12, 22, 12, 0, 5, tzinfo=UTC), timedelta(seconds=1)
+
+    def silent() -> set[str]:
+        done = ask(config, int(stopped.timestamp()), 0, question=SIGNS_OF_LIFE)
+        assert done.returncode == 0, done.stderr
+        return set(filter(None, done.stdout.strip().split(", ")))
+
+    with Database(config.parents[1] / "stan" / "desk.db") as db:
+        assert silent() == set(LABELS.values())
+        for process in board.SILENCE:
+            board.beat(db, process, stopped - second)  # the last word of the desk that was stopped
+        assert silent() == set(LABELS.values())
+        board.beat(db, "trader", stopped + second, status="degraded", detail="terminal nie odpowiada")
+        assert silent() == set(LABELS.values()) - {LABELS["trader"]}
+        for process in board.SILENCE:
+            board.beat(db, process, stopped)
+        assert silent() == set()
+
+
+def test_a_desk_that_cannot_be_asked_is_not_taken_for_a_living_one(config):
+    config.write_text("[risk]\nper_trade = 0.5\n", encoding="utf-8")
+    done = ask(config, 0, 0, question=SIGNS_OF_LIFE)
+    assert (done.returncode, done.stdout) == (1, "")
+
+
+def test_a_version_that_cannot_work_is_told_from_one_that_only_misses_the_terminal(config):
+    assert ask(config, question=IT_STARTS).returncode == 0
+
+    broken = ask(config, question=f'import sys\nsys.modules["desk.trader"] = None\n{IT_STARTS}')
+    assert (broken.returncode, "desk.trader" in broken.stderr) == (1, True)
+
+    # after the way back to an older version
+    with Database(config.parents[1] / "stan" / "desk.db") as db, db.write() as con:
+        con.execute("PRAGMA user_version = 99")
+    newer = ask(config, question=IT_STARTS)
+    assert (newer.returncode, newer.stderr[:6], "Traceback" in newer.stderr) == (1, "BLAD: ", False)
+
+    config.write_text("[risk]\nper_trade = 0.5\n", encoding="utf-8")
+    wrong = ask(config, question=IT_STARTS)
+    assert (wrong.returncode, "risk.per_trade" in wrong.stderr) == (1, True)

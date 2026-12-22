@@ -3,14 +3,13 @@
 #
 # A function wins over a cmdlet or a program of the same name, and an alias may be named after a full
 # path, so the scripts run unchanged. Works in Windows PowerShell 5.1 and in PowerShell 7 anywhere.
+param([hashtable] $FakeWorld = @{}, $FakeCalls = (New-Object 'Collections.Generic.List[string]'))
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'assertions.ps1')
 
 $Repository = Split-Path (Split-Path $PSScriptRoot)
 $Scratch = Join-Path ([IO.Path]::GetTempPath()) ('desk tests ' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-$FakeCalls = New-Object 'Collections.Generic.List[string]'
-$FakeWorld = @{}
 $Results = @{ Passed = 0; Failed = New-Object 'Collections.Generic.List[string]' }
 
 # --- the tests -----------------------------------------------------------------------------------
@@ -68,19 +67,29 @@ function New-Computer([hashtable] $Changes = @{}) {
     $FakeWorld.Clear()
     $defaults = @{
         Root = $root; Home = $home1
-        Uv = Join-Path $home1 '.local\bin\uv.exe'; UvVersion = '0.13.17'; Hash = ''; SyncExit = 0
-        Python = Join-Path $root '.venv\Scripts\python.exe'; DoctorExit = 0; BackupExit = 0; Open = '0'
-        Task = $null; StateAfterStart = 'Running'; TaskResult = 0; Processes = @()
-        Elevated = $true; ProductType = 3; Failing = @(); Chatty = $false
-        Tailscale = $null; RdpPort = 3389; Connections = @(); Firewall = @{}
+        Uv = Join-Path $home1 '.local\bin\uv.exe'; UvVersion = '0.13.17'; Hash = ''; SyncExit = 0; Internet = $true
+        Python = Join-Path $root '.venv\Scripts\python.exe'; BackupExit = 0
+        DoctorExit = 0; Starts = $true; Silent = ''
+        Open = @('0')  # open positions: one answer for every question, the last one stays
+        Task = $null; StateAfterStart = 'Running'; StartsMeanwhile = $false; TaskResult = 0; Processes = @()
+        Elevated = $true; Account = 'S-1-5-21-1-2-3-500'; ProductType = 3
+        NetworkDrives = @('X:')  # does not matter to a desk on another drive
+        Failing = @(); Chatty = $false
+        Tailscale = $null; RdpPort = 3389; Connections = @(); Firewall = @{}; Key = 'T'
+        Profiles = @{ Domain = 'True'; Private = 'True'; Public = 'True' }; Policy = @{}
+        Hangs = ''; Reached = $null
     }
     foreach ($key in $defaults.Keys) { $FakeWorld[$key] = $defaults[$key] }
     foreach ($key in $Changes.Keys) { $FakeWorld[$key] = $Changes[$key] }
 
+    Set-FakeProgram
+    if ($FakeWorld.Tailscale) { New-EmptyFile (Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe') }
+}
+
+function Set-FakeProgram {
     Set-Alias -Scope Global -Name $FakeWorld.Uv -Value Invoke-FakeUv
     Set-Alias -Scope Global -Name $FakeWorld.Python -Value Invoke-FakePython
     Set-Alias -Scope Global -Name (Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe') -Value Invoke-FakeTailscale
-    if ($FakeWorld.Tailscale) { New-EmptyFile (Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe') }
 }
 
 function New-EmptyFile([string] $Path) {
@@ -108,6 +117,27 @@ function Invoke-Script([string] $Name, [hashtable] $Parameters = @{}) {
     [pscustomobject]@{ Code = $LASTEXITCODE; Text = $text }
 }
 
+function Stop-ScriptAt([string] $Call, [string] $Name) {
+    <# The owner presses Ctrl+C at this call of the script. Returns what he can read afterwards. #>
+    $FakeWorld.Hangs = $Call
+    $FakeWorld.Reached = New-Object Threading.ManualResetEvent $false
+    $shell = [PowerShell]::Create().AddScript({
+            param($Harness, $World, $Calls, $Script)
+            . $Harness $World $Calls
+            Set-FakeProgram
+            & $Script
+        })
+    $script = Join-Path $FakeWorld.Root "deploy\windows\$Name"
+    foreach ($one in (Join-Path $PSScriptRoot 'harness.ps1'), $FakeWorld, $FakeCalls, $script) { $shell.AddArgument($one) | Out-Null }
+    try {
+        $shell.BeginInvoke() | Out-Null
+        Confirm-True ($FakeWorld.Reached.WaitOne(30000)) "$Name got to $Call"
+        $shell.Stop()
+        $shell.Streams.Information -join "`n"
+    }
+    finally { $shell.Dispose() }
+}
+
 function Get-Tree {
     <# Every file of the make-believe computer with its content, to prove that nothing changed. #>
     Get-ChildItem -LiteralPath $FakeWorld.Home -Recurse -Force -File | Sort-Object FullName |
@@ -119,6 +149,11 @@ function Get-Tree {
 function Set-ExitCode([string] $Call, [int] $Code = 0) {
     # what 5.1 makes of the stderr of a program whose output is redirected
     if ($FakeWorld.Chatty) { Write-Error "stderr of $Call" -ErrorAction $ErrorActionPreference }
+    if ($FakeWorld.Hangs -and $Call -match $FakeWorld.Hangs) {
+        $FakeWorld.Hangs = ''
+        $FakeWorld.Reached.Set() | Out-Null
+        Microsoft.PowerShell.Utility\Start-Sleep -Seconds 60
+    }
     $broken = @($FakeWorld.Failing | Where-Object { $Call -match $_ })
     $global:LASTEXITCODE = if ($broken) { 5 } else { $Code }
 }
@@ -130,23 +165,45 @@ function Invoke-FakeUv {
         return "uv $($FakeWorld.UvVersion) (0123456789 2026-12-16 x86_64-pc-windows-msvc)"
     }
     $FakeCalls.Add($call)
-    if ($call -match '^uv sync' -and $FakeWorld.SyncExit -eq 0) {
-        New-EmptyFile $FakeWorld.Python
-        New-EmptyFile (Join-Path $FakeWorld.Root '.venv\Scripts\pythonw.exe')
+    $exit = 0
+    if ($call -match '^uv sync') {
+        $exit = if ($FakeWorld.Internet -or $call -match ' --offline$') { $FakeWorld.SyncExit } else { 1 }
+        if (-not $exit) {
+            New-EmptyFile $FakeWorld.Python
+            New-EmptyFile (Join-Path $FakeWorld.Root '.venv\Scripts\pythonw.exe')
+            Set-Content -LiteralPath (Join-Path $FakeWorld.Root '.venv\Scripts\desk.exe') -Value "launcher for $($FakeWorld.Python)"
+        }
     }
-    Set-ExitCode $call $(if ($call -match '^uv sync') { $FakeWorld.SyncExit } else { 0 })
+    Set-ExitCode $call $exit
 }
 
 function Invoke-FakePython {
     $code = @($input) -join "`n"
-    if ($code) {
-        $global:LASTEXITCODE = if ($FakeWorld.Open -eq 'broken') { 1 } else { 0 }
-        return $FakeWorld.Open
+    if ($code -match 'FROM intents') {
+        $answer, $rest = $FakeWorld.Open
+        if ($rest) { $FakeWorld.Open = @($rest) }
+        $global:LASTEXITCODE = if ($answer -eq 'broken') { 1 } else { 0 }
+        return $answer
+    }
+    if ($code -match 'import_module\(') {
+        $FakeCalls.Add('does it start')
+        'Stan z 22.12.2026'  # nobody wants to read this before the first start
+        $global:LASTEXITCODE = if ($FakeWorld.Starts) { 0 } else { 1 }
+        return
+    }
+    if ($code -match 'beats\(') {
+        $FakeCalls.Add("signs of life since $($args[2])")
+        $global:LASTEXITCODE = if ($FakeWorld.Silent -eq 'broken') { 1 } else { 0 }
+        return $FakeWorld.Silent
     }
     $call = "python $args"
     $FakeCalls.Add($call)
     $exit = 0
-    if ($call -match ' doctor$') { $exit = $FakeWorld.DoctorExit; 'BLAD  terminal           brak programu' }
+    if ($call -match ' doctor$') {
+        $exit = $FakeWorld.DoctorExit
+        'BLAD  terminal           brak programu'
+        if ($FakeWorld.StartsMeanwhile) { $FakeWorld.Task.State = 'Running' }  # by its second trigger
+    }
     if ($call -match ' backup$') { $exit = $FakeWorld.BackupExit }
     Set-ExitCode $call $exit
 }
@@ -162,11 +219,18 @@ function Invoke-FakeTailscale {
 }
 
 function whoami.exe {
+    $global:LASTEXITCODE = 0
+    if ($args -contains '/user') { return "`"serwer\ktos`",`"$($FakeWorld.Account)`"" }
     $level = if ($FakeWorld.Elevated) { 'S-1-16-12288' } else { 'S-1-16-8192' }
     '"Everyone","Well-known group","S-1-1-0","Mandatory group"'
     '"BUILTIN\Administrators","Alias","S-1-5-32-544","Group used for deny only"'
     "`"Mandatory Label\Level`",`"Label`",`"$level`",`"`""
-    $global:LASTEXITCODE = 0
+}
+
+function choice.exe {
+    $call = "choice $args"
+    $FakeCalls.Add($call)
+    Set-ExitCode $call $(if ($FakeWorld.Key -eq 'T') { 1 } else { 2 })  # nobody there counts as the second choice
 }
 
 foreach ($program in 'icacls.exe', 'net.exe', 'powercfg.exe', 'reg.exe', 'sc.exe', 'w32tm.exe') {
@@ -192,10 +256,14 @@ function Invoke-WebRequest([string] $Uri, [string] $OutFile, [switch] $UseBasicP
     Remove-Item -LiteralPath $content -Recurse
 }
 
-function Start-Sleep { }
+function Start-Sleep([int] $Seconds) { $FakeCalls.Add("Start-Sleep $Seconds") }
 
-function Get-CimInstance([string] $ClassName) {
+function Get-CimInstance([string] $ClassName, [string] $Filter) {
     switch ($ClassName) {
+        'Win32_LogicalDisk' {
+            Confirm-Equal 'DriveType=4' $Filter 'only drives of other computers'
+            foreach ($drive in $FakeWorld.NetworkDrives) { [pscustomobject]@{ DeviceID = $drive } }
+        }
         'Win32_Process' { $FakeWorld.Processes }
         'Win32_OperatingSystem' { [pscustomobject]@{ ProductType = $FakeWorld.ProductType } }
         default { throw "no stand-in for $ClassName" }
@@ -304,6 +372,7 @@ New-Module -Name 'Desk.StandIns' -ArgumentList $FakeWorld, $FakeCalls -ScriptBlo
         [CmdletBinding()] param([string] $TaskName)
         if (Test-Failure "Start-ScheduledTask $TaskName") { Write-Error @Refused; return }
         if ($World.Task.State -eq 'Disabled') { Write-Error 'The task is disabled.'; return }
+        if ($World.Task.State -eq 'Running') { Write-Error 'An instance of this task is already running.'; return }
         $World.Task.State = $World.StateAfterStart
     }
 
@@ -322,8 +391,20 @@ New-Module -Name 'Desk.StandIns' -ArgumentList $FakeWorld, $FakeCalls -ScriptBlo
     }
 
     function Set-NetFirewallProfile {
-        [CmdletBinding()] param([string] $Enabled, [switch] $All)
-        if (Test-Failure "Set-NetFirewallProfile $Enabled all=$All") { Write-Error @Refused }
+        [CmdletBinding()] param([string[]] $Name, [string] $Enabled, [switch] $All)
+        if ($All) { $Name = 'Domain', 'Private', 'Public' }
+        if (Test-Failure "Set-NetFirewallProfile $Name $Enabled") { Write-Error @Refused; return }
+        foreach ($one in $Name) { $World.Profiles[$one] = $Enabled }
+    }
+
+    function Get-NetFirewallProfile {
+        [CmdletBinding()] param([switch] $All, [string] $PolicyStore)
+        if (-not $All) { throw 'which one?' }
+        foreach ($one in $World.Profiles.Keys) {
+            $state = @{ Name = $one; Enabled = $World.Profiles[$one]; AllowInboundRules = 'True'; AllowLocalFirewallRules = 'True' }
+            if ($PolicyStore -eq 'ActiveStore') { foreach ($key in $World.Policy.Keys) { $state[$key] = $World.Policy[$key] } }
+            [pscustomobject] $state
+        }
     }
 
     function Get-NetFirewallRule {
@@ -331,6 +412,11 @@ New-Module -Name 'Desk.StandIns' -ArgumentList $FakeWorld, $FakeCalls -ScriptBlo
         $found = @($World.Firewall.Values | Where-Object { $_.Group -eq $Group })
         if ($found) { return $found }
         Write-Error "No MSFT_NetFirewallRule objects found with property 'RuleGroup' equal to '$Group'."
+    }
+
+    function Get-NetFirewallPortFilter {
+        [CmdletBinding()] param([Parameter(ValueFromPipeline)] $AssociatedNetFirewallRule)
+        process { [pscustomobject]@{ LocalPort = "$($AssociatedNetFirewallRule.LocalPort)" } }
     }
 
     function Remove-NetFirewallRule {
@@ -348,14 +434,18 @@ New-Module -Name 'Desk.StandIns' -ArgumentList $FakeWorld, $FakeCalls -ScriptBlo
         )
         if (Test-Failure "New-NetFirewallRule $Name") { Write-Error @Refused; return }
         if ($World.Firewall.ContainsKey($Name)) { Write-Error 'Cannot create a file when that file already exists.'; return }
-        $World.Firewall[$Name] = [pscustomobject](@{} + $PSBoundParameters)
+        $World.Firewall[$Name] = [pscustomobject](@{ Enabled = 'True' } + $PSBoundParameters)
         $World.Firewall[$Name]
     }
 
     function Get-NetTCPConnection {
         [CmdletBinding()] param([int] $LocalPort, [string] $State)
         if ($LocalPort -ne $World.RdpPort -or $State -ne 'Established') { throw "unexpected question: $LocalPort $State" }
-        if ($World.Connections) { return $World.Connections | ForEach-Object { [pscustomobject]@{ RemoteAddress = $_ } } }
+        foreach ($connection in $World.Connections) {
+            $from, $to = $connection -split ' -> '
+            [pscustomobject]@{ RemoteAddress = $from; LocalAddress = $to }
+        }
+        if ($World.Connections) { return }
         Write-Error 'No matching MSFT_NetTCPConnection objects found by CIM query.'
     }
 

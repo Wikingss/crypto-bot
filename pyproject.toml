@@ -43,6 +43,9 @@ testpaths = ["tests"]
 addopts = "-q --strict-markers"
 markers = ["slow: dluzsze testy, nadal czesc pelnego przebiegu"]
 filterwarnings = ["error"]
+# a test that hangs shows where, instead of keeping a paid computer busy
+faulthandler_timeout = 300
+faulthandler_exit_on_timeout = true
 
 [tool.ruff]
 line-length = 110
