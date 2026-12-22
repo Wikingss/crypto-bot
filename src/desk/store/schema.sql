@@ -26,7 +26,8 @@ CREATE TABLE controls (
     actor TEXT NOT NULL
 ) STRICT;
 
--- One row is the whole life of one trade, from approved intent to settlement.
+-- One row is the whole life of one trade, from approved intent to settlement. `market` is the lab's name
+-- of the instrument, `symbol` the broker's.
 CREATE TABLE intents (
     id              TEXT PRIMARY KEY,
     created         TEXT NOT NULL,
@@ -34,6 +35,7 @@ CREATE TABLE intents (
     mode            TEXT NOT NULL CHECK (mode IN ('DRY_RUN', 'DEMO')),
     strategy_id     TEXT NOT NULL,
     fingerprint     TEXT NOT NULL,
+    market          TEXT NOT NULL DEFAULT '',
     symbol          TEXT NOT NULL,
     side            INTEGER NOT NULL CHECK (side IN (1, -1)),
     signal_time     TEXT NOT NULL,

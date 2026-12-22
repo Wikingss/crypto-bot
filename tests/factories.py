@@ -22,6 +22,7 @@ def intent(
         "mode": "DRY_RUN",
         "strategy_id": "noise-abc123",
         "fingerprint": "f" * 16,
+        "market": "XAUUSD",
         "symbol": "XAUUSD",
         "side": 1,
         "signal_time": iso(opened - timedelta(hours=1, seconds=number)),

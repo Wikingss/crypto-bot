@@ -153,4 +153,5 @@ def _halt(con: sqlite3.Connection, mode: Mode, reason: str, now: datetime) -> No
     con.execute(
         "UPDATE risk_state SET halted = ?, updated = ? WHERE mode = ?", (reason, iso(now), mode.value)
     )
-    log(con, "ryzyko", "risk", {"halted": reason}, now=now, ref=mode.value, severity="critical")
+    payload = {"halted": reason, "message": f"handel zatrzymany: {reason}"}
+    log(con, "ryzyko", "risk", payload, now=now, ref=mode.value, severity="critical")

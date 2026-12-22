@@ -26,6 +26,8 @@ SPREAD = 3.0
 MONEY = 0.05
 #: Share of the free margin that one position may block.
 MARGIN = 0.5
+#: Slippage accepted at an entry, as a share of the distance to the stop.
+SLIP = 0.1
 #: Number that MetaTrader uses for "both directions may be opened and closed".
 _FULL_TRADING = 4
 #: Conditions that may pass by themselves within the life of a signal.
@@ -73,6 +75,8 @@ class Verdict:
     sl: float
     tp: float
     """Zero when the strategy has no target."""
+    deviation: int = 0
+    """Points that the fill may be worse than `price`, where the broker lets us choose."""
 
     @property
     def ok(self) -> bool:
@@ -132,7 +136,8 @@ def examine(
     checks += [c for c in size.checks if c.name != "halt"]
     if size.volume > 0:
         checks += _money(desk, place, signal, size.volume, size.risk, price, sl, broker)
-    return Verdict(tuple(checks), size.volume, size.risk, price, sl, tp)
+    slip = max(1, round(SLIP * signal.stop_distance / spec.point))
+    return Verdict(tuple(checks), size.volume, size.risk, price, sl, tp, slip)
 
 
 def _market(desk: Desk, place: Place, signal: Signal, entry: Entry) -> list[Check]:
