@@ -10,7 +10,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing, suppress
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -23,15 +23,17 @@ import httpx
 import polars as pl
 from pydantic import ValidationError
 
-from desk import board, calendar_feed, scanner
+from desk import board, calendar_feed, quality, scanner
 from desk.alerts import passed
 from desk.broker.base import BrokerError, Market
 from desk.broker.choose import choose
 from desk.broker.mt5 import Mt5Broker
-from desk.clock import Clock, is_market_open
+from desk.clock import Clock, is_market_open, trading_day
 from desk.context import Context
 from desk.data.barstore import BROKER, BarStore
 from desk.data.schema import BAR_SCHEMA
+from desk.performance import sessions
+from desk.reports import WARSAW
 from desk.store.db import Database, dumps, iso, log, parse
 
 #: Seconds between two looks. Nearly all of them find that nothing is due yet.
@@ -45,13 +47,17 @@ REREAD = timedelta(hours=2)
 #: How far back the bars after an interruption are looked for every minute. A longer one, and gaps that
 #: the terminal fills late, are found by the thorough look.
 SILENCE = timedelta(days=4)
-#: Symbols are chosen this often, and contract terms and the last 30 days are compared with the broker.
+#: Symbols are chosen this often, contract terms and the last 30 days are compared with the broker, and the
+#: quotes of the last week are judged.
 THOROUGH = timedelta(hours=6)
 SCAN_EVERY = timedelta(hours=1)
 CALENDAR_EVERY, CALENDAR_AGAIN = timedelta(hours=6), timedelta(hours=1)
 #: The end of a failure is journalled no sooner than this after its beginning. One that comes and goes
 #: every minute would fill the journal otherwise.
 STEADY = timedelta(hours=1)
+#: So many wrong prices of a session are named, the others only counted.
+NAMED = 3
+DAY = timedelta(days=1)
 
 TERMINAL = "terminal"
 
@@ -126,8 +132,12 @@ class Collector:
         minute = now.replace(second=0, microsecond=0)
         if minute != self._minute:
             self._minute = minute
+            before = self._begun
             self._failures = self._ask_broker(minute)
             self._journal_failures()
+            if before and self._begun == minute and TERMINAL not in self._failures:
+                with suppress(*_FAILURES):  # the next thorough look judges as well
+                    self._judge(min(before, minute))  # the clock may have been set back in between
             # a scan stands for an hour: none without the broker, none on the odd spreads after a break
             settled = is_market_open(now) and is_market_open(now - scanner.RECENT)
             if settled and TERMINAL not in self._failures:
@@ -190,6 +200,24 @@ class Collector:
                     self._note(text, ref, "warning")
             elif told and passed(told[0].ts, now, STEADY):
                 self._note(f"{'broker' if place == TERMINAL else place}: dane znowu naplywaja", ref, "info")
+
+    def _judge(self, before: datetime) -> None:
+        """Say once about every session of a week what is wrong with its quotes, and when that is over.
+
+        They had all ended at the thorough look `before` this one. So what the terminal gets late has had
+        time to arrive.
+        """
+        readable = [market for market in self._symbols if market not in self._failures]
+        last = trading_day(before) - DAY
+        for day in sessions(last - 6 * DAY, last):
+            ref = f"quotes:{day}"
+            told = [e.severity for e in self._db.events(kind="error", ref=ref, limit=1)]
+            shares = quality.shares(self._store, day, readable)
+            if text := _faults(shares, quality.spikes(self._store, day, readable)):
+                if not told:
+                    self._note(f"notowania z sesji {day:%d.%m.%Y} {text}", ref, "warning")
+            elif told == ["warning"] and not self._failures:
+                self._note(f"notowania z sesji {day:%d.%m.%Y} sa juz w porzadku", ref, "info")
 
     def _note(self, text: str, ref: str, severity: str) -> None:
         now = self._clock.now()
@@ -360,6 +388,19 @@ def _named(file: Path) -> datetime:
 def _month(moment: datetime) -> datetime:
     """The first minute of its month."""
     return moment.replace(day=1, hour=0, minute=0)
+
+
+def _faults(shares: Mapping[str, float], spikes: Sequence[quality.Spike]) -> str:
+    """What is wrong with the quotes of a session; empty when nothing is."""
+    parts = []
+    if short := [f"{market} {share:.0%}" for market, share in shares.items() if share < quality.SHORT]:
+        parts.append(f"niepelne: {', '.join(short)} zwyklej liczby minut")
+    if spikes:
+        largest = sorted(spikes, key=lambda s: -abs(s.size))[:NAMED]
+        named = [f"{s.market} {s.time.astimezone(WARSAW):%d.%m %H:%M} {s.size:+.1%}" for s in largest]
+        more = f" i jeszcze {len(spikes) - NAMED}" if len(spikes) > NAMED else ""
+        parts.append(f"podejrzane, skok ceny na jedna minute: {', '.join(named)}{more}")
+    return "; ".join(parts)
 
 
 def _shape(text: str) -> str:

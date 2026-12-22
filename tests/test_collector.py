@@ -2,6 +2,7 @@
 
 import io
 import os
+import re
 import sys
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -193,10 +194,11 @@ def test_a_symbol_without_quotes_is_asked_for_the_last_days_only(world):
     assert end - start <= 4 * DAY + MINUTE
 
 
-def outage(world: World, length: timedelta) -> pl.DataFrame:
-    """From now on the terminal gets nothing for so long. Returns the prices that it will have missed."""
+def outage(world: World, length: timedelta, start: datetime = END, market: str = "XAUUSD") -> pl.DataFrame:
+    """The terminal gets nothing for so long, from now on by default. Returns what it will have missed."""
     prices = random_market(days=60, start=END - 31 * DAY)
-    world.api.history("XAUUSD", prices.filter(~pl.col("t").is_between(END, END + length, closed="left")))
+    missed = pl.col("t").is_between(start, start + length, closed="left")
+    world.api.history(market, prices.filter(~missed))
     return prices
 
 
@@ -579,6 +581,139 @@ def test_a_full_disk_is_reported_and_the_minutes_follow_later(world):
     world.let_pass(collector, 3)
     world.assert_complete(world.bars()["t"].min(), END + 3 * MINUTE)
     assert len(world.errors("warning")) == 1
+
+
+# -- sessions with holes or wrong prices -----------------------------------------------------------
+
+
+#: A morning in New York, in the session that was the last one to end before the collector starts.
+MONDAY = datetime(2026, 12, 21, 13, tzinfo=UTC)
+HOLE = "notowania z sesji 21.12.2026 niepelne: XAUUSD 87% zwyklej liczby minut"
+
+
+def look(world: World, collector: Collector, times: int = 1) -> list[str]:
+    """Thorough looks, six hours after each other. Returns what the journal says afterwards."""
+    for _ in range(times):
+        six_hours_later(world, collector)
+    return [e.payload["message"] for e in world.errors()]
+
+
+def test_a_session_with_holes_is_told_once_with_all_its_markets(world):
+    world.api.add("GBPUSD", 1.27)
+    outage(world, 3 * HOUR, MONDAY)
+    outage(world, 12 * HOUR, MONDAY - 6 * HOUR, "EURUSD")
+    collector = world.start("GBPUSD", *BOTH)
+    collector.step()
+    text = "notowania z sesji 21.12.2026 niepelne: EURUSD 48%, XAUUSD 87% zwyklej liczby minut"
+    assert look(world, collector, 2) == [text]
+    assert look(world, world.start(*BOTH), 2) == [text]
+    [event] = world.errors()
+    assert (event.actor, event.severity) == ("collector", "warning")
+    assert not event.ref.startswith("phone:")
+    assert world.beat.status == "ok"  # nothing is out of order now
+
+
+def test_missed_minutes_have_six_hours_to_arrive_before_a_session_is_judged(world):
+    """After a start the terminal may still be about to fetch what it has missed."""
+    prices = outage(world, 3 * HOUR, MONDAY)
+    collector = world.start()
+    collector.step()
+    world.let_pass(collector, 2)
+    assert world.errors() == []
+    world.api.history("XAUUSD", prices)
+    assert look(world, collector, 3) == []
+
+
+def test_a_session_is_judged_after_its_end_and_not_while_it_runs(world):
+    outage(world, 3 * HOUR)
+    collector = world.start()
+    collector.step()
+    assert look(world, collector, 2) == []  # at 4 and 10 p.m. in New York, and it ends at 5
+    assert look(world, collector) == [HOLE.replace("21.", "22.", 1)]
+
+
+def test_a_session_that_is_filled_up_after_its_warning_is_told_as_well(world):
+    prices = outage(world, 3 * HOUR, MONDAY)
+    collector = world.start()
+    collector.step()
+    look(world, collector)
+    world.api.history("XAUUSD", prices)
+    assert look(world, collector, 3) == [HOLE, "notowania z sesji 21.12.2026 sa juz w porzadku"]
+    assert [e.severity for e in world.errors()] == ["warning", "info"]
+
+
+def test_the_sessions_of_a_week_without_the_program_are_judged_afterwards(world):
+    outage(world, 3 * HOUR)
+    world.clock.advance(days=7)
+    collector = world.start()
+    collector.step()
+    assert look(world, collector) == [HOLE.replace("21.", "22.", 1)]
+
+
+def test_a_clock_that_was_ahead_lets_no_running_session_be_judged(world):
+    world.api.history("XAUUSD", random_market(days=31, start=END - 31 * DAY))
+    world.clock.time = NOW + 2 * DAY
+    collector = world.start()
+    collector.step()
+    world.clock.time = NOW
+    collector.step()
+    assert world.errors() == []
+
+
+def wild(world: World, sizes: dict[datetime, float]) -> list[float]:
+    """The terminal shows several times the price in some minutes. Returns the percentages that are told."""
+    prices = random_market(days=60, start=END - 31 * DAY)
+    times = pl.col("t").replace_strict(sizes, default=1.0, return_dtype=pl.Float64)
+    world.api.history("XAUUSD", prices.with_columns(pl.col("bh") * times, pl.col("bc") * times))
+    collector = world.start()
+    collector.step()
+    [text] = look(world, collector, 2)
+    return [float(found) for found in re.findall(r"([-+][\d.]+)%", text)]
+
+
+def test_a_price_that_is_wrong_for_a_minute_is_told_in_polish_time(world):
+    assert wild(world, {MONDAY + 5 * HOUR: 10}) == pytest.approx([900], abs=1)
+    said = "notowania z sesji 21.12.2026 podejrzane, skok ceny na jedna minute: XAUUSD 21.12 19:00 +"
+    assert world.errors()[0].payload["message"].startswith(said)
+
+
+def test_of_many_wrong_prices_the_largest_are_named_and_the_others_counted(world):
+    many = {MONDAY + n * 10 * MINUTE: 2.0 + n for n in range(8)}
+    assert wild(world, many) == pytest.approx([800, 700, 600], abs=1)
+    assert world.errors()[0].payload["message"].endswith(" i jeszcze 5")
+
+
+def test_a_market_that_cannot_be_read_is_judged_when_it_can_be(world):
+    outage(world, 3 * HOUR, MONDAY, "EURUSD")
+    collector = world.start(*BOTH)
+    collector.step()
+    world.broker.broken["EURUSD"] = OSError(5, "Input/output error")
+    hole = HOLE.replace("XAUUSD", "EURUSD")
+    assert hole not in look(world, collector)
+    del world.broker.broken["EURUSD"]
+    assert look(world, collector)[-1] == hole
+    world.broker.broken["EURUSD"] = OSError(5, "Input/output error")
+    assert not any("w porzadku" in text for text in look(world, collector))
+
+
+def test_a_session_with_a_locked_file_is_judged_at_the_next_look(world):
+    outage(world, 3 * HOUR, MONDAY)
+    world.store = Held(world.store.root, NOW - 32 * DAY)
+    collector = world.start()
+    collector.step()
+    assert look(world, collector) == []
+    world.store.until = NOW - 60 * DAY
+    assert look(world, collector) == [HOLE]
+
+
+def test_no_session_is_judged_without_the_broker(world):
+    """The terminal shows only what it has got so far."""
+    outage(world, 3 * HOUR, MONDAY)
+    collector = world.start()
+    collector.step()
+    world.api.disconnect()
+    look(world, collector)
+    assert [e.ref for e in world.errors()] == ["data:terminal"]
 
 
 # -- failures of the broker ------------------------------------------------------------------------
@@ -1018,14 +1153,18 @@ def test_a_scan_survives_a_file_that_cannot_be_read(world):
 class Held(BarStore):
     """Another program has locked the old files of gold, as a backup or a virus scanner does in Windows."""
 
+    def __init__(self, root: Path, until: datetime) -> None:
+        super().__init__(root)
+        self.until = until
+
     def load(self, feed: str, symbol: str, start: datetime | None = None, end: datetime | None = None) -> Any:
-        if symbol == "XAUUSD" and start is not None and start < NOW - 60 * DAY:
+        if symbol == "XAUUSD" and start is not None and start < self.until:
             raise PermissionError(13, "The process cannot access the file")
         return super().load(feed, symbol, start, end)
 
 
 def test_a_scan_survives_a_file_that_is_locked(world):
-    world.store = Held(world.store.root)
+    world.store = Held(world.store.root, NOW - 60 * DAY)
     world.start(*BOTH).step()
     assert reasons(world, "XAUUSD")[0] == "nie da sie odczytac swiec"
     assert reasons(world, "EURUSD") == ()
