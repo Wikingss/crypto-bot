@@ -24,7 +24,7 @@ import httpx2
 from desk import board
 from desk.ai import auditor, researcher, scientist
 from desk.ai.budget import Budget
-from desk.ai.client import AiUnavailable, ClaudeModel, Model, RoleContext, connect
+from desk.ai.client import AiUnavailable, ClaudeModel, Model, RoleContext, connect, strange
 from desk.ai.sources import clean, plain
 from desk.clock import NEW_YORK, flat_deadline, is_session
 from desk.context import Context
@@ -182,8 +182,7 @@ def _forbidden(ctx: Context) -> str:
         return "agenci AI sa wylaczeni w ustawieniach"
     if not key:
         return "brak klucza ANTHROPIC_API_KEY w pliku .env, po wpisaniu uruchom system ponownie"
-    if not (key.isascii() and key.isprintable()) or " " in key:
-        # the SDK reports some of these as a lost connection, and a person would look in the wrong place
+    if strange(key):
         return "klucz ANTHROPIC_API_KEY ma niedozwolone znaki, po poprawieniu uruchom system ponownie"
     return ""
 

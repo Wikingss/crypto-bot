@@ -7,16 +7,17 @@ schema, or `AiUnavailable` with one of `REASONS`.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, NoReturn, Protocol
 
 import anthropic
 import httpx
 import httpx2
+from anthropic.types import ModelInfo
 from pydantic import BaseModel, Field, ValidationError
 
-from desk.ai.budget import STAND_INS, Budget, BudgetExceeded, Usage, estimate_tokens, worst_case
+from desk.ai.budget import PRICES, STAND_INS, Budget, BudgetExceeded, Usage, estimate_tokens, worst_case
 from desk.config import Settings
 from desk.store.db import Database, dumps
 
@@ -46,6 +47,7 @@ REASONS = {
 
 _ADDRESS = "https://api.anthropic.com"
 _TIMEOUT = anthropic.Timeout(120, connect=10)
+_SHORT = anthropic.Timeout(20, connect=10)
 _FALLBACK_BETA: Literal["server-side-fallback-2026-07-01"] = "server-side-fallback-2026-07-01"
 #: The service adds instructions of its own about the format of the answer.
 _ADDED_TOKENS = 1000
@@ -166,6 +168,31 @@ def connect(key: str, alive: Callable[[], None], http_client: httpx2.Client) -> 
         middleware=[_Careful(alive)],
         http_client=http_client,
     )
+
+
+def strange(key: str) -> bool:
+    """Has it signs that no key has? The SDK reports some of these as a lost connection, and a person
+    would look in the wrong place."""
+    return not (key.isascii() and key.isprintable()) or " " in key
+
+
+def introduce(client: anthropic.Anthropic, models: Iterable[str]) -> None:
+    """Does the key open these models? The question costs nothing. Raises `AiUnavailable`."""
+    for model in dict.fromkeys(models):
+        if model not in PRICES:
+            raise AiUnavailable("no_price", model)
+        try:
+            found = client.models.retrieve(model, timeout=_SHORT)
+        except _Lost as exc:
+            raise AiUnavailable(exc.reason, exc.detail) from None
+        except anthropic.APIConnectionError as exc:
+            raise AiUnavailable("connection", type(exc.__cause__).__name__) from None
+        except anthropic.APIStatusError as exc:
+            raise AiUnavailable(_reason(exc), _said(exc, client.api_key or "")) from None
+        if not isinstance(found, ModelInfo) or found.id != model:
+            raise AiUnavailable("invalid_answer", model)
+        if found.lifecycle == "retired":
+            raise AiUnavailable("request", f"model {model} jest wycofany")
 
 
 class _Tokens(BaseModel):

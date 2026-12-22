@@ -8,7 +8,7 @@ import sqlite3
 import struct
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -19,15 +19,17 @@ from types import SimpleNamespace
 import polars as pl
 import pytest
 
-from desk import doctor, switches
+from desk import doctor, switches, tryout
+from desk.ai.client import AiUnavailable
 from desk.broker.base import Broker
-from desk.broker.mt5 import Mt5Broker
+from desk.broker.mt5 import Mt5Broker, masked
 from desk.config import BrokerSettings, PaperSettings
 from desk.context import Context, open_context
 from desk.doctor import Probe, examine
 from desk.domain import Check, Mode, OrderRequest, Side, SymbolSpec
 from desk.lab import report
 from desk.quant.strategy import code_fingerprint
+from tests.ai.doubles import Claude, error
 from tests.broker.fake_mt5 import CONSTANTS, FakeMt5, ManualClock
 from tests.factories import intent
 from tests.quant.market import random_market
@@ -35,8 +37,8 @@ from tests.quant.market import random_market
 NOW = datetime(2026, 11, 10, 15, 0, tzinfo=UTC)
 NAMES = [
     "python", "config", "disk", "database", "strategies", "calendar", "clock", "terminal", "build", "account",
-    "login", "server_time", "symbols", "sizing", "history", "foreign_positions", "mcp_ports", "session", "ai",
-    "alerts",
+    "login", "server_time", "symbols", "sizing", "history", "foreign_positions", "try_order", "mcp_ports",
+    "session", "ai", "alerts",
 ]  # fmt: skip
 #: Checks that ask the broker and come after the connection itself.
 ASK_THE_BROKER = {
@@ -57,6 +59,7 @@ def computer(**answers: object) -> Probe:
         "clock_error": 0.01,
         "port_open": False,
         "interactive": True,
+        "models": None,
     }
 
     def reply(answer: object) -> Callable[..., object]:
@@ -96,8 +99,8 @@ class Desk:
         for check in found:
             assert check.detail == " ".join(check.detail.split()) != ""  # one line
             assert str(LOGIN) not in check.detail
-            assert not any(secret in check.detail for secret in SECRETS)
-        assert self.ctx.secrets.anthropic_api_key in ("", SECRETS[0])
+            key = self.ctx.secrets.anthropic_api_key
+            assert not any(secret in check.detail for secret in (*SECRETS, key) if secret)
         return {c.name: c for c in found}
 
     def failures(self, broker: Broker | None = None, **options: object) -> dict[str, str]:
@@ -116,6 +119,7 @@ def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Desk]:
     (tmp_path / ".env").write_text(ENVIRONMENT, encoding="utf-8")
     clock = ManualClock(NOW)
     with open_context(config, clock=clock) as ctx:
+        ctx.db.set_control(tryout.KEY, masked(LOGIN, SERVER), actor="cli", now=NOW, reason="proba")
         yield Desk(ctx, clock)
 
 
@@ -212,7 +216,7 @@ def test_a_market_that_does_not_exist_is_a_mistake_in_the_settings(desk):
 def test_a_journal_changed_behind_the_back_of_the_program_is_found(desk):
     for n in range(3):
         desk.ctx.db.log("test", "system", {"n": n}, now=NOW)
-    assert "wpisow: 3" in desk.checks()["database"].detail
+    assert "wpisow: 4" in desk.checks()["database"].detail
     with desk.ctx.db.write() as con:
         con.execute("DROP TRIGGER events_no_update")
         con.execute("UPDATE events SET payload = '{}' WHERE id = 2")
@@ -261,11 +265,13 @@ SCORE = report.Score(
 )  # fmt: skip
 
 
-def publish(desk: Desk, *verdicts: str, code: str | None = None) -> Path:
+def publish(
+    desk: Desk, *verdicts: str, code: str | None = None, markets: Sequence[str] = ("XAUUSD",)
+) -> Path:
     """The lab's report with one trial for every verdict."""
     trials = [
         report.Trial(
-            id=f"noise-{n:04d}-gold", family="noise", params={}, group="GOLD", symbols=["XAUUSD"],
+            id=f"noise-{n:04d}-gold", family="noise", params={}, group="GOLD", symbols=list(markets),
             research=SCORE, stressed_mean_r=0.03, deflated=0.5, holdout=SCORE, verdict=verdict, reasons=[],
         )
         for n, verdict in enumerate(verdicts)
@@ -420,7 +426,7 @@ def test_an_account_that_programs_may_only_watch_is_found(desk):
 def test_the_demo_account_has_to_be_chosen_before_orders_are_sent(desk):
     desk.configure("broker", login=0, server="")
     failed = desk.failures()
-    assert list(failed) == ["login"]
+    assert list(failed) == ["login", "try_order"]
     assert "[broker]" in failed["login"]
     check = desk.checks(for_demo=False)["login"]
     assert check.ok
@@ -520,6 +526,53 @@ def test_a_position_too_large_for_the_account_is_told_but_allowed(desk):
     assert check.ok
     assert check.detail.startswith("uwaga")
     assert "2.50 USD" in check.detail
+
+
+def test_the_other_markets_of_the_strategies_are_compared_with_the_limit_too(desk):
+    """The stand-in's prices move by one percent a day, so the typical stop is 0.4 percent."""
+    publish(desk, "EXPERIMENT", markets=["SPXUSD", "XAUUSD", "NSXUSD", "GRXEUR"])
+    desk.api.account["balance"] = 1000.0
+    desk.api.add("GOLD.mini", 3600.0, contract=10.0)
+    desk.api.add("US500", 6000.0, contract=10.0)
+    desk.api.add("US100", 25_000.0, contract=10.0)
+    check = desk.checks()["symbols"]
+    assert check.ok
+    assert check.detail.startswith("uwaga")
+    assert "SPXUSD (US500) 2.40" in check.detail
+    assert "za duzo na limit: NSXUSD (US100) 10.00" in check.detail
+    assert "broker nie ma: GRXEUR" in check.detail
+    assert "mniejszy kontrakt" in check.detail
+    assert check.detail.count("GOLD.mini") == 1
+
+
+def test_markets_of_strategies_that_will_not_trade_do_not_matter(desk):
+    publish(desk, "REJECTED", markets=["SPXUSD", "GRXEUR"])
+    detail = desk.checks()["symbols"].detail
+    assert "uwaga" not in detail
+    assert "SPXUSD" not in detail
+
+
+def test_when_everything_fits_there_is_nothing_to_worry_about(desk):
+    publish(desk, "EXPERIMENT", markets=["SPXUSD"])
+    desk.api.add("US500", 6000.0, contract=10.0)
+    detail = desk.checks()["symbols"].detail
+    assert "SPXUSD (US500) 2.40" in detail
+    assert "uwaga" not in detail
+
+
+def test_a_market_without_history_is_no_reason_to_stop(desk):
+    publish(desk, "EXPERIMENT", markets=["SPXUSD"])
+    desk.api.add("US500", 6000.0)
+    read = desk.api.copy_rates_range
+
+    def ask(symbol, *args):
+        return desk.api._fail(-1) if symbol == "US500" else read(symbol, *args)
+
+    desk.api.copy_rates_range = ask
+    check = desk.checks()["symbols"]
+    assert check.ok
+    assert check.detail.startswith("uwaga")
+    assert "nie wiadomo: SPXUSD" in check.detail
 
 
 def test_before_the_demo_mode_the_simulated_balance_counts(desk):
@@ -671,6 +724,21 @@ def test_a_position_that_the_journal_does_not_expect_is_foreign(desk, more):
     assert list(desk.failures()) == ["foreign_positions"]
 
 
+# -- the trial order ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("done", ["", masked(5_019_967, SERVER), masked(LOGIN, "Broker-Demo2")])
+def test_without_a_trial_order_on_this_account_there_is_no_demo_mode(desk, done):
+    desk.ctx.db.set_control(tryout.KEY, done, actor="cli", now=NOW, reason="proba")
+    failed = desk.failures()
+    assert list(failed) == ["try_order"]
+    assert "desk try-order" in failed["try_order"]
+    check = desk.checks(for_demo=False)["try_order"]
+    assert check.ok
+    assert check.detail.startswith("uwaga")
+    assert "desk try-order" in check.detail
+
+
 # -- the rest -----------------------------------------------------------------------------------
 
 
@@ -681,6 +749,50 @@ def test_agents_need_a_key_or_have_to_be_switched_off(desk):
     assert "ANTHROPIC_API_KEY" in failed["ai"]
     desk.configure("ai", enabled=False)
     assert desk.failures() == {}
+
+
+def test_the_key_is_tried_on_the_model_of_every_role(desk):
+    asked = []
+    desk.configure("ai", auditor="claude-sonnet-5-6")
+    check = desk.checks(models=lambda key, names: asked.append((key, set(names))))["ai"]
+    assert asked == [(SECRETS[0], {"claude-opus-5-6", "claude-sonnet-5-6"})]
+    assert check.ok
+    assert "0.50 USD dziennie" in check.detail
+    assert "uwaga" not in check.detail
+
+
+@pytest.mark.parametrize("reason", ["auth", "billing", "request", "no_price", "spend_limit"])
+def test_a_key_that_does_not_work_is_a_fault(desk, reason):
+    failed = desk.failures(models=AiUnavailable(reason, "HTTP 401"))
+    assert list(failed) == ["ai"]
+    assert "HTTP 401" in failed["ai"]
+    assert "enabled = false" in failed["ai"]
+
+
+@pytest.mark.parametrize("reason", ["connection", "timeout", "overloaded", "server", "rate_limit"])
+def test_a_service_that_is_down_for_a_moment_does_not_stop_the_desk(desk, reason):
+    """The desk trades without the models as well, so this must not be in the way of the demo mode."""
+    check = desk.checks(models=AiUnavailable(reason, "ConnectError"))["ai"]
+    assert check.ok
+    assert check.detail.startswith("uwaga")
+
+
+def test_a_key_with_signs_that_no_key_has_is_not_sent_anywhere(desk):
+    desk.ctx = replace(desk.ctx, secrets=replace(desk.ctx.secrets, anthropic_api_key="sk-ant secret"))
+    asked = []
+    [detail] = desk.failures(models=lambda *question: asked.append(question)).values()
+    assert "niedozwolone znaki" in detail
+    assert asked == []
+
+
+def test_the_probe_asks_the_service_about_the_models(monkeypatch):
+    claude = Claude(error(401, "authentication_error", "invalid x-api-key"))
+    ways = {False: claude.http}  # the key must not follow a redirection to another address
+    monkeypatch.setattr("anthropic.DefaultHttpxClient", lambda follow_redirects: ways[follow_redirects])
+    with pytest.raises(AiUnavailable) as failed:
+        Probe().models(SECRETS[0], ["claude-opus-5-6"])
+    assert failed.value.reason == "auth"
+    assert [str(r.url) for r in claude.requests] == ["https://api.anthropic.com/v1/models/claude-opus-5-6"]
 
 
 @pytest.mark.parametrize(

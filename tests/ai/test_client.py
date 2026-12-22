@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from desk.ai.auditor import Audit
 from desk.ai.budget import Budget
-from desk.ai.client import REASONS, AiUnavailable, ClaudeModel, connect
+from desk.ai.client import REASONS, AiUnavailable, ClaudeModel, connect, introduce
 from desk.ai.researcher import Briefing
 from desk.ai.scientist import Ideas
 from desk.config import OPUS, AiSettings
@@ -458,3 +458,60 @@ def test_a_model_without_a_price_is_refused_before_anything_is_sent(db):
 
 def test_every_reason_has_words_for_the_owner_that_a_windows_console_can_print():
     assert all(text.isascii() and text for text in REASONS.values())
+
+
+# -- the question before anything is asked ------------------------------------------------------
+
+
+def card(model=OPUS, **more) -> httpx2.Response:
+    """What the service tells about one of its models."""
+    known = {"id": model, "type": "model", "display_name": "Claude", "created_at": "2026-10-01T00:00:00Z"}
+    return httpx2.Response(200, json=known | {"lifecycle": "active"} | more, headers={"request-id": "req_03"})
+
+
+def introduced(*answers, models=(OPUS,)) -> Claude:
+    claude = Claude(*answers)
+    introduce(connect(KEY, lambda: None, claude.http), models)
+    return claude
+
+
+def test_every_model_is_looked_up_once_and_nothing_is_asked():
+    claude = introduced(card(), card(HAIKU), models=[OPUS, HAIKU, OPUS])
+    assert [(r.method, r.url.path) for r in claude.requests] == [
+        ("GET", f"/v1/models/{OPUS}"),
+        ("GET", f"/v1/models/{HAIKU}"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason", "said"),
+    [
+        (error(401, "authentication_error", "invalid x-api-key"), "auth", "invalid x-api-key"),
+        (error(403, "permission_error"), "auth", "ANTHROPIC_API_KEY"),
+        (error(404, "not_found_error", "model: claude-opus-5-6"), "request", "claude-opus-5-6"),
+        (card(lifecycle="retired"), "request", "claude-opus-5-6"),
+        (httpx2.ReadTimeout("slow"), "timeout", ""),
+        (httpx2.ReadError("reset"), "connection", ""),
+        (httpx2.Response(200, html="<h1>Zaloguj sie do sieci hotelowej</h1>"), "invalid_answer", ""),
+        (httpx2.Response(200, json=["nie", "ten", "ksztalt"]), "invalid_answer", ""),
+        (httpx2.Response(200, json={"status": "ok"}), "invalid_answer", ""),
+    ],
+)
+def test_a_key_or_a_model_that_does_not_work_is_found_before_anything_is_asked(answer, reason, said):
+    with pytest.raises(AiUnavailable) as failed:
+        introduced(answer)
+    assert failed.value.reason == reason
+    assert said in str(failed.value)
+    assert KEY not in str(failed.value)
+
+
+def test_a_service_that_cannot_be_reached_is_no_fault_of_the_key():
+    with pytest.raises(AiUnavailable) as failed:
+        introduced(*[httpx2.ConnectError("refused")] * 3)
+    assert failed.value.reason == "connection"
+
+
+def test_a_model_without_a_price_is_not_even_looked_up():
+    with pytest.raises(AiUnavailable) as failed:
+        introduced(models=["claude-opus-99"])
+    assert failed.value.reason == "no_price"

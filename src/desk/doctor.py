@@ -13,26 +13,29 @@ import sqlite3
 import struct
 import sys
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from contextlib import suppress
 from datetime import date, timedelta
 from functools import cached_property
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+import anthropic
 import polars as pl
 
-from desk import scanner, switches
+from desk import scanner, switches, tryout
+from desk.ai.client import AiUnavailable, connect, introduce, strange
 from desk.broker.base import Broker, BrokerError
 from desk.broker.choose import Choice, choose
 from desk.broker.mt5 import SYMBOL_TRADE_MODE_FULL, masked
 from desk.clock import Clock, is_session, trading_day
 from desk.context import Context
-from desk.domain import Check, Mode, Side, Terminal
+from desk.domain import Check, Mode, Side, SymbolSpec, Terminal
 from desk.lab.report import load
 from desk.markets import MARKETS
 from desk.quant.bars import Bars, resample
 from desk.quant.daily import average_range
-from desk.quant.strategies.common import RANGE_DAYS
+from desk.quant.strategies.common import RANGE_DAYS, calendar_days
 from desk.quant.strategy import code_fingerprint
 from desk.releases import missing, official
 from desk.store.db import JournalBroken
@@ -54,6 +57,7 @@ NAMES = (
     "sizing",
     "history",
     "foreign_positions",
+    "try_order",
     "mcp_ports",
     "session",
     "ai",
@@ -67,6 +71,9 @@ HISTORY = timedelta(days=200)
 _FREE_BYTES = 5e9
 _CLOCK_SECONDS = 2.0
 _TOLERANCE = 0.05
+#: Verdicts of the lab with which a strategy trades, and what its other markets mean for the account.
+_MAY_TRADE = ("APPROVED", "EXPERIMENT")
+_FITS, _TOO_LARGE = "mieszcza sie tez", "za duzo na limit"
 #: Sessions that may be missing in the history: a broker can stay closed on a local holiday.
 _HOLES = 3
 #: Local servers through which any program, also a language model, could place orders past the desk.
@@ -74,6 +81,8 @@ _MCP_PORTS = {
     22345: "w MetaEditorze (Narzedzia > Opcje > MCP)",
     22346: "w terminalu (Narzedzia > Opcje > MCP, Enable internal server)",
 }
+#: Troubles of the service of the language models that need nobody's help.
+_PASSES = {"connection", "timeout", "rate_limit", "overloaded", "server"}
 _TIME_SERVERS = (("time.cloudflare.com", 123), ("time.google.com", 123), ("time.windows.com", 123))
 _SECONDS_1900_TO_1970 = 2_208_988_800
 
@@ -116,6 +125,11 @@ class Probe:
                 return True
         except ConnectionRefusedError:
             return False
+
+    def models(self, key: str, names: Iterable[str]) -> None:
+        """Does the key open these language models? Costs nothing. Raises `AiUnavailable`."""
+        with anthropic.DefaultHttpxClient(follow_redirects=False) as line:
+            introduce(connect(key, lambda: None, line), names)
 
     def interactive(self) -> bool | None:
         """Do we run on somebody's desktop, without which the terminal does not work? Windows only."""
@@ -342,16 +356,19 @@ class _Exam:
 
     @cached_property
     def _gold_bars(self) -> tuple[Bars, str]:
-        """Hourly gold bars as far back as the terminal answers, and why it did not go further.
+        return self._hours(GOLD, self._gold, HISTORY)
+
+    def _hours(self, market: str, symbol: str, span: timedelta) -> tuple[Bars, str]:
+        """Hourly bars as far back as the terminal answers, and why it did not go further.
 
         Asked backwards in steps, because a terminal can answer a period before its first bar with an
         error, and then the shorter history it does have would stay unknown.
         """
         now, parts, reason = self._ctx.clock.now(), list[pl.DataFrame](), ""
         end = now
-        while end > now - HISTORY:
+        while end > now - span:
             try:
-                part = self._market.minutes(self._gold, end - timedelta(days=28), end)
+                part = self._market.minutes(symbol, end - timedelta(days=28), end)
             except BrokerError as exc:
                 reason = str(exc)
                 break
@@ -360,33 +377,61 @@ class _Exam:
             parts.append(part)
             end -= timedelta(days=28)
         if not parts:
-            raise _Problem(reason or f"{self._gold}: brak swiec minutowych")
-        return resample(pl.concat(reversed(parts)), GOLD, 60), reason
+            raise _Problem(reason or f"{symbol}: brak swiec minutowych")
+        return resample(pl.concat(reversed(parts)), market, 60), reason
+
+    def _least_risk(self, spec: SymbolSpec, bars: Bars) -> tuple[float, float]:
+        """What the smallest position risks with a typical stop, and that stop."""
+        if spec.trade_mode != SYMBOL_TRADE_MODE_FULL:
+            raise _Problem(f"{spec.name}: broker nie pozwala teraz otwierac pozycji")
+        stop = scanner.STOP * float(average_range(bars, RANGE_DAYS)[-1])
+        if not stop > 0:
+            raise _Problem(f"{spec.name}: za krotka historia, by ocenic typowy stop")
+        return spec.min_risk(stop), stop
+
+    def _others(self, limit: float) -> dict[str, list[str]]:
+        """The other markets in which a strategy may trade, by what the smallest position there means."""
+        report, found = None, dict[str, list[str]]()
+        with suppress(ValueError):  # told by `strategies`
+            report = load(self._ctx.settings.home / "research" / "results.json")
+        chosen = [t.symbols for t in report.trials if t.verdict in _MAY_TRADE] if report else []
+        for market in dict.fromkeys(m for markets in chosen for m in markets if m != GOLD):
+            if market not in self._choices:
+                found.setdefault("broker nie ma", []).append(market)
+                continue
+            symbol = self._choices[market].symbol
+            try:
+                bars, _ = self._hours(market, symbol, timedelta(days=calendar_days(scanner.NEEDED_DAYS)))
+                risk, _ = self._least_risk(self._market.spec(symbol), bars)
+            except (BrokerError, _Problem) as exc:
+                found.setdefault("nie wiadomo", []).append(f"{market} ({exc})")
+            else:
+                found.setdefault(_FITS if risk <= limit else _TOO_LARGE, []).append(
+                    f"{market} ({symbol}) {risk:.2f}"
+                )
+        return found
 
     def symbols(self) -> str:
         spec = self._market.spec(self._gold)
-        if spec.trade_mode != SYMBOL_TRADE_MODE_FULL:
-            raise _Problem(f"{spec.name}: broker nie pozwala teraz otwierac pozycji")
-        stop = scanner.STOP * float(average_range(self._gold_bars[0], RANGE_DAYS)[-1])
-        if not stop > 0:
-            raise _Problem(f"{spec.name}: za krotka historia, by ocenic typowy stop")
+        risk, stop = self._least_risk(spec, self._gold_bars[0])
         account, settings = self._market.account(), self._ctx.settings
         on_demo = self._for_demo or switches.mode(self._ctx.db) is Mode.DEMO
         simulated = None if on_demo else settings.paper.balance
         limit = settings.risk.per_trade * (simulated or account.balance)
-        risk = spec.min_risk(stop)
+        others = self._others(limit)
         text = (
             f"zloto to {spec.name}, najmniejsza pozycja {spec.volume_min:g} lota"
             f" ({spec.volume_min * spec.contract_size:g} oz) przy typowym stopie {stop:.2f} ryzykuje"
             f" {risk:.2f} {account.currency}, a limit to {limit:.2f} {account.currency}"
         )
-        if risk <= limit:
+        text = "; ".join([text, *(f"{kind}: {', '.join(markets)}" for kind, markets in others.items())])
+        if risk > limit or _TOO_LARGE in others:
+            larger = "symulacji ([paper] balance w desk.toml)" if simulated else "konta demo"
+            text += "; zlecenia ponad limit beda odrzucane, pomoze mniejszy kontrakt albo wieksze saldo "
+            text += larger
+        elif set(others) <= {_FITS}:
             return text
-        larger = "symulacji ([paper] balance w desk.toml)" if simulated else "konta demo"
-        return (
-            f"uwaga: {text}; zlecenia ponad limit beda odrzucane, pomoze mniejszy kontrakt"
-            f" albo wieksze saldo {larger}"
-        )
+        return f"uwaga: {text}"
 
     def sizing(self) -> str:
         symbols, wrong = [choice.symbol for choice in self._choices.values()], []
@@ -441,6 +486,14 @@ class _Exam:
             raise _Problem(f"{text}; zamknij je albo wybierz osobne konto demo")
         return f"uwaga: {text}"
 
+    def try_order(self) -> str:
+        if tryout.passed(self._ctx):
+            return "zlecenie przeszlo na tym rachunku cala droge"
+        todo = "zadne zlecenie nie przeszlo jeszcze calej drogi; gdy rynek jest otwarty: desk try-order"
+        if self._for_demo:
+            raise _Problem(todo)
+        return f"uwaga: {todo}"
+
     # -- around the desk ---------------------------------------------------------------------
 
     def mcp_ports(self) -> str:
@@ -462,9 +515,19 @@ class _Exam:
         settings = self._ctx.settings.ai
         if not settings.enabled:
             return "agenci AI wylaczeni w ustawieniach"
-        if not self._ctx.secrets.anthropic_api_key:
+        key, instead = self._ctx.secrets.anthropic_api_key, "popraw to albo ustaw [ai] enabled = false"
+        if not key:
             raise _Problem("brak ANTHROPIC_API_KEY w pliku .env: wpisz klucz albo ustaw [ai] enabled = false")
-        return f"klucz ustawiony, limit {settings.daily_usd:.2f} USD dziennie"
+        if strange(key):
+            raise _Problem(f"ANTHROPIC_API_KEY w pliku .env ma niedozwolone znaki: {instead}")
+        limit = f"limit {settings.daily_usd:.2f} USD dziennie i {settings.monthly_usd:.2f} USD miesiecznie"
+        try:
+            self._probe.models(key, [settings.researcher, settings.scientist, settings.auditor])
+        except AiUnavailable as exc:
+            if exc.reason not in _PASSES:
+                raise _Problem(f"{exc}; {instead}") from None
+            return f"uwaga: klucza nie udalo sie teraz sprawdzic ({exc}), handel dziala tez bez AI; {limit}"
+        return f"klucz dziala, {limit}"
 
     def alerts(self) -> str:
         lacking = []
