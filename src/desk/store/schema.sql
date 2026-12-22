@@ -214,7 +214,8 @@ CREATE TABLE calendar (
 ) STRICT;
 CREATE INDEX calendar_ts ON calendar (ts);
 
--- Contract terms as they changed over time; a surprise change stops trading that symbol.
+-- Contract terms as they changed over time. A change that alters the risk wakes the owner; before every
+-- order the gate compares the loss with the broker's own calculator anyway.
 CREATE TABLE instruments (
     symbol TEXT NOT NULL,
     hash   TEXT NOT NULL,
