@@ -184,6 +184,10 @@ class Risk(Seen):
     halted: str = Field(
         description="Powód zatrzymania, które może zdjąć tylko człowiek; pusty, gdy go nie ma"
     )
+    over: str = Field(
+        description="Dlaczego dziś nic się już nie otworzy (dzienny limit straty); mija samo z nową sesją, "
+        "pusty, gdy dzień trwa"
+    )
     per_trade: float = Field(description="Najwięcej, ile wolno zaryzykować na jednej transakcji")
     open_risk: float = Field(description="Łączne ryzyko otwartych pozycji: strata, gdy zadziałają stopy")
     open_limit: float = Field(description="Limit łącznego ryzyka otwartych pozycji")

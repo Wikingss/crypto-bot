@@ -12,14 +12,15 @@ const DATE = format({ timeZone: WARSAW, day: "numeric", month: "short", year: "n
 const DAY = format({ timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const MONTH = format({ timeZone: "UTC", month: "long", year: "numeric" });
 const SHORT_MONTH = format({ timeZone: "UTC", month: "short", year: "numeric" });
-const IN_NEW_YORK = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/New_York",
+const DIGITS = {
   year: "numeric",
   month: "2-digit",
   day: "2-digit",
   hour: "2-digit",
   hourCycle: "h23",
-});
+} as const;
+const IN_WARSAW = format({ ...DIGITS, timeZone: WARSAW });
+const IN_NEW_YORK = format({ ...DIGITS, timeZone: "America/New_York" });
 
 type Part = Intl.DateTimeFormatPartTypes;
 
@@ -41,14 +42,12 @@ export function moment(time: string, now: number, options: { seconds?: boolean }
   return `${date(time, now)},${SPACE}${hour(time, options)}`;
 }
 
-/**
- * A mark on an axis of time with this many seconds between the marks. Where a day has begun since the one
- * before, its date says more than the hour.
- */
-export function mark(when: number, step: number, now: number): string {
-  const time = new Date(when).toISOString();
-  const name = date(time, now);
-  return name === date(new Date(when - step * 1000).toISOString(), now) ? hour(time) : name;
+/** Labels for these moments on an axis, `step` seconds apart. A date where a day has begun, else the hour. */
+export function marks(moments: readonly number[], step: number, now: number): string[] {
+  const time = (moment: number) => new Date(moment).toISOString();
+  const days = moments.map((m) => dateOf(time(m)));
+  const names = dates(days, now);
+  return moments.map((m, i) => (dateOf(time(m - step * 1000)) === days[i] ? hour(time(m)) : names[i]!));
 }
 
 /** From one moment to another. The date stands once when both are on the same day. */
@@ -78,6 +77,24 @@ export function inWarsaw(text: string, said: string): string {
     .replace(/(\d\d:\d\d) UTC/g, (_, time: string) => hour(on(said.slice(0, 10), time)));
 }
 
+/** The date in Warsaw, written as the API writes a trading day: 2027-01-05. */
+export function dateOf(time: string): string {
+  return parts(IN_WARSAW, Date.parse(time), "year", "month", "day").join("-");
+}
+
+/**
+ * Days for an axis. A year stands at the first of them and where it changes, and not at all when it is this
+ * one everywhere.
+ */
+export function dates(days: readonly string[], now: number): string[] {
+  const yearOf = (name: string | undefined) => name?.slice(0, 4);
+  const needed = days.some((name) => yearOf(name) !== year(now));
+  return days.map((name, i) => {
+    const [d, m, y] = parts(DAY, Date.parse(`${name}T12:00:00Z`), "day", "month", "year");
+    return [d, m, ...(needed && y !== yearOf(days[i - 1]) ? [y] : [])].join(SPACE);
+  });
+}
+
 /** A trading day as the API names it, for example 2027-01-05. */
 export function day(name: string, now: number): string {
   const [w, d, m, y] = parts(DAY, Date.parse(`${name}T12:00:00Z`), "weekday", "day", "month", "year");
@@ -102,6 +119,21 @@ export function span(seconds: number): string {
   if (s < 7200) return `${Math.floor(s / 60)}${SPACE}min`;
   if (s < 172_800) return `${Math.floor(s / 3600)}${SPACE}godz.`;
   return plural(Math.floor(s / 86_400), "dzień", "dni", "dni");
+}
+
+/** Sentences of the program count every wait in minutes, over a weekend too: 2760 min becomes 46 godz. */
+export function inHours(text: string): string {
+  return text.replace(/\b(\d+) min\b/g, (short, minutes: string) =>
+    Number(minutes) < 120 ? short : span(Number(minutes) * 60),
+  );
+}
+
+/** The time left until a moment. Whole days are counted by their dates: from Tuesday it is 3 days to Friday. */
+export function until(time: string, now: number): string {
+  const left = (Date.parse(time) - now) / 1000;
+  if (left < 172_800) return span(left);
+  const [today, then] = [new Date(now).toISOString(), time].map((t) => Date.parse(dateOf(t)));
+  return plural((then! - today!) / 86_400_000, "dzień", "dni", "dni");
 }
 
 export function ago(seconds: number): string {

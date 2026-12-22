@@ -1,11 +1,20 @@
 /** The kill switch: a reason, a confirmation, and an honest word about what came of it. */
 
-import { type ReactNode, type RefObject, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import type { Schemas } from "./api";
-import { feed } from "./api";
+import {
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { type Body, type Schemas, feed } from "./api";
 import { Refusal, request } from "./feed";
 import { Mark } from "./parts";
+import { closing } from "./verdict";
 
 export type Outcome =
   | { kind: "stopped"; journaled: boolean }
@@ -13,8 +22,8 @@ export type Outcome =
   | { kind: "refused"; text: string }
   | { kind: "unknown" };
 
-/** The switch works at once, but a locked database can delay the answer by 15 seconds. */
-const PATIENCE_MS = 30_000;
+/** The switch works at once, but the server may wait several seconds for the database before it answers. */
+const PATIENCE_MS = 15_000;
 
 export async function stop(reason: string): Promise<Outcome> {
   // not AbortSignal.timeout: a timer of ours can be tested
@@ -41,72 +50,119 @@ const LONGEST = 500;
 
 type Step = "reason" | "confirm" | "sending" | Outcome;
 
-/** `offered` hides only the button: the dialog stays, because it still has to tell what came of the stop. */
-export function KillSwitch({ offered }: { offered: boolean }) {
+const Open = createContext(() => {});
+
+export function StopButton() {
+  return (
+    <button type="button" className="stop" onClick={use(Open)}>
+      Zatrzymaj handel
+    </button>
+  );
+}
+
+interface SwitchProps {
+  overview: Body<"/api/overview"> | null;
+  /** Seconds since `overview` came. */
+  age: number | null;
+  children: ReactNode;
+}
+
+/** The dialog belongs to the whole panel: what came of a stop has to be told even when its page is gone. */
+export function KillSwitch({ overview, age, children }: SwitchProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [step, setStep] = useState<Step>("reason");
   const [reason, setReason] = useState("");
-
-  function open() {
+  const open = useCallback(() => {
     setStep("reason");
     setReason("");
     dialog.current?.showModal();
-  }
+  }, []);
+  const positions = closing(overview, age);
+  const atBroker = (overview?.account ?? overview?.origin)?.source === "mt5";
 
   async function confirm() {
     setStep("sending");
     setStep(await stop(reason.trim()));
+    // whoever is determined can close any dialog, but not the answer with it
+    if (!dialog.current?.open) dialog.current?.showModal();
     void feed("/api/overview").refresh();
   }
 
   return (
-    <>
-      {offered && (
-        <button type="button" className="stop" onClick={open}>
-          Zatrzymaj handel
-        </button>
-      )}
-      {createPortal(
-        <dialog ref={dialog} aria-labelledby="kill-title" onCancel={(e) => step === "sending" && e.preventDefault()}>
-          {step === "reason" && (
-            <Ask reason={reason} setReason={setReason} next={() => setStep("confirm")} dialog={dialog} />
-          )}
-          {step === "confirm" && (
-            <>
-              <Title>Na pewno zatrzymać?</Title>
-              <p>Od tej chwili system nie otworzy żadnej nowej pozycji, a program handlowy zamknie te, które są otwarte.</p>
-              <p>Wznowić handel da się tylko na serwerze, nie w tym panelu.</p>
-              <p className="quote">Powód: {reason.trim()}</p>
-              <p className="actions">
-                <button type="button" onClick={() => setStep("reason")}>
-                  Wróć
-                </button>
-                <button type="button" className="danger" onClick={() => void confirm()}>
-                  Tak, zatrzymaj
-                </button>
-              </p>
-            </>
-          )}
-          {step === "sending" && (
-            <>
-              <Title>Zatrzymuję…</Title>
-              <p>Może to potrwać do pół minuty. Nie zamykaj tej strony.</p>
-            </>
-          )}
-          {typeof step === "object" && <Result of={step} again={() => setStep("confirm")} dialog={dialog} />}
-        </dialog>,
-        document.body,
-      )}
-    </>
+    <Open value={open}>
+      {children}
+      <dialog
+        ref={dialog}
+        aria-labelledby="kill-title"
+        onCancel={(e) => step === "sending" && e.preventDefault()}
+      >
+        {step === "reason" && (
+          <Ask reason={reason} setReason={setReason} next={() => setStep("confirm")} dialog={dialog} />
+        )}
+        {step === "confirm" && (
+          <>
+            <Title>Na pewno zatrzymać?</Title>
+            <p>Od tej chwili system nie otworzy żadnej nowej pozycji. {positions}</p>
+            <p>Wznowić handel da się tylko na serwerze, nie w tym panelu.</p>
+            <p className="quote">Powód: {reason.trim()}</p>
+            <Actions>
+              <button type="button" onClick={() => setStep("reason")}>
+                Wróć
+              </button>
+              <button type="button" className="danger" onClick={() => void confirm()}>
+                Tak, zatrzymaj
+              </button>
+            </Actions>
+          </>
+        )}
+        {step === "sending" && (
+          <>
+            <Title>Zatrzymuję…</Title>
+            <p>Może to potrwać kilkanaście sekund. Nie zamykaj tej strony.</p>
+          </>
+        )}
+        {typeof step === "object" && (
+          <Result
+            of={step}
+            again={() => setStep("confirm")}
+            dialog={dialog}
+            positions={positions}
+            atBroker={atBroker}
+          />
+        )}
+      </dialog>
+    </Open>
   );
 }
+
+/** One and the same for every drawing, because a new one would take the focus again, out of a field in use. */
+const focus = (title: HTMLElement | null) => title?.focus();
 
 /** Takes the focus of the step before, so that a key held down confirms nothing and a reader hears the news. */
 function Title({ children }: { children: ReactNode }) {
   return (
-    <h2 id="kill-title" tabIndex={-1} ref={(title) => title?.focus()}>
+    <h2 id="kill-title" tabIndex={-1} ref={focus}>
       {children}
     </h2>
+  );
+}
+
+/** Long enough for the second half of a double click, which was meant for the step before. */
+const PAUSE_MS = 700;
+
+function Actions({ children }: { children: ReactNode }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(true), PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  // a click that a key makes has no number; whoever has gone to a button with the keys means it
+  const hold = (event: MouseEvent) => !ready && event.detail > 0 && event.stopPropagation();
+  return (
+    // not disabled: the focus would find nothing in the dialog and leave it
+    <div className={`actions ${ready ? "" : "waiting"}`} onClickCapture={hold}>
+      {children}
+    </div>
   );
 }
 
@@ -142,36 +198,43 @@ function Ask({ reason, setReason, next, dialog }: AskProps) {
           onKeyDown={(event) => event.key === "Enter" && ready && next()}
         />
       </label>
-      <p className="actions">
+      <Actions>
         <button type="button" onClick={() => dialog.current?.close()}>
           Anuluj
         </button>
         <button type="button" className="danger" disabled={!ready} onClick={next}>
           Dalej
         </button>
-      </p>
+      </Actions>
     </>
   );
 }
 
-const BY_HAND = (
-  <p>
-    Handel zatrzymasz też ręcznie na serwerze: poleceniem <code>desk kill</code> albo w MetaTraderze, wyłączając przycisk{" "}
-    <b>Algo Trading</b>.
-  </p>
-);
+interface ResultProps extends Dialog {
+  of: Outcome;
+  again: () => void;
+  /** What becomes of the open positions, and whether they are at the broker. */
+  positions: string;
+  atBroker: boolean;
+}
 
-function Result({ of, again, dialog }: Dialog & { of: Outcome; again: () => void }) {
+function Result({ of, again, dialog, positions, atBroker }: ResultProps) {
   const stopped = of.kind === "stopped";
   return (
     <>
       <Title>
         <Mark tone={stopped ? "good" : "bad"} />{" "}
-        {stopped ? "Handel zatrzymany" : of.kind === "refused" ? "Handel NIE jest zatrzymany" : "Nie wiadomo, czy zadziałało"}
+        {stopped
+          ? "Handel zatrzymany"
+          : of.kind === "refused"
+            ? "Handel NIE jest zatrzymany"
+            : "Nie wiadomo, czy zadziałało"}
       </Title>
       {stopped && (
         <>
-          <p>Nowe pozycje się nie otworzą. Otwarte zamyka program handlowy: sprawdź za chwilę, czy lista jest pusta.</p>
+          <p>
+            Nowe pozycje się nie otworzą. {positions} Sprawdź potem, czy lista otwartych pozycji jest pusta.
+          </p>
           {!of.journaled && <p>Powodu nie udało się zapisać w dzienniku, bo baza danych nie odpowiada.</p>}
           <p>
             Wznowienie, na serwerze: <code>desk unkill --reason "tu powód"</code>
@@ -182,8 +245,19 @@ function Result({ of, again, dialog }: Dialog & { of: Outcome; again: () => void
       {of.kind === "unknown" && (
         <p>Serwer nie odpowiedział. Spróbuj jeszcze raz: ponowne zatrzymanie niczego nie zepsuje.</p>
       )}
-      {!stopped && BY_HAND}
-      <p className="actions">
+      {!stopped && (
+        <p>
+          Handel zatrzymasz też na serwerze, poleceniem <code>desk kill</code>.
+          {atBroker && (
+            <>
+              {" "}
+              Można też wyłączyć w MetaTraderze przycisk <b>Algo Trading</b>, a otwarte pozycje zamknąć w
+              aplikacji MetaTrader 5 na telefonie.
+            </>
+          )}
+        </p>
+      )}
+      <Actions>
         {!stopped && (
           <button type="button" className="danger" onClick={again}>
             Spróbuj jeszcze raz
@@ -192,7 +266,7 @@ function Result({ of, again, dialog }: Dialog & { of: Outcome; again: () => void
         <button type="button" onClick={() => dialog.current?.close()}>
           Zamknij
         </button>
-      </p>
+      </Actions>
     </>
   );
 }

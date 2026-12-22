@@ -12,7 +12,7 @@ export class Guard extends Component<{ children: ReactNode }, { broken: boolean 
     if (!this.state.broken) return this.props.children;
     return (
       <p className="failure">
-        Tej części panelu nie da się pokazać. Handel działa niezależnie od niej.{" "}
+        Tej części panelu nie da się pokazać. Na sam handel to nie wpływa.{" "}
         <button type="button" onClick={() => location.reload()}>
           Wczytaj panel ponownie
         </button>

@@ -204,6 +204,7 @@ def test_a_day_past_its_limit_says_so_once(db):
     b.update(1000.0, 990.0, NOW)
     b.update(990.0, 989.0, NOW + timedelta(minutes=1))
     assert b.state(()).over == "strata dnia 10.00 przekroczyla dzienny limit 10.00"
+    assert (b.view(()).over, b.view(()).halted) == (b.state(()).over, "")
     [event] = db.events()
     assert event.payload["message"] == f"{b.state(()).over}, dzis nic juz nie otworze"
     assert (event.severity, event.ref) == ("warning", "phone:day:DEMO:2027-01-04")

@@ -1,8 +1,8 @@
 import { InR, Money } from "../parts";
-import { day } from "../clock";
+import { dates, day } from "../clock";
 import { count, number, result } from "../numbers";
 import { AXIS, type Drawing, Grid, Labels, Plot, gutter } from "./plot";
-import { type Bar, linear, thin, ticks } from "./scale";
+import { type Bar, linear, path, thin, ticks } from "./scale";
 
 const HEIGHT = 200;
 
@@ -29,10 +29,14 @@ export function DailyChart({ bars, weeks, currency, now }: Props) {
     const pitch = (width - left) / bars.length;
     const x = (i: number) => left + (i + 0.5) * pitch;
     const thick = Math.min(24, Math.max(1, pitch - (pitch >= 5 ? 2 : pitch >= 3 ? 1 : 0)));
-    const at = thin(bars.map((_, i) => x(i)), 84).map((place) => ({
-      x: place,
-      text: day(bars[Math.round((place - left) / pitch - 0.5)]!.day, now).replace(/^\S+\s/, ""),
-    }));
+    const kept = thin(
+      bars.map((_, i) => x(i)),
+      84,
+    );
+    const names = dates(
+      kept.map((place) => bars[Math.round((place - left) / pitch - 0.5)]!.day),
+      now,
+    );
     return {
       places: bars.map((_, i) => x(i)),
       body: (
@@ -46,9 +50,20 @@ export function DailyChart({ bars, weeks, currency, now }: Props) {
             />
           ))}
           {averages.map((name) => (
-            <path key={name} className={`line ${name}`} d={path(bars.map((b, i) => [x(i), b[name]] as const), y)} />
+            <path
+              key={name}
+              className={`line ${name}`}
+              d={path(
+                bars.map((b, i) => [x(i), b[name]] as const),
+                y,
+              )}
+            />
           ))}
-          <Labels at={at} width={width} height={HEIGHT} />
+          <Labels
+            at={kept.map((place, i) => ({ x: place, text: names[i]! }))}
+            width={width}
+            height={HEIGHT}
+          />
         </>
       ),
     };
@@ -102,18 +117,4 @@ function column(x: number, width: number, zero: number, end: number): string {
   const r = Math.min(4, width / 2, Math.abs(end - zero));
   const back = end < zero ? r : -r;
   return `M${x} ${zero}V${end + back}q0 ${-back} ${r} ${-back}h${width - 2 * r}q${r} 0 ${r} ${back}V${zero}z`;
-}
-
-/** A line that is interrupted where a value is missing. */
-export function path(points: readonly (readonly [number, number | null])[], y: (value: number) => number): string {
-  let pen = "M";
-  let line = "";
-  for (const [x, value] of points) {
-    if (value === null) pen = "M";
-    else {
-      line += `${pen}${x.toFixed(1)} ${y(value).toFixed(1)}`;
-      pen = "L";
-    }
-  }
-  return line;
 }

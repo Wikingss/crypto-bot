@@ -1,7 +1,7 @@
 /** Why the desk traded, and why it did not. */
 
 import { useState } from "react";
-import type { Schemas } from "../api";
+import { type Schemas, useAnswer } from "../api";
 import { day, hour, inWarsaw, moment, sessionOf } from "../clock";
 import { amount, commas, lots, price, priceDigits } from "../numbers";
 import { Choice, Empty, Facts, Loaded, Mark, Section, Table, Tag, usePages } from "../parts";
@@ -16,7 +16,8 @@ export function DecisionsPage() {
     <>
       <h1>Decyzje</h1>
       <p className="lead">
-        Każdy sygnał strategii przechodzi przez bramkę. Jeden niespełniony warunek wystarczy, żeby zlecenie nie powstało.
+        Każdy sygnał strategii przechodzi przez bramkę. Jeden niespełniony warunek wystarczy, żeby zlecenie
+        nie powstało.
       </p>
       <div className="filters">
         <Choice
@@ -54,7 +55,8 @@ function List({ only }: { only: Only }) {
                 name="Decyzje bramki"
                 rows={rows}
                 id={(d) => d.id}
-                group={(d) => day(sessionOf(d.time), Date.parse(now))}
+                // the list goes on when the mode is changed, and nobody may take one account for the other
+                group={(d) => `Sesja ${day(sessionOf(d.time), Date.parse(now))}, ${words.MODE[d.mode]}`}
                 columns={[
                   { head: "Czas", cell: (d) => hour(d.time) },
                   {
@@ -92,6 +94,9 @@ function Answer({ of }: { of: Decision }) {
 }
 
 function Details({ of: d, now }: { of: Decision; now: number }) {
+  const running = useAnswer("/api/overview").data?.origin;
+  // the journal has none; that of the running account belongs to the decisions of its own mode
+  const currency = d.mode === running?.mode ? running.currency : null;
   // the reason for a refusal first, then everything that was in order
   const checks = [...d.checks].sort((a, b) => Number(a.ok) - Number(b.ok));
   return (
@@ -102,6 +107,8 @@ function Details({ of: d, now }: { of: Decision; now: number }) {
             <Mark tone={c.ok === null ? "idle" : c.ok ? "good" : "bad"} />
             <span>
               {c.label || "warunek bez nazwy"}
+              {/* the name that the journal and the specification use */}
+              <code className="wide">{c.name}</code>
               <span className="note">{commas(inWarsaw(c.detail, d.time))}</span>
             </span>
           </li>
@@ -130,8 +137,11 @@ function Details({ of: d, now }: { of: Decision; now: number }) {
         rows={[
           ["Strategia", d.strategy_id ? `${words.strategy(d.strategy_id)} (${d.strategy_id})` : "nieznana"],
           ["Świeca zamknięta", d.signal_time ? moment(d.signal_time, now, { seconds: true }) : "nieznane"],
-          ["Policzona wielkość", d.volume ? `${lots(d.volume)} lota` : "żadna"],
-          ["Ryzyko", d.risk ? amount(d.risk, null) : "żadne"],
+          [
+            "Policzona wielkość",
+            d.volume === null ? "nieznana" : d.volume > 0 ? `${lots(d.volume)} lota` : "żadna",
+          ],
+          ["Ryzyko", d.risk === null ? "nieznane" : d.risk > 0 ? amount(d.risk, currency) : "żadne"],
           ["Dalej", d.state ? words.STATE[d.state] : "zlecenie nie powstało"],
           ["Tryb", words.MODE[d.mode]],
           ["Nazwa u brokera", d.symbol ?? "nieznana"],

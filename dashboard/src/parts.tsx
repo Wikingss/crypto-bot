@@ -1,6 +1,6 @@
 /** The pieces that every page is made of. */
 
-import { Fragment, type ReactNode, createContext, use, useState } from "react";
+import { Fragment, type MouseEvent, type ReactNode, createContext, use, useState } from "react";
 import { type Body, type Query, type Question, type Schemas, address, useAnswer } from "./api";
 import { ago, moment, since, span } from "./clock";
 import { type Answer, type Page, merge, request } from "./feed";
@@ -26,7 +26,15 @@ export function Said({ children }: { children: string }) {
 const sign = (value: number | null) => (value === null ? "" : value > 0 ? "gain" : value < 0 ? "loss" : "");
 
 /** A gain or a loss: the sign says it, the colour repeats it. */
-export function Money({ value, currency, places }: { value: number | null; currency: string | null; places?: number }) {
+export function Money({
+  value,
+  currency,
+  places,
+}: {
+  value: number | null;
+  currency: string | null;
+  places?: number;
+}) {
   const text = result(value, currency, places);
   return <span className={`num ${/[1-9]/.test(text) ? sign(value) : ""}`}>{text}</span>;
 }
@@ -123,7 +131,8 @@ export function Loaded<T>({ answer, children }: { answer: Answer<T>; children: (
   const age = useAge(answer);
   const { data, failure } = answer;
   if (data === null) {
-    if (!failure || lost) return <Empty>{failure ? "Brak danych: serwer nie odpowiada." : "Wczytuję…"}</Empty>;
+    if (!failure || lost)
+      return <Empty>{failure ? "Brak danych: serwer nie odpowiada." : "Wczytuję…"}</Empty>;
     return <p className="failure">Nie udało się wczytać. {failure}</p>;
   }
   if (!failure || lost) return children(data);
@@ -144,7 +153,10 @@ export function Facts({ rows }: { rows: (readonly [string, ReactNode] | null | f
       {rows.map(
         (row) =>
           row && (
-            <div key={row[0]} className={typeof row[1] === "string" && row[1].length > 45 ? "long" : undefined}>
+            <div
+              key={row[0]}
+              className={typeof row[1] === "string" && row[1].length > 45 ? "long" : undefined}
+            >
               <dt>{row[0]}</dt>
               <dd>{row[1]}</dd>
             </div>
@@ -199,17 +211,23 @@ export interface Column<T> {
   wide?: boolean;
 }
 
-interface TableProps<T> {
+type TableProps<T> = {
   name: string;
-  columns: readonly Column<T>[];
   rows: readonly T[];
   id: (row: T) => string | number;
-  details?: (row: T) => ReactNode;
   /** A line between groups of rows, whenever this text changes. */
   group?: (row: T) => ReactNode;
-}
+} & (
+  | { columns: readonly Column<T>[]; details: (row: T) => ReactNode }
+  // a table without details has no place for what a phone hides
+  | { columns: readonly (Column<T> & { wide?: undefined })[]; details?: undefined }
+);
 
-const kind = (column: Column<never>) => [column.figure && "figure", column.wide && "wide"].filter(Boolean).join(" ");
+const kind = (column: Column<never>) =>
+  [column.figure && "figure", column.wide && "wide"].filter(Boolean).join(" ");
+
+/** A click that ends the marking of some text is no wish to unfold the row. One from the keyboard always is. */
+const meant = (event: MouseEvent) => event.detail === 0 || getSelection()?.isCollapsed !== false;
 
 export function Table<T>({ name, columns, rows, id, details, group }: TableProps<T>) {
   const [open, setOpen] = useState<ReadonlySet<string | number>>(new Set());
@@ -247,7 +265,7 @@ export function Table<T>({ name, columns, rows, id, details, group }: TableProps
                 )}
                 <tr
                   className={open.has(key) ? "open" : undefined}
-                  onClick={details && (() => getSelection()?.isCollapsed !== false && toggle(key))}
+                  onClick={details && ((event) => meant(event) && toggle(key))}
                 >
                   {columns.map((column, i) => (
                     <td key={column.head} className={kind(column as Column<never>)}>
@@ -302,7 +320,9 @@ export function usePages<P extends Paged>(path: P, query: Query<P>, id: (row: Ro
     try {
       const url = address(path, { ...(query as object), before: page.next });
       const next = await request<Page<Row<P>, Cursor<P>>>(url, { signal: AbortSignal.timeout(10_000) });
-      setLoaded((now) => now && { ...now, page: { rows: [...now.page.rows, ...next.rows], next: next.next } });
+      setLoaded(
+        (now) => now && { ...now, page: { rows: [...now.page.rows, ...next.rows], next: next.next } },
+      );
     } catch (error) {
       setFailure((error as Error).message);
     }

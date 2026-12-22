@@ -415,6 +415,11 @@ export interface components {
              */
             month_p95: number;
             /**
+             * Month Mean
+             * @description Średnio na miesiąc. Część salda
+             */
+            month_mean: number | null;
+            /**
              * Losing Months
              * @description Udział miesięcy ze stratą, od 0 do 1
              */
@@ -1438,9 +1443,15 @@ export interface components {
             curves: components["schemas"]["Curve"][];
             /**
              * Accounts
-             * @description Co te same transakcje zrobiłyby z rachunkiem o danej wielkości
+             * @description Co transakcje samej reguły wyboru, która co kwartał brała inne strategie, zrobiłyby z rachunkiem o danej wielkości
              */
             accounts: components["schemas"]["AccountCase"][];
+            /**
+             * Running
+             * @description To samo dla strategii dopuszczonych teraz: najpierw lata, na których ich szukano, potem lata odłożone na koniec
+             * @default []
+             */
+            running: components["schemas"]["AccountCase"][];
             /**
              * Notes
              * @description Zastrzeżenia do danych i metody
@@ -2065,6 +2076,11 @@ export interface components {
              */
             halted: string;
             /**
+             * Over
+             * @description Dlaczego dziś nic się już nie otworzy (dzienny limit straty); mija samo z nową sesją, pusty, gdy dzień trwa
+             */
+            over: string;
+            /**
              * Per Trade
              * @description Najwięcej, ile wolno zaryzykować na jednej transakcji
              */
@@ -2268,6 +2284,11 @@ export interface components {
              */
             mean_r: number;
             /**
+             * Std R
+             * @description Odchylenie standardowe wyniku jednej transakcji w R
+             */
+            std_r: number;
+            /**
              * Cost R
              * @description Średni koszt transakcji w R: spread, poślizg i prowizja
              */
@@ -2302,6 +2323,21 @@ export interface components {
              * @description Udział lat zakończonych na plusie, od 0 do 1
              */
             positive_years: number;
+            /**
+             * Buys
+             * @description Ile z tych transakcji to kupno; reszta to sprzedaż
+             */
+            buys: number | null;
+            /**
+             * Buy R
+             * @description Średni wynik kupna w R; null, gdy go nie było
+             */
+            buy_r: number | null;
+            /**
+             * Sell R
+             * @description Średni wynik sprzedaży w R; null, gdy jej nie było
+             */
+            sell_r: number | null;
         };
         /**
          * @description warning: do wiadomości w panelu. critical: wymaga reakcji, idzie też na telefon.

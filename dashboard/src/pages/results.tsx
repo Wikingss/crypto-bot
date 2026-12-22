@@ -5,9 +5,33 @@ import { type Body, type Schemas, useAnswer } from "../api";
 import { DailyChart } from "../charts/daily";
 import { EquityChart } from "../charts/equity";
 import { weekly } from "../charts/scale";
-import { ago, day, hour, moment, month, sessionOf } from "../clock";
-import { amount, count, inCurrency, inR, lots, number, price, priceDigits, result, share, spread } from "../numbers";
-import { Choice, type Column, Empty, Facts, Fold, Loaded, Money, Origin, Section, Table, usePages } from "../parts";
+import { day, hour, moment, month, sessionOf, span } from "../clock";
+import {
+  amount,
+  count,
+  inCurrency,
+  inR,
+  lots,
+  number,
+  price,
+  priceDigits,
+  result,
+  share,
+  spread,
+} from "../numbers";
+import {
+  Choice,
+  type Column,
+  Empty,
+  Facts,
+  Fold,
+  Loaded,
+  Money,
+  Origin,
+  Section,
+  Table,
+  usePages,
+} from "../parts";
 import * as words from "../words";
 
 /** Sessions, and about as many days as they take. */
@@ -36,7 +60,12 @@ export function ResultsPage() {
     <>
       <h1>Wyniki</h1>
       <div className="filters">
-        <Choice name="Okres" value={period} options={PERIODS.map(([name, label]) => [name, label])} onChange={setPeriod} />
+        <Choice
+          name="Okres"
+          value={period}
+          options={PERIODS.map(([name, label]) => [name, label])}
+          onChange={setPeriod}
+        />
         {data?.origin.source !== "replay" && (
           <Choice
             name="Tryb"
@@ -87,13 +116,47 @@ function Daily({ sessions, filter }: { sessions: number; filter: Filter }) {
                     rows={rows.toReversed()}
                     id={(r) => r.day}
                     columns={[
-                      { head: "Sesja", cell: (r) => day(r.day, Date.parse(now)) + (r.finished ? "" : ", trwa") },
+                      {
+                        head: "Sesja",
+                        cell: (r) => day(r.day, Date.parse(now)) + (r.finished ? "" : ", trwa"),
+                      },
                       { head: "Transakcje", cell: (r) => count(r.trades), figure: true },
-                      { head: "Średnia z 20", cell: (r) => result(r.mean_20, null), figure: true, wide: true },
-                      { head: "Średnia z 60", cell: (r) => result(r.mean_60, null), figure: true, wide: true },
+                      {
+                        head: "Średnia z 20",
+                        cell: (r) => result(r.mean_20, null),
+                        figure: true,
+                        wide: true,
+                      },
+                      {
+                        head: "Średnia z 60",
+                        cell: (r) => result(r.mean_60, null),
+                        figure: true,
+                        wide: true,
+                      },
                       { head: IN_R, cell: (r) => <Money value={r.r} currency={null} />, figure: true },
-                      { head: inCurrency("Wynik", origin.currency), cell: (r) => <Money value={r.net} currency={null} />, figure: true },
+                      {
+                        head: inCurrency("Wynik", origin.currency),
+                        cell: (r) => <Money value={r.net} currency={null} />,
+                        figure: true,
+                      },
                     ]}
+                    details={(r) => {
+                      const none = r.finished ? "za mało sesji" : "gdy sesja się skończy";
+                      return (
+                        <Facts
+                          rows={[
+                            [
+                              "Średnia z 20 sesji do tego dnia",
+                              r.mean_20 === null ? none : result(r.mean_20, origin.currency),
+                            ],
+                            [
+                              "Średnia z 60 sesji do tego dnia",
+                              r.mean_60 === null ? none : result(r.mean_60, origin.currency),
+                            ],
+                          ]}
+                        />
+                      );
+                    }}
                   />
                 )}
               </Fold>
@@ -112,7 +175,8 @@ function EquityOverTime({ days, filter }: { days: number; filter: Filter }) {
       <Loaded answer={answer}>
         {(equity) => {
           const { points, origin, now } = equity;
-          if (points.length < 2) return <Empty>Kapitał zapisuje się co minutę, od chwili gdy ruszy program handlowy.</Empty>;
+          if (points.length < 2)
+            return <Empty>Kapitał zapisuje się co minutę, od chwili gdy ruszy program handlowy.</Empty>;
           return (
             <>
               <EquityChart equity={equity} />
@@ -126,9 +190,26 @@ function EquityOverTime({ days, filter }: { days: number; filter: Filter }) {
                       { head: "Czas", cell: (p) => moment(p.time, Date.parse(now)) },
                       { head: "Najniżej", cell: (p) => amount(p.low, null), figure: true, wide: true },
                       { head: "Najwyżej", cell: (p) => amount(p.high, null), figure: true, wide: true },
-                      { head: inCurrency("Saldo", origin.currency), cell: (p) => amount(p.balance, null), figure: true },
-                      { head: inCurrency("Kapitał", origin.currency), cell: (p) => amount(p.equity, null), figure: true },
+                      {
+                        head: inCurrency("Saldo", origin.currency),
+                        cell: (p) => amount(p.balance, null),
+                        figure: true,
+                      },
+                      {
+                        head: inCurrency("Kapitał", origin.currency),
+                        cell: (p) => amount(p.equity, null),
+                        figure: true,
+                      },
                     ]}
+                    details={(p) => (
+                      <Facts
+                        rows={[
+                          ["Najniżej od wcześniejszego odczytu", amount(p.low, origin.currency)],
+                          ["Najwyżej od wcześniejszego odczytu", amount(p.high, origin.currency)],
+                          ["Ryzyko otwartych pozycji", amount(p.open_risk, origin.currency)],
+                        ]}
+                      />
+                    )}
                   />
                 )}
               </Fold>
@@ -200,9 +281,22 @@ function Months({ filter }: { filter: Filter }) {
                 { head: "Sesje", cell: (m) => count(m.sessions), figure: true, wide: true },
                 { head: "Transakcje", cell: (m) => count(m.trades), figure: true, wide: true },
                 { head: "Zyskowne", cell: (m) => share(m.win_rate), figure: true, wide: true },
-                { head: "Największy spadek", cell: (m) => amount(m.max_drawdown, null), figure: true, wide: true },
-                { head: "Zmiana kapitału", cell: (m) => share(m.growth, { signed: true, places: 2 }), figure: true },
-                { head: inCurrency("Wynik", origin.currency), cell: (m) => <Money value={m.net} currency={null} />, figure: true },
+                {
+                  head: "Największy spadek",
+                  cell: (m) => amount(m.max_drawdown, null),
+                  figure: true,
+                  wide: true,
+                },
+                {
+                  head: "Zmiana kapitału",
+                  cell: (m) => share(m.growth, { signed: true, places: 2 }),
+                  figure: true,
+                },
+                {
+                  head: inCurrency("Wynik", origin.currency),
+                  cell: (m) => <Money value={m.net} currency={null} />,
+                  figure: true,
+                },
               ]}
               details={(m) => (
                 <Facts
@@ -234,7 +328,7 @@ function Trades({ filter }: { filter: Filter }) {
                 name="Zamknięte transakcje, od najnowszej"
                 rows={rows}
                 id={(t) => t.intent_id}
-                group={(t) => day(sessionOf(t.closed), Date.parse(now))}
+                group={(t) => `Sesja ${day(sessionOf(t.closed), Date.parse(now))}`}
                 columns={tradeColumns(origin.currency)}
                 details={(t) => <TradeDetails trade={t} currency={origin.currency} now={Date.parse(now)} />}
               />
@@ -258,10 +352,21 @@ const tradeColumns = (currency: string | null): Column<Schemas["Trade"]>[] => [
     ),
   },
   { head: "Strategia", cell: (t) => words.strategy(t.strategy_id), wide: true },
-  { head: "Dlaczego zamknięta", cell: (t) => (t.exit_reason ? words.EXIT[t.exit_reason] : "nieznane"), wide: true },
+  {
+    head: "Dlaczego zamknięta",
+    cell: (t) => (t.exit_reason ? words.EXIT[t.exit_reason] : "nieznane"),
+    wide: true,
+  },
   { head: IN_R, cell: (t) => <Money value={t.r} currency={null} />, figure: true },
   { head: inCurrency("Wynik", currency), cell: (t) => <Money value={t.net} currency={null} />, figure: true },
 ];
+
+type Closed = Pick<Schemas["Trade"], "side" | "sl" | "exit" | "exit_reason">;
+
+/** How much worse than its stop loss a trade was closed, or null if something else has closed it. */
+export function beyondStop({ side, sl, exit, exit_reason }: Closed): number | null {
+  return exit_reason === "STOP" && sl !== null && exit !== null ? side * (sl - exit) : null;
+}
 
 interface TradeProps {
   trade: Schemas["Trade"];
@@ -271,7 +376,8 @@ interface TradeProps {
 
 function TradeDetails({ trade: t, currency, now }: TradeProps) {
   const digits = priceDigits(t.entry ?? t.exit ?? 0);
-  const held = t.opened && (Date.parse(t.closed) - Date.parse(t.opened)) / 1000;
+  const held = t.opened === null ? null : (Date.parse(t.closed) - Date.parse(t.opened)) / 1000;
+  const beyond = beyondStop(t);
   return (
     <Facts
       rows={[
@@ -279,12 +385,13 @@ function TradeDetails({ trade: t, currency, now }: TradeProps) {
         ["Dlaczego zamknięta", t.exit_reason ? words.EXIT[t.exit_reason] : "nieznane"],
         ["Otwarta", t.opened ? moment(t.opened, now, { seconds: true }) : "nieznane"],
         ["Zamknięta", moment(t.closed, now, { seconds: true })],
-        ["Trwała", held ? ago(held).replace(/\s?temu$/, "") : "nieznane"],
+        ["Trwała", held === null ? "nieznane" : span(held)],
         ["Cena otwarcia", price(t.entry, digits)],
         ["Cena zamknięcia", price(t.exit, digits)],
         ["Stop loss", price(t.sl, digits)],
         ["Cel zysku", t.tp === null ? "strategia go nie używa" : price(t.tp, digits)],
         ["Poślizg na otwarciu", t.slippage === null ? "nieznany" : spread(t.slippage, t.entry)],
+        beyond !== null && ["Poślizg na stop lossie", spread(beyond, t.entry)],
         ["Wielkość", `${lots(t.volume)} lota`],
         ["Ryzyko, czyli 1 R", amount(t.risk, currency)],
         ["Wynik przed kosztami", result(t.gross, currency)],

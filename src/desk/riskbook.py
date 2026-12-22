@@ -193,6 +193,7 @@ class RiskBook:
         worst = s.balance - open_risk
         return RiskView(
             halted=s.halted,
+            over=s.over,
             per_trade=allowance(s, limits),
             open_risk=open_risk,
             open_limit=limits.open_total * min(s.balance, s.equity),

@@ -107,11 +107,31 @@ test("a failure keeps the last answer, its age and the reason", async () => {
     Response.json({ now: "2027-01-05T15:00:05Z", error: "Baza danych jest zajęta." }, { status: 503 }),
   );
   await pass(5);
-  expect(feed.answer).toEqual({ data: { now: expect.any(String), value: 1 }, came, failure: "Baza danych jest zajęta." });
+  expect(feed.answer).toEqual({
+    data: { now: expect.any(String), value: 1 },
+    came,
+    failure: "Baza danych jest zajęta.",
+  });
   // and it goes on asking
   fetched.mockImplementation(async () => answered(3));
   await pass(5);
   expect(feed.answer).toMatchObject({ data: { value: 3 }, failure: null });
+});
+
+test("what is asked once a minute recovers within seconds, not a minute after everything else", async () => {
+  const feed = new Feed<Body>("api/x", 60);
+  feed.subscribe(() => {});
+  await settle();
+  fetched.mockImplementation(() => Promise.reject(new TypeError("Failed to fetch")));
+  await pass(60);
+  expect(feed.answer.failure).toBe("Serwer nie odpowiada.");
+  fetched.mockImplementation(async () => answered(2));
+  await pass(5);
+  expect(feed.answer).toMatchObject({ data: { value: 2 }, failure: null });
+  // and then it is as patient as before
+  const asked = fetched.mock.calls.length;
+  await pass(59);
+  expect(fetched).toHaveBeenCalledTimes(asked);
 });
 
 test("a server that does not answer is given up after ten seconds", async () => {

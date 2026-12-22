@@ -1,5 +1,6 @@
 /**
- * Takes pictures of every page of the built panel in one scene and reports what a machine can see.
+ * Takes pictures of every page of the built panel in one scene and reports what a machine can see, on phones
+ * that are smaller than the one in the pictures as well.
  *
  *     node tests/dashboard/look.cjs FOLDER normal [page ...]
  *
@@ -16,6 +17,7 @@ const ROOT = resolve(__dirname, "../..");
 const PYTHON = join(ROOT, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
 const PAGES = ["", "wyniki", "decyzje", "rynki", "strategie", "ai", "alerty"];
 const SCREENS = { phone: { width: 390, height: 844 }, monitor: { width: 1440, height: 900 } };
+const SMALLER = [360, 320];
 
 function freePort() {
   return new Promise((done) => {
@@ -41,6 +43,16 @@ async function serve(scene, port) {
   server.kill();
   throw new Error(`${scene}: the server does not answer\n${said}`);
 }
+
+/** Parts of the page that do not fit into its width; only a table may be moved inside of its own frame. */
+const sticksOut = (page) =>
+  page.evaluate(async () => {
+    // a chart takes on a new width only after the page has been laid out in it
+    await new Promise((done) => setTimeout(done, 100));
+    const extra = (part) => part.scrollWidth - part.clientWidth;
+    const parts = { page: document.documentElement, navigation: document.querySelector("nav") };
+    return Object.entries(parts).filter(([, part]) => extra(part) > 0).map(([name, part]) => `${name} by ${extra(part)}px`);
+  });
 
 /** A page that writes down everything the browser objects to. */
 async function open(browser, url, options) {
@@ -68,8 +80,13 @@ async function look(folder, scene, wanted) {
           await page.waitForFunction(() => !document.body.innerText.includes("Wczytuję"));
           await page.waitForTimeout(150);
           await page.screenshot({ path: join(folder, `${scene}-${name || "teraz"}-${screen}-${colorScheme}.png`), fullPage: true });
-          const extra = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-          if (extra > 0) complaints.push(`${name || "teraz"}, ${screen}: ${extra}px wider than the screen`);
+          // colours change no widths, so one of them is enough here
+          const widths = screen === "phone" && colorScheme === "light" ? [viewport.width, ...SMALLER] : [viewport.width];
+          for (const width of widths) {
+            await page.setViewportSize({ ...viewport, width });
+            for (const part of await sticksOut(page)) complaints.push(`${name || "teraz"}: ${part} wider than ${width}px`);
+          }
+          await page.setViewportSize(viewport);
         }
         for (const text of new Set(complaints)) console.log(`${scene} ${screen} ${colorScheme}: ${text}`);
         clean &&= complaints.length === 0;

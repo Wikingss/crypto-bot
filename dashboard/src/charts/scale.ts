@@ -35,6 +35,22 @@ export function segments<P>(points: readonly P[], at: (point: P) => number, reac
   return runs;
 }
 
+/** A line that is interrupted where a value is missing. A value without neighbours becomes a short dash. */
+export function path(
+  points: readonly (readonly [number, number | null])[],
+  y: (value: number) => number,
+): string {
+  const known = (i: number) => (points[i]?.[1] ?? null) !== null;
+  return points
+    .map(([x, value], i) => {
+      if (value === null) return "";
+      const height = y(value).toFixed(1);
+      if (known(i - 1)) return `L${x.toFixed(1)} ${height}`;
+      return known(i + 1) ? `M${x.toFixed(1)} ${height}` : `M${(x - 3).toFixed(1)} ${height}h6`;
+    })
+    .join("");
+}
+
 /** Of labels at these places, those that leave each other enough room. */
 export function thin(places: readonly number[], room: number): number[] {
   const kept: number[] = [];
@@ -72,7 +88,9 @@ export function weekly(rows: readonly DayResult[]): Bar[] {
 }
 
 const HOUR = 3600;
-const STEPS = [1, 2, 3, 6, 12, 24, 48, 120, 168, 336, 720, 1440, 2160, 4320, 8760].map((hours) => hours * HOUR);
+const STEPS = [1, 2, 3, 6, 12, 24, 48, 120, 168, 336, 720, 1440, 2160, 4320, 8760].map(
+  (hours) => hours * HOUR,
+);
 
 /** Whole hours or days between two moments, at most about `count`. The step is in seconds. */
 export function times(start: number, end: number, count: number): { step: number; marks: number[] } {

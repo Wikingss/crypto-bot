@@ -1342,7 +1342,7 @@ def test_a_market_that_the_broker_closes_for_new_positions_is_collected_all_the_
 
 
 def risk_view(**values: float) -> board.RiskView:
-    fields = {name: 0 for name in board.RiskView.model_fields} | {"halted": ""} | values
+    fields = {name: 0 for name in board.RiskView.model_fields} | {"halted": "", "over": ""} | values
     return board.RiskView.model_validate(fields)
 
 

@@ -22,9 +22,9 @@ ACCOUNT = board.AccountView(
 TERMINAL = board.TerminalView(connected=True, trade_allowed=True, build=6431, ping_ms=12.5)
 GATE = board.GateView(mode="DRY_RUN", open=False, blocked_by=["notowanie sprzed 90 s"])
 RISK = board.RiskView(
-    halted="", per_trade=2.5, open_risk=2.4, open_limit=5.0, day_start=1000, day_worst=3.9, day_limit=10,
-    peak=1003, drawdown_worst=6.9, drawdown_limit=50.15, trades_today=1, trades_limit=12, positions=1,
-    positions_limit=4,
+    halted="", over="", per_trade=2.5, open_risk=2.4, open_limit=5.0, day_start=1000, day_worst=3.9,
+    day_limit=10, peak=1003, drawdown_worst=6.9, drawdown_limit=50.15, trades_today=1, trades_limit=12,
+    positions=1, positions_limit=4,
 )  # fmt: skip
 POSITION = board.PositionView(
     intent_id="t000001", strategy_id="noise-abc123", market="XAUUSD", symbol="GOLD.pro", side=-1, volume=0.01,

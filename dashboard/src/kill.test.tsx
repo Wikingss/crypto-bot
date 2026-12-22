@@ -27,7 +27,9 @@ test("stopped without an entry in the journal is still stopped", async () => {
 });
 
 test("a refusal is told in the words of the server", async () => {
-  fetched.mockResolvedValueOnce(Response.json({ now: NOW, error: "Wyłącznik NIE zadziałał: x" }, { status: 503 }));
+  fetched.mockResolvedValueOnce(
+    Response.json({ now: NOW, error: "Wyłącznik NIE zadziałał: x" }, { status: 503 }),
+  );
   expect(await stop("x")).toEqual({ kind: "refused", text: "Wyłącznik NIE zadziałał: x" });
 });
 
@@ -42,11 +44,14 @@ test("without an answer nobody knows, and the panel does not pretend", async () 
 test("a busy database gets the time that the server may need", async () => {
   vi.useFakeTimers();
   fetched.mockImplementationOnce(
-    (_, init) => new Promise((_done, refuse) => init.signal!.addEventListener("abort", () => refuse(init.signal!.reason))),
+    (_, init) =>
+      new Promise((_done, refuse) =>
+        init.signal!.addEventListener("abort", () => refuse(init.signal!.reason)),
+      ),
   );
   const told = vi.fn();
   void stop("x").then(told);
-  await vi.advanceTimersByTimeAsync(25_000);
+  await vi.advanceTimersByTimeAsync(10_000);
   expect(told).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(10_000);
   expect(told).toHaveBeenCalledWith({ kind: "unknown" });

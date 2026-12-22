@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { linear, segments, thin, ticks, times, weekly } from "./scale";
+import { linear, path, segments, thin, ticks, times, weekly } from "./scale";
 
 test("ticks are round numbers inside the data", () => {
   expect(ticks(-7.2, 11.6, 4)).toEqual([-5, 0, 5, 10]);
@@ -25,9 +25,23 @@ test("points are joined only when nothing is missing between them", () => {
   expect(segments([], minute, 1.5)).toEqual([]);
 });
 
+test("a line breaks where a value is missing, and a value without neighbours is still there", () => {
+  const y = (value: number) => 100 - value;
+  const line = [null, 5, 6, null, 7].map((value, i) => [i * 10, value] as const);
+  expect(path(line, y)).toBe("M10.0 95.0L20.0 94.0M37.0 93.0h6");
+  expect(path([[0, null]], y)).toBe("");
+});
+
 test("a long period is shown in weeks, and an average per session does not stand beside their sums", () => {
   const day = (name: string, net: number, more = {}) => ({
-    day: name, net, r: net / 2, trades: 1, finished: true, mean_20: null, mean_60: null, ...more,
+    day: name,
+    net,
+    r: net / 2,
+    trades: 1,
+    finished: true,
+    mean_20: null,
+    mean_60: null,
+    ...more,
   });
   const rows = [
     day("2026-12-31", 5),
@@ -38,7 +52,16 @@ test("a long period is shown in weeks, and an average per session does not stand
   ];
   expect(weekly(rows)).toEqual([
     { ...day("2026-12-31", 5), last: "2026-12-31" },
-    { day: "2027-01-04", last: "2027-01-08", net: 3, r: 1.5, trades: 3, finished: false, mean_20: null, mean_60: null },
+    {
+      day: "2027-01-04",
+      last: "2027-01-08",
+      net: 3,
+      r: 1.5,
+      trades: 3,
+      finished: false,
+      mean_20: null,
+      mean_60: null,
+    },
     { ...day("2027-01-11", 9), last: "2027-01-11" },
   ]);
 });
@@ -55,7 +78,17 @@ test("the axis of time is divided into whole hours, days or weeks", () => {
     const { step, marks } = times(at(from), at(to), count);
     return [step / 3600, ...marks.map((t) => new Date(t).toISOString().slice(5, 16))];
   };
-  expect(shown("2027-01-05T08:10:00Z", "2027-01-05T15:07:00Z", 4)).toEqual([2, "01-05T10:00", "01-05T12:00", "01-05T14:00"]);
-  expect(shown("2026-12-29T08:00:00Z", "2027-01-05T15:00:00Z", 4)).toEqual([48, "12-31T00:00", "01-02T00:00", "01-04T00:00"]);
+  expect(shown("2027-01-05T08:10:00Z", "2027-01-05T15:07:00Z", 4)).toEqual([
+    2,
+    "01-05T10:00",
+    "01-05T12:00",
+    "01-05T14:00",
+  ]);
+  expect(shown("2026-12-29T08:00:00Z", "2027-01-05T15:00:00Z", 4)).toEqual([
+    48,
+    "12-31T00:00",
+    "01-02T00:00",
+    "01-04T00:00",
+  ]);
   expect(times(5, 5, 4).marks).toEqual([]);
 });

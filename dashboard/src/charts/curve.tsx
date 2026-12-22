@@ -2,9 +2,8 @@ import type { Schemas } from "../api";
 import { month } from "../clock";
 import { InR } from "../parts";
 import { number } from "../numbers";
-import { path } from "./daily";
 import { AXIS, type Drawing, Grid, Labels, Plot, gutter } from "./plot";
-import { linear, segments, thin, ticks } from "./scale";
+import { linear, path, segments, thin, ticks } from "./scale";
 
 const HEIGHT = 150;
 
@@ -26,8 +25,16 @@ export function CurveChart({ name, curve }: { name: string; curve: Schemas["Curv
     const y = linear([low, high], [HEIGHT - AXIS - 6, 8]);
     const [first, last] = [months[0]!, months.at(-1)!];
     const x = linear([first, last], [left, width - 5]);
-    const years = Array.from({ length: Math.floor(last / 12) + 1 - Math.ceil(first / 12) }, (_, i) => Math.ceil(first / 12) + i);
-    const kept = new Set(thin(years.map((year) => x(year * 12)), 46));
+    const years = Array.from(
+      { length: Math.floor(last / 12) + 1 - Math.ceil(first / 12) },
+      (_, i) => Math.ceil(first / 12) + i,
+    );
+    const kept = new Set(
+      thin(
+        years.map((year) => x(year * 12)),
+        46,
+      ),
+    );
     return {
       places: months.map(x),
       body: (
@@ -37,10 +44,19 @@ export function CurveChart({ name, curve }: { name: string; curve: Schemas["Curv
           )}
           <Grid values={marks} y={y} left={left} right={width} text={text} />
           {runs.map((run) => (
-            <path key={run[0]} className="line equity" d={path(run.map((i) => [x(months[i]!), total_r[i]!] as const), y)} />
+            <path
+              key={run[0]}
+              className="line equity"
+              d={path(
+                run.map((i) => [x(months[i]!), total_r[i]!] as const),
+                y,
+              )}
+            />
           ))}
           <Labels
-            at={years.filter((year) => kept.has(x(year * 12))).map((year) => ({ x: x(year * 12), text: String(year) }))}
+            at={years
+              .filter((year) => kept.has(x(year * 12)))
+              .map((year) => ({ x: x(year * 12), text: String(year) }))}
             width={width}
             height={HEIGHT}
           />

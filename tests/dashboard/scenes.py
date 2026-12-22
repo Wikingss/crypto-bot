@@ -31,7 +31,7 @@ from desk.ai import auditor, researcher, scientist
 from desk.ai.budget import Budget, Usage
 from desk.ai.client import Answer, RoleContext
 from desk.api import app
-from desk.clock import NEW_YORK, flat_deadline, trading_day
+from desk.clock import NEW_YORK, flat_deadline, is_market_open, trading_day
 from desk.config import OPUS, Secrets
 from desk.context import Context, open_context
 from desk.domain import Mode
@@ -241,21 +241,29 @@ def hold(
     return view.model_copy(update=more)
 
 
+def last_open(now: datetime) -> datetime:
+    while not is_market_open(now):
+        now -= timedelta(minutes=1)
+    return now
+
+
 def quotes(now: datetime) -> board.SymbolsView:
     rng, traded = random.Random(3), {market for markets in STRATEGIES.values() for market in markets}
-    rows = []
+    last, rows = last_open(now) - timedelta(seconds=1), []
+    waited = round((now - last).total_seconds() / 60)
+    asleep = f"brak nowych notowan od {waited} min" if waited > 1 else ""
     for market, price in PRICES.items():
         spread = price * 0.00006 * rng.uniform(0.8, 1.9)
         release = datetime(2027, 1, 8, 13, 30, tzinfo=UTC)
         rows.append(
             board.SymbolView(
                 market=market, symbol=SYMBOLS.get(market, market), bid=price, ask=price + spread,
-                quote_time=now - timedelta(seconds=1), spread=spread, next_release=release,
+                quote_time=last, spread=spread, next_release=release,
                 usual_spread=price * 0.00007 if market in traded else None,
-                state="" if market in traded else "zadna strategia nie handluje na tym rynku",
+                state=asleep if market in traded else "zadna strategia nie handluje na tym rynku",
             )
         )  # fmt: skip
-    rows[4] = rows[4].model_copy(update={"state": "koniec handlu na dzisiaj"})
+    rows[4] = rows[4].model_copy(update={"state": asleep or "koniec handlu na dzisiaj"})
     rows[1] = rows[1].model_copy(update={"bid": 0.0, "ask": 0.0, "spread": 0.0, "quote_time": None,
                                          "state": "broker nie podaje notowania"})  # fmt: skip
     return board.SymbolsView(rows=rows)
@@ -263,9 +271,14 @@ def quotes(now: datetime) -> board.SymbolsView:
 
 def post(
     ctx: Context, past: Past, positions: Sequence[board.PositionView] = (), *, source: str = "paper",
-    moment: datetime = NOW - timedelta(seconds=3), halted: str = "", blocked: Sequence[str] = (),
-    trades: int = 0,
+    moment: datetime = NOW - timedelta(seconds=3), halted: str = "", over: str = "",
+    blocked: Sequence[str] = (),
 ) -> None:  # fmt: skip
+    session = _at(trading_day(moment) - timedelta(days=1), time(17)), moment
+    opened = ctx.db.query(
+        "SELECT COUNT(*) FROM intents WHERE mode = ? AND fill_time BETWEEN ? AND ?",
+        (switches.mode(ctx.db).value, *map(iso, session)),
+    )[0][0]
     profit, risk = sum(p.profit for p in positions), sum(p.risk for p in positions)
     broker = source == "mt5"
     equity = past.balance + profit
@@ -280,10 +293,10 @@ def post(
             mode=switches.mode(ctx.db).value, open=not blocked and not halted, blocked_by=list(blocked)
         ),
         board.RiskView(
-            halted=halted, per_trade=0.0025 * past.balance, open_risk=risk, open_limit=0.005 * past.balance,
-            day_start=past.day_start, day_worst=past.day_start - past.balance + risk,
+            halted=halted, over=over, per_trade=0.0025 * past.balance, open_risk=risk,
+            open_limit=0.005 * past.balance, day_start=past.day_start, day_worst=past.day_start - past.balance + risk,
             day_limit=0.01 * past.day_start, peak=past.peak, drawdown_worst=past.peak - past.balance + risk,
-            drawdown_limit=0.05 * past.peak, trades_today=trades, trades_limit=12,
+            drawdown_limit=0.05 * past.peak, trades_today=opened, trades_limit=12,
             positions=len(positions), positions_limit=4,
         ),
         board.PositionsView(rows=list(positions)),
@@ -313,7 +326,7 @@ def lab(ctx: Context) -> None:
     registry.sync(ctx.db, found, now=NOW - timedelta(days=9))
 
 
-def scan(ctx: Context) -> None:
+def scan(ctx: Context, now: datetime = NOW) -> None:
     rng, rows = random.Random(8), []
     for i, (market, price) in enumerate(PRICES.items()):
         cost, budget = rng.uniform(0.02, 0.13), 2.55
@@ -333,7 +346,9 @@ def scan(ctx: Context) -> None:
         rows.append(
             scanner.Row(market, SYMBOLS.get(market, market), not reasons, score, metrics, tuple(reasons))
         )
-    scanner.store(ctx.db, sorted(rows, key=lambda r: (not r.eligible, -r.score)), NOW - timedelta(minutes=22))
+    # nobody scans while the market sleeps
+    scanned = last_open(now) - timedelta(minutes=22)
+    scanner.store(ctx.db, sorted(rows, key=lambda r: (not r.eligible, -r.score)), scanned)
 
 
 FEED = """<rss version="2.0"><channel>
@@ -371,9 +386,9 @@ class Told:
         return Answer(schema.model_validate(self._answer(content)), OPUS, call, cost)
 
 
-def agents(ctx: Context) -> None:
+def agents(ctx: Context, now: datetime = NOW - timedelta(minutes=70)) -> None:
     with httpx.Client(transport=httpx.MockTransport(_web)) as http:
-        calendar_feed.refresh(ctx.db, http, NOW - timedelta(minutes=30))
+        calendar_feed.refresh(ctx.db, http, now - timedelta(minutes=30))
         role = RoleContext(ctx.settings, ctx.db, http)
 
         def briefing(question: str) -> dict[str, Any]:
@@ -427,11 +442,9 @@ def agents(ctx: Context) -> None:
             (auditor.run, audit, auditor.ROLE),
             (scientist.run, ideas, scientist.ROLE),
         ):
-            number = work(role, Told(ctx, answer), NOW)
+            number = work(role, Told(ctx, answer), now)
             text = f"{name}: raport {number}" if number else f"{name}: nie bylo nic do zrobienia"
-            ctx.db.log(
-                "agents", "ai", {"message": text, "ok": True}, now=NOW - timedelta(minutes=8), ref=name
-            )
+            ctx.db.log("agents", "ai", {"message": text, "ok": True}, now=now, ref=name)
 
 
 def alerts(ctx: Context) -> None:
@@ -482,7 +495,7 @@ def normal(ctx: Context) -> None:
     alerts(ctx)
     surroundings(ctx)
     held = [hold(ctx, "NSXUSD", 1, 1.31), hold(ctx, "XAUUSD", -1, -0.42, strategy_id="trend-8366-gold")]
-    post(ctx, past, held, trades=3)
+    post(ctx, past, held)
     beats(ctx)
 
 
@@ -515,17 +528,17 @@ def killed(ctx: Context) -> None:
 
 
 def replay(ctx: Context) -> None:
-    """The books of a finished replay of October, opened today."""
+    """The books of a replay of October, opened today. Its trader reports with the time that it plays."""
     then = datetime(2026, 10, 30, 19, 0, tzinfo=UTC)
     past = history(ctx, 20, now=then, seed=11)
     lab(ctx)
     post(ctx, past, source="replay", moment=then)
-    beats(ctx, trader=NOW - timedelta(days=2), collector=None, agents=None, supervisor=None)
+    beats(ctx, trader=then, collector=None, agents=None, supervisor=None)
 
 
 def losing(ctx: Context) -> None:
     """A demo account at the broker that lost until the desk stopped itself."""
-    switches.set_mode(ctx.db, Mode.DEMO, actor="cli", now=NOW - timedelta(days=200), reason="po kontroli")
+    _demo(ctx)
     past = history(ctx, 44, mode=Mode.DEMO, edge=-0.62, busy=(1, 2, 3, 3), seed=2)
     refusals(ctx)
     alerts(ctx)
@@ -534,6 +547,20 @@ def losing(ctx: Context) -> None:
     ctx.db.log("ryzyko", "risk", {"halted": halted, "message": f"handel zatrzymany: {halted}"},
                now=NOW - timedelta(minutes=55), ref="DEMO", severity="critical")  # fmt: skip
     post(ctx, past, source="mt5", halted=halted, blocked=[halted])
+    beats(ctx)
+
+
+def lost_day(ctx: Context) -> None:
+    """One trade after the other went wrong today, and the desk has ended the day by itself."""
+    past, rng, minutes = history(ctx, 44, seed=2), random.Random(2), 300
+    while (lost := past.day_start - past.balance) < 0.01 * past.day_start:
+        past.balance += trade(ctx, Mode.DRY_RUN, rng, NOW - timedelta(minutes=minutes), 40, -1.0, 2.6)[1]
+        minutes -= 45
+    over = f"strata dnia {lost:.2f} przekroczyla dzienny limit {0.01 * past.day_start:.2f}"
+    ctx.db.log("ryzyko", "risk", {"message": f"{over}, dzis nic juz nie otworze"}, severity="warning",
+               now=NOW - timedelta(minutes=minutes - 5), ref="phone:day:DRY_RUN:2027-01-05")  # fmt: skip
+    surroundings(ctx)
+    post(ctx, past, over=over, blocked=[over])
     beats(ctx)
 
 
@@ -563,6 +590,10 @@ def extreme(ctx: Context) -> None:
     ctx.db.log("trader", "gate", {"ok": False, "checks": [{"name": "nieznany_warunek", "detail": LONG}]},
                now=NOW - timedelta(minutes=1))  # fmt: skip
     post(ctx, past, held, blocked=[LONG, "terminal nie ma polaczenia z brokerem", "b" * 120])
+    # what `Runner._write_down` leaves of a work that failed
+    trouble = "scientist: przekroczony czas oczekiwania na model: 3 proby, koszt 0.120 USD"
+    ctx.db.log("agents", "ai", {"message": trouble, "ok": False, "reason": "timeout"},
+               now=NOW - timedelta(hours=31), ref="scientist", severity="warning")  # fmt: skip
     beats(ctx, agents=NOW - timedelta(hours=30))
     board.beat(ctx.db, "collector", NOW, status="error", detail=LONG, pid=1)
 
@@ -571,9 +602,68 @@ def weekend(ctx: Context) -> None:
     normal(ctx)
 
 
-SCENES = {f.__name__: f for f in (normal, empty, started, silent, killed, replay, losing, extreme, weekend)}
+def evening(ctx: Context) -> None:
+    """Twenty past eleven in Warsaw: the session of tomorrow has begun, the calendar still says today."""
+    normal(ctx)
+
+
+def starting(ctx: Context) -> None:
+    """The first start ever: the trader waits for the terminal and has not read the account yet."""
+    beats(ctx, trader=None)
+    board.beat(ctx.db, "trader", NOW - timedelta(seconds=20), status="busy", detail="laczenie z terminalem")
+
+
+def cut_off(ctx: Context) -> None:
+    """The terminal lost the broker 25 minutes ago, while a position was open on the demo account."""
+    _demo(ctx)
+    past, trouble = history(ctx, 44, mode=Mode.DEMO, seed=2), "terminal nie ma polaczenia z serwerem brokera"
+    surroundings(ctx)
+    post(ctx, past, [hold(ctx, "NSXUSD", 1, 0.61)], source="mt5", moment=NOW - timedelta(minutes=25))
+    # what `Trader._post_trouble` writes: the account and the positions stay as they were
+    nothing = board.TerminalView(connected=False, trade_allowed=False, build=0, ping_ms=0.0)
+    for view in (nothing, board.GateView(mode="DEMO", open=False, blocked_by=[trouble])):
+        board.post(ctx.db, view, NOW - timedelta(seconds=3))
+    beats(ctx)
+    board.beat(ctx.db, "trader", NOW - timedelta(seconds=3), status="degraded", detail=trouble, pid=4006)
+    text = f"od 2 min nie ma polaczenia z brokerem: {trouble}. Otwarte pozycje: USTEC.pro"
+    ctx.db.log("trader", "error", {"message": text}, now=NOW - timedelta(minutes=23), ref="link",
+               severity="critical")  # fmt: skip
+
+
+def to_demo(ctx: Context) -> None:
+    """The mode has just been changed, and the simulated account still holds a position."""
+    past = history(ctx, 44)
+    held = [hold(ctx, "NSXUSD", 1, 1.31)]
+    post(ctx, past, held)
+    _demo(ctx, NOW - timedelta(seconds=2))
+    beats(ctx)
+
+
+def from_demo(ctx: Context) -> None:
+    """The same the other way round: the position is a real one at the broker."""
+    _demo(ctx)
+    past = history(ctx, 44, mode=Mode.DEMO, seed=2)
+    post(ctx, past, [hold(ctx, "NSXUSD", 1, -0.7)], source="mt5")
+    switches.set_mode(ctx.db, Mode.DRY_RUN, actor="cli", now=NOW - timedelta(seconds=2), reason="wracam")
+    beats(ctx)
+
+
+def _demo(ctx: Context, moment: datetime = NOW - timedelta(days=200)) -> None:
+    switches.set_mode(ctx.db, Mode.DEMO, actor="cli", now=moment, reason="po kontroli")
+
+
+SCENES = {
+    f.__name__: f
+    for f in (
+        *(normal, empty, starting, started, silent, cut_off, killed, replay, losing, lost_day),
+        *(extreme, weekend, evening, to_demo, from_demo),
+    )
+}
 #: Scenes that do not take place at `NOW`.
-MOMENTS = {"weekend": datetime(2027, 1, 9, 11, 20, tzinfo=UTC)}
+MOMENTS = {
+    "weekend": datetime(2027, 1, 9, 11, 20, tzinfo=UTC),
+    "evening": datetime(2027, 1, 5, 22, 20, tzinfo=UTC),
+}
 
 
 def main(arguments: Sequence[str] | None = None) -> None:
@@ -600,6 +690,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
             SCENES[args.scene](ctx)
             if moment := MOMENTS.get(args.scene):
                 clock.moment = moment
+                scan(ctx, moment)
                 beats(ctx, moment - timedelta(seconds=4))
                 post(ctx, Past(1052.1, 1052.1, 1052.1), moment=moment - timedelta(seconds=3))
             print(f"http://127.0.0.1:{args.port}/ {args.scene}", flush=True)

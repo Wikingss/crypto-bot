@@ -3,6 +3,8 @@
 import { type Arrival, arrival, since } from "./clock";
 
 const GIVE_UP_MS = 10_000;
+/** Seconds after a failure until the question is asked again, however rarely it is asked otherwise. */
+const AGAIN = 5;
 
 /** The server's own words about why it did not do what it was asked. */
 export class Refusal extends Error {}
@@ -78,7 +80,7 @@ export class Feed<T> {
     if (this.#question !== question) return;
     this.#question = null;
     this.answer = answer;
-    this.#plan(this.seconds);
+    this.#plan(answer.failure === null ? this.seconds : Math.min(this.seconds, AGAIN));
     for (const listener of this.#listeners) listener();
   };
 
@@ -105,7 +107,11 @@ export interface Page<R, C> {
 }
 
 /** The first page as it is now, followed by the older rows that were loaded before. */
-export function merge<R, C>(first: Page<R, C>, loaded: Page<R, C> | null, id: (row: R) => unknown): Page<R, C> {
+export function merge<R, C>(
+  first: Page<R, C>,
+  loaded: Page<R, C> | null,
+  id: (row: R) => unknown,
+): Page<R, C> {
   const known = new Set(loaded?.rows.map(id));
   // nothing in common: rows are missing in between, and a list with a hole would lie
   if (!loaded || !first.rows.some((row) => known.has(id(row)))) return first;

@@ -77,7 +77,7 @@ export const PROPOSAL: Words<Schemas["ProposalStatus"]> = {
 
 export const PROCESS: Words<Schemas["ProcessStatus"]> = {
   ok: "działa",
-  busy: "czeka na odpowiedź",
+  busy: "w trakcie dłuższej pracy",
   degraded: "działa częściowo",
   error: "zgłasza błąd",
 };
@@ -86,22 +86,36 @@ const named = (words: Record<string, string>) => (code: string) => words[code] ?
 
 /** Ideas behind the strategies, as the lab wrote them down before the tests. */
 export const FAMILY: Record<string, { name: string; idea: string }> = {
-  noise: { name: "Silny ruch dnia", idea: "Ruch większy niż zwykle o tej godzinie trwa do końca dnia." },
+  noise: {
+    name: "Silny ruch dnia",
+    idea: "Ruch większy niż zwykle o tej godzinie często trwa dalej. Kończy, gdy cena wraca w zwykły zakres, a najpóźniej z końcem sesji.",
+  },
   breakout: { name: "Wybicie z zakresu", idea: "Cena wychodzi z zakresu sprzed sesji i idzie dalej." },
   pullback: { name: "Cofnięcie w trendzie", idea: "Dołączenie do silnego trendu po krótkim cofnięciu." },
-  fade: { name: "Powrót do średniej", idea: "Po wychyleniu cena wraca, ale tylko w spokojnym rynku bocznym." },
+  fade: {
+    name: "Powrót do średniej",
+    idea: "Po wychyleniu cena wraca, ale tylko w spokojnym rynku bocznym.",
+  },
   hours: { name: "Pora dnia", idea: "Niektóre godziny mają trwały kierunek." },
   late: { name: "Końcówka dnia", idea: "Kierunek dnia trwa także w ostatniej półgodzinie." },
-  fix: { name: "Fixing w Londynie", idea: "Dolar zachowuje się inaczej przed fixingiem w Londynie i po nim." },
+  fix: {
+    name: "Fixing w Londynie",
+    idea: "Dolar zachowuje się inaczej przed fixingiem w Londynie i po nim.",
+  },
   trend: { name: "Trend godzinowy", idea: "Podążanie za trendem na świecach godzinowych, bez celu zysku." },
 };
 
-const plain = (value: unknown) => (typeof value === "number" ? number(value, value % 1 ? 2 : 0) : String(value));
+const plain = (value: unknown) =>
+  typeof value === "number" ? number(value, value % 1 ? 2 : 0) : String(value);
 const one = (words: Record<string, string>) => (value: unknown) => words[String(value)] ?? String(value);
 
 /** What a setting of a strategy means, for each value that the lab may give it. */
 const SETTINGS: Record<string, (value: unknown) => string> = {
-  allow: one({ BOTH: "kupno i sprzedaż", LONG: "tylko kupno", DRIFT: "tylko w stronę ruchu ostatnich 120 dni" }),
+  allow: one({
+    BOTH: "kupno i sprzedaż",
+    LONG: "tylko kupno",
+    DRIFT: "tylko w stronę ruchu ostatnich 120 dni",
+  }),
   anchor: one({ LDN: "dzień od 8:00 w Londynie", NY: "dzień od 9:30 w Nowym Jorku" }),
   band: (value) => `ruch ponad ${plain(value)} zwykłego`,
   hours: one({ ASIA: "tylko nocą", ALL: "przez całą dobę" }),
@@ -109,7 +123,8 @@ const SETTINGS: Record<string, (value: unknown) => string> = {
   phase: one({ before: "przed fixingiem", after: "po fixingu" }),
   reward: (value) => (value === 0 ? "bez celu zysku" : `cel zysku ${plain(value)} R`),
   session: one({ LDN: "sesja w Londynie", NY: "sesja w Nowym Jorku" }),
-  squeeze: (value) => (value === 1 ? "po każdym zakresie" : `gdy zakres był wąski (najniższe ${plain(Number(value) * 100)}%)`),
+  squeeze: (value) =>
+    value === 1 ? "po każdym zakresie" : `gdy zakres był wąski (najniższe ${plain(Number(value) * 100)}%)`,
   strength: (value) => `siła trendu od ${plain(value)}`,
   t_min: (value) => `istotność od ${plain(value)}`,
   threshold: (value) => (value === 0 ? "po każdym ruchu" : `po ruchu od ${plain(value)} zwykłego dnia`),
@@ -146,11 +161,16 @@ export const group = named(GROUP);
 
 export const impact = named({ High: "duża", Medium: "średnia", Low: "mała", Holiday: "święto" });
 
-export const release = named({ NFP: "raport z rynku pracy USA", CPI: "inflacja w USA", FOMC: "decyzja Fed o stopach" });
+export const release = named({
+  NFP: "raport z rynku pracy USA",
+  CPI: "inflacja w USA",
+  FOMC: "decyzja Fed o stopach",
+});
 
 export const origin = named({
   official: "kalendarz programu",
   "ai:researcher": "agent czytający wiadomości",
+  "ai:scientist": "agent od pomysłów",
   forexfactory: "ForexFactory",
   fed: "Fed",
 });
@@ -184,7 +204,10 @@ export function alert({ kind, text, payload, time }: Schemas["Alert"]): string {
 }
 
 export const ROLE: Record<string, { name: string; job: string }> = {
-  researcher: { name: "Wiadomości", job: "czyta ogłoszenia banków centralnych i urzędów, może dodać przerwę w handlu" },
+  researcher: {
+    name: "Wiadomości",
+    job: "czyta ogłoszenia banków centralnych i urzędów, może dodać przerwę w handlu",
+  },
   auditor: { name: "Audyt", job: "po sesji czyta dziennik i mówi, co warto sprawdzić" },
   scientist: { name: "Pomysły", job: "raz w tygodniu proponuje, co jeszcze zbadać" },
 };

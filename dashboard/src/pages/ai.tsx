@@ -1,10 +1,23 @@
 /** What the language models wrote and what they cost. They advise; the program acts on none of it. */
 
-import type { ReactNode } from "react";
+import { type ReactNode, use } from "react";
 import { type Body, type Schemas, useAnswer } from "../api";
 import { ago, date, day, moment, period } from "../clock";
-import { amount, count, plural } from "../numbers";
-import { Empty, Facts, Fold, LEFT_OUT, Loaded, Mark, Raw, Said, Section, Table, Tag } from "../parts";
+import { amount, commas, count, plural } from "../numbers";
+import {
+  Empty,
+  Facts,
+  Fold,
+  LEFT_OUT,
+  Loaded,
+  Mark,
+  Raw,
+  Replayed,
+  Said,
+  Section,
+  Table,
+  Tag,
+} from "../parts";
 import * as words from "../words";
 
 type Ai = Body<"/api/ai">;
@@ -16,8 +29,8 @@ export function AiPage() {
     <>
       <h1>AI</h1>
       <p className="lead">
-        Modele językowe czytają i radzą. Nie składają zleceń, nie zmieniają limitów ani strategii. Jedyne, co mogą zrobić same,
-        to dodać przerwę w handlu.
+        Modele językowe czytają i radzą. Nie składają zleceń, nie zmieniają limitów ani strategii. Jedyne, co
+        mogą zrobić same, to dodać przerwę w handlu.
       </p>
       <Loaded answer={answer}>{(ai) => <Everything ai={ai} />}</Loaded>
     </>
@@ -40,12 +53,17 @@ function Everything({ ai }: { ai: Ai }) {
       <Section title="Czeka na Ciebie">
         <Proposals proposals={ai.proposals} now={now} />
       </Section>
-      {Object.entries(words.ROLE).map(([role, { name, job }]) => (
-        <Section key={role} title={name} aside={<LastRun run={ai.runs.find((r) => r.role === role)} now={now} />}>
-          <p className="note">Ten agent {job}.</p>
-          <Written report={ai.reports.find((r) => r.role === role)} now={now} />
-        </Section>
-      ))}
+      {Object.entries(words.ROLE).map(([role, { name, job }]) => {
+        const run = ai.runs.find((r) => r.role === role);
+        return (
+          <Section key={role} title={name} aside={<LastRun run={run} now={now} />}>
+            <p className="note">Ten agent {job}.</p>
+            {/* the reason of a failure, or why there is no newer report */}
+            {run && <Facts rows={[["Ostatnia praca", commas(run.text.replace(`${role}: `, ""))]]} />}
+            <Written report={ai.reports.find((r) => r.role === role)} now={now} />
+          </Section>
+        );
+      })}
       <Section title="Koszty" aside={<span className="note">w dolarach</span>}>
         <Costs ai={ai} />
       </Section>
@@ -54,14 +72,23 @@ function Everything({ ai }: { ai: Ai }) {
 }
 
 function LastRun({ run, now }: { run: Schemas["AiRun"] | undefined; now: number }) {
-  if (!run) return <span className="note">jeszcze nie pracował</span>;
+  const replay = use(Replayed);
+  if (!run) return replay ? null : <span className="note">jeszcze nie pracował</span>;
   const when = ago((now - Date.parse(run.time)) / 1000);
-  return run.ok === false ? <Tag tone="warn">nie udało się {when}</Tag> : <span className="note">pracował {when}</span>;
+  return run.ok === false ? (
+    <Tag tone="warn">nie udało się {when}</Tag>
+  ) : (
+    <span className="note">pracował {when}</span>
+  );
 }
 
 function Proposals({ proposals, now }: { proposals: Schemas["Proposal"][]; now: number }) {
   if (proposals.length === 0)
-    return <Empty replay={LEFT_OUT}>Agent od pomysłów niczego jeszcze nie zaproponował. Robi to najwyżej raz w tygodniu.</Empty>;
+    return (
+      <Empty replay={LEFT_OUT}>
+        Agent od pomysłów niczego jeszcze nie zaproponował. Robi to najwyżej raz w tygodniu.
+      </Empty>
+    );
   const waiting = proposals.filter((p) => p.status === "NEW");
   const decided = proposals.filter((p) => p.status !== "NEW");
   return (
@@ -71,8 +98,9 @@ function Proposals({ proposals, now }: { proposals: Schemas["Proposal"][]; now: 
         <article key={p.id}>
           <Idea of={p} />
           <p className="note">
-            Propozycja {p.id} z {moment(p.time, now)}. Decyzja na serwerze: <code>desk proposals accept {p.id}</code> albo{" "}
-            <code>desk proposals reject {p.id}</code>. Przyjęta tylko czeka na badanie, nic jeszcze nie handluje.
+            Propozycja {p.id}, {words.origin(p.source)}, {moment(p.time, now)}. Decyzja na serwerze:{" "}
+            <code>desk proposals accept {p.id}</code> albo <code>desk proposals reject {p.id}</code>. Przyjęta
+            tylko czeka na badanie, nic jeszcze nie handluje.
           </p>
         </article>
       ))}
@@ -93,6 +121,7 @@ function Proposals({ proposals, now }: { proposals: Schemas["Proposal"][]; now: 
                   <Idea of={p} />
                   <Facts
                     rows={[
+                      ["Kto zaproponował", `${words.origin(p.source)}, ${moment(p.time, now)}`],
                       ["Kto zdecydował", p.decided_by ? words.actor(p.decided_by) : "nieznane"],
                       ["Kiedy", p.decided_at ? moment(p.decided_at, now) : "nieznane"],
                       ["Uzasadnienie", p.note || "nie podano"],
@@ -126,7 +155,12 @@ function Hypothesis({ of }: { of: Schemas["AiHypothesis"] }) {
 // -- reports -------------------------------------------------------------------------------------
 
 function Written({ report, now }: { report: Report | undefined; now: number }) {
-  if (!report) return <Empty replay={LEFT_OUT}>Nie ma jeszcze raportu. Pojawi się po pierwszej udanej pracy tego agenta.</Empty>;
+  if (!report)
+    return (
+      <Empty replay={LEFT_OUT}>
+        Nie ma jeszcze raportu. Pojawi się po pierwszej udanej pracy tego agenta.
+      </Empty>
+    );
   return (
     <article>
       <p className="note">
@@ -153,18 +187,25 @@ function Written({ report, now }: { report: Report | undefined; now: number }) {
       {report.findings.map((f, i) => (
         <div className="finding" key={i}>
           <p>
-            <Tag tone={f.severity === "high" ? "bad" : f.severity === "medium" ? "warn" : "idle"}>{words.WEIGHT[f.severity]}</Tag>{" "}
+            <Tag tone={f.severity === "high" ? "bad" : f.severity === "medium" ? "warn" : "idle"}>
+              {words.WEIGHT[f.severity]}
+            </Tag>{" "}
             {f.text}
           </p>
           {f.events.length > 0 && (
-            <Fold title={`Na czym się opiera: ${plural(f.events.length, "wpis", "wpisy", "wpisów")} w dzienniku`}>
+            <Fold
+              title={`Na czym się opiera: ${plural(f.events.length, "wpis", "wpisy", "wpisów")} w dzienniku`}
+            >
               {() => (
                 <ul className="log">
                   {f.events.map((e) => (
                     <li key={e.id}>
                       <time className="note">{moment(e.time, now)}</time>
                       <span>
-                        {e.text} <span className="note">wpis {e.id}</span>
+                        {e.text}{" "}
+                        <span className="note">
+                          {e.kind}, {e.id}
+                        </span>
                       </span>
                     </li>
                   ))}
@@ -260,7 +301,9 @@ function Costs({ ai }: { ai: Ai }) {
           ["W tym miesiącu", `${amount(month, null)} z ${amount(month_limit, null)}`],
         ]}
       />
-      <p className="note">Limitu nie da się przekroczyć: gdy się skończy, agenci czekają, a handel idzie dalej.</p>
+      <p className="note">
+        Limitu nie da się przekroczyć: gdy się skończy, agenci czekają, a handel idzie dalej.
+      </p>
       {ai.usage.length === 0 ? (
         <Empty>W tym miesiącu nie było jeszcze żadnego pytania do modelu.</Empty>
       ) : (

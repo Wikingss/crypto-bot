@@ -75,6 +75,7 @@ export const overview = (changes: Partial<Overview> = {}): Overview => ({
     open_risk: 2,
     open_limit: 10,
     day_start: 1000,
+    over: "",
     day_worst: -16.7,
     day_limit: 20,
     peak: 1040,
@@ -86,7 +87,13 @@ export const overview = (changes: Partial<Overview> = {}): Overview => ({
     positions_limit: 3,
   },
   terminal: { ...seen(), connected: true, trade_allowed: true, build: 5000, ping_ms: 24 },
-  processes: [process("trader"), process("collector"), process("agents"), process("api"), process("supervisor")],
+  processes: [
+    process("trader"),
+    process("collector"),
+    process("agents"),
+    process("api"),
+    process("supervisor"),
+  ],
   today: {
     day: "2027-01-05",
     session: true,
@@ -117,5 +124,26 @@ export const silent = (age: number): Overview => {
     terminal: { ...base.terminal!, ...old },
     today: { ...base.today, open_profit: null },
     problems: [`Proces „handel” milczy od ${Math.floor(age / 60)} min.`],
+  });
+};
+
+/** A demo account whose terminal lost the broker: only the terminal and the gate still speak. */
+export const cutOff = (age: number, changes: Partial<Overview> = {}): Overview => {
+  const base = overview();
+  const old = seen(age);
+  const trouble = "terminal nie ma polaczenia z serwerem brokera";
+  const names = ["rachunek", "limity ryzyka", "pozycje", "notowania"];
+  return overview({
+    origin: { mode: "DEMO", source: "mt5", currency: "USD" },
+    account: { ...base.account!, ...old, source: "mt5", server: "Broker-Demo", login: "***45" },
+    risk: { ...base.risk!, ...old },
+    gate: { ...seen(), mode: "DEMO", open: false, blocked_by: [trouble] },
+    terminal: { ...seen(), connected: false, trade_allowed: false, build: 0, ping_ms: 0 },
+    today: { ...base.today, open_profit: old.stale ? null : 12.5 },
+    processes: base.processes.map((p) =>
+      p.name === "trader" ? { ...p, status: "degraded", detail: trouble } : p,
+    ),
+    problems: old.stale ? names.map((n) => `Dane „${n}” są sprzed ${Math.floor(age / 60)} min.`) : [],
+    ...changes,
   });
 };

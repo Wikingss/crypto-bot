@@ -854,6 +854,18 @@
             "title": "Month P95",
             "description": "Dobry miesiąc: lepszy był co dwudziesty. Część salda"
           },
+          "month_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Month Mean",
+            "description": "Średnio na miesiąc. Część salda"
+          },
           "losing_months": {
             "type": "number",
             "title": "Losing Months",
@@ -882,6 +894,7 @@
           "month_p05",
           "month_median",
           "month_p95",
+          "month_mean",
           "losing_months",
           "max_drawdown",
           "period"
@@ -2674,7 +2687,16 @@
             },
             "type": "array",
             "title": "Accounts",
-            "description": "Co te same transakcje zrobiłyby z rachunkiem o danej wielkości"
+            "description": "Co transakcje samej reguły wyboru, która co kwartał brała inne strategie, zrobiłyby z rachunkiem o danej wielkości"
+          },
+          "running": {
+            "items": {
+              "$ref": "#/components/schemas/AccountCase"
+            },
+            "type": "array",
+            "title": "Running",
+            "default": [],
+            "description": "To samo dla strategii dopuszczonych teraz: najpierw lata, na których ich szukano, potem lata odłożone na koniec"
           },
           "notes": {
             "items": {
@@ -2761,6 +2783,7 @@
           "portfolios",
           "curves",
           "accounts",
+          "running",
           "notes",
           "spa",
           "winner_loses",
@@ -3936,6 +3959,11 @@
             "title": "Halted",
             "description": "Powód zatrzymania, które może zdjąć tylko człowiek; pusty, gdy go nie ma"
           },
+          "over": {
+            "type": "string",
+            "title": "Over",
+            "description": "Dlaczego dziś nic się już nie otworzy (dzienny limit straty); mija samo z nową sesją, pusty, gdy dzień trwa"
+          },
           "per_trade": {
             "type": "number",
             "title": "Per Trade",
@@ -4009,6 +4037,7 @@
           "age_seconds",
           "stale",
           "halted",
+          "over",
           "per_trade",
           "open_risk",
           "open_limit",
@@ -4284,6 +4313,11 @@
             "title": "Mean R",
             "description": "Średni wynik transakcji w R, po wszystkich kosztach"
           },
+          "std_r": {
+            "type": "number",
+            "title": "Std R",
+            "description": "Odchylenie standardowe wyniku jednej transakcji w R"
+          },
           "cost_r": {
             "type": "number",
             "title": "Cost R",
@@ -4325,6 +4359,42 @@
             "type": "number",
             "title": "Positive Years",
             "description": "Udział lat zakończonych na plusie, od 0 do 1"
+          },
+          "buys": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buys",
+            "description": "Ile z tych transakcji to kupno; reszta to sprzedaż"
+          },
+          "buy_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buy R",
+            "description": "Średni wynik kupna w R; null, gdy go nie było"
+          },
+          "sell_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sell R",
+            "description": "Średni wynik sprzedaży w R; null, gdy jej nie było"
           }
         },
         "additionalProperties": false,
@@ -4334,13 +4404,17 @@
           "end",
           "trades",
           "mean_r",
+          "std_r",
           "cost_r",
           "sharpe",
           "t",
           "profit_factor",
           "win_rate",
           "max_drawdown_r",
-          "positive_years"
+          "positive_years",
+          "buys",
+          "buy_r",
+          "sell_r"
         ],
         "title": "Score",
         "description": "Results of one period."

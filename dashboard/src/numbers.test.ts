@@ -1,5 +1,18 @@
 import { expect, test } from "vitest";
-import { amount, commas, chance, count, inR, lots, plural, price, priceDigits, result, share, spread } from "./numbers";
+import {
+  amount,
+  commas,
+  chance,
+  count,
+  inR,
+  lots,
+  plural,
+  price,
+  priceDigits,
+  result,
+  share,
+  spread,
+} from "./numbers";
 
 /** Spaces inside a number must not break the line, but they make the expectations unreadable. */
 const plain = (text: string) => text.replaceAll("\u00a0", " ");
@@ -24,7 +37,14 @@ test("thousands are separated from the first thousand on", () => {
 });
 
 test("what is not known is shown as missing and never as zero", () => {
-  for (const text of [result(null, "USD"), amount(null, "USD"), inR(null), share(null), price(null, 2), chance(null)])
+  for (const text of [
+    result(null, "USD"),
+    amount(null, "USD"),
+    inR(null),
+    share(null),
+    price(null, 2),
+    chance(null),
+  ])
     expect(text).toBe("—");
 });
 
@@ -68,15 +88,26 @@ test("lots keep the places that are used", () => {
 test("Polish plural forms", () => {
   const sessions = (n: number) => plain(plural(n, "sesja", "sesje", "sesji"));
   expect([1, 2, 5, 12, 22, 25, 0, 101].map(sessions)).toEqual([
-    "1 sesja", "2 sesje", "5 sesji", "12 sesji", "22 sesje", "25 sesji", "0 sesji", "101 sesji",
+    "1 sesja",
+    "2 sesje",
+    "5 sesji",
+    "12 sesji",
+    "22 sesje",
+    "25 sesji",
+    "0 sesji",
+    "101 sesji",
   ]);
 });
 
 test("numbers inside the sentences of the program are written the Polish way", () => {
-  expect(commas("Pewność, że reguła zarabia: 99.4%, wymagane 90%.")).toBe("Pewność, że reguła zarabia: 99,4%, wymagane 90%.");
+  expect(commas("Pewność, że reguła zarabia: 99.4%, wymagane 90%.")).toBe(
+    "Pewność, że reguła zarabia: 99,4%, wymagane 90%.",
+  );
   expect(commas("notowanie 7105.2 / 7105.6 sprzed 0 s, średnio +0.0045 R.")).toBe(
     "notowanie 7105,2 / 7105,6 sprzed 0 s, średnio +0,0045 R.",
   );
   // dates, versions and names are no numbers
-  expect(commas("dnia 16.12.2018, wersja 5.0.37, US500.pro, 10.5a")).toBe("dnia 16.12.2018, wersja 5.0.37, US500.pro, 10,5a");
+  expect(commas("dnia 16.12.2018, wersja 5.0.37, US500.pro, 10.5a")).toBe(
+    "dnia 16.12.2018, wersja 5.0.37, US500.pro, 10,5a",
+  );
 });

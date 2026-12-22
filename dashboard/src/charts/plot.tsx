@@ -1,6 +1,13 @@
 /** The frame of every chart: its width, the marker under the finger, the mouse or the arrow keys. */
 
-import { type KeyboardEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 export interface Drawing {
   body: ReactNode;
@@ -45,7 +52,9 @@ export function Plot({ name, height, draw, tip }: Props) {
   function press(event: KeyboardEvent<HTMLDivElement>) {
     const last = places.length - 1;
     const now = Math.min(chosen ?? last + 1, last + 1);
-    const next = { ArrowLeft: Math.max(now - 1, 0), ArrowRight: Math.min(now + 1, last), Home: 0, End: last }[event.key];
+    const next = { ArrowLeft: Math.max(now - 1, 0), ArrowRight: Math.min(now + 1, last), Home: 0, End: last }[
+      event.key
+    ];
     if (event.key === "Escape") choose(null);
     else if (next === undefined) return;
     else choose(next);
@@ -71,7 +80,10 @@ export function Plot({ name, height, draw, tip }: Props) {
       </svg>
       <div role="status">
         {place !== undefined && (
-          <div className="tip" style={place < width / 2 ? { left: place + 10 } : { right: width - place + 10 }}>
+          <div
+            className="tip"
+            style={place < width / 2 ? { left: place + 10 } : { right: width - place + 10 }}
+          >
             {tip(chosen!)}
           </div>
         )}
@@ -103,11 +115,25 @@ export function Grid({ values, y, left, right, text }: GridProps) {
 }
 
 /** Labels under the axis. Those at the ends are moved inwards rather than cut off. */
-export function Labels({ at, width, height }: { at: { x: number; text: string }[]; width: number; height: number }) {
+export function Labels({
+  at,
+  width,
+  height,
+}: {
+  at: { x: number; text: string }[];
+  width: number;
+  height: number;
+}) {
   return at.map(({ x, text }) => {
     const half = text.length * 3.3;
     return (
-      <text key={x} className="tick" x={Math.min(Math.max(x, half), width - half)} y={height - 5} textAnchor="middle">
+      <text
+        key={x}
+        className="tick"
+        x={Math.min(Math.max(x, half), width - half)}
+        y={height - 5}
+        textAnchor="middle"
+      >
         {text}
       </text>
     );

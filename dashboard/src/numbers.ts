@@ -13,7 +13,11 @@ function decimal(value: number, places: number, most = places): string {
   let format = formats.get(key);
   if (!format) {
     // Polish leaves four-digit numbers ungrouped; in a column they would not line up with longer ones
-    const options = { minimumFractionDigits: places, maximumFractionDigits: most, useGrouping: "always" } as const;
+    const options = {
+      minimumFractionDigits: places,
+      maximumFractionDigits: most,
+      useGrouping: "always",
+    } as const;
     formats.set(key, (format = new Intl.NumberFormat("pl-PL", options)));
   }
   return format.format(Math.abs(value));
@@ -82,7 +86,8 @@ export function lots(value: Maybe): string {
 }
 
 /** The head of a column of money, so that its figures can do without the currency. */
-export const inCurrency = (head: string, currency: string | null) => (currency ? `${head} w${SPACE}${currency}` : head);
+export const inCurrency = (head: string, currency: string | null) =>
+  currency ? `${head} w${SPACE}${currency}` : head;
 
 /** Sentences of the program carry numbers as programs write them: 0.5 becomes 0,5, but 1.2.3 stays. */
 export function commas(text: string): string {

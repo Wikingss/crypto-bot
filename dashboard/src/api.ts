@@ -18,7 +18,10 @@ type Asked<P extends keyof paths> = paths[P]["get"] extends infer O
     : never
   : never;
 
-export type Question = Exclude<{ [P in keyof paths]: Answered<P> extends never ? never : P }[keyof paths], never>;
+export type Question = Exclude<
+  { [P in keyof paths]: Answered<P> extends never ? never : P }[keyof paths],
+  never
+>;
 export type Body<P extends Question> = Answered<P>;
 export type Query<P extends Question> = Asked<P>;
 

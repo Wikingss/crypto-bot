@@ -118,6 +118,8 @@ class RiskView(_View):
     """Every limit in money next to its present use, for the worst case of all stops being hit."""
 
     halted: str
+    over: str
+    """Why nothing opens any more today; it ends with the trading day."""
     per_trade: float
     open_risk: float
     open_limit: float

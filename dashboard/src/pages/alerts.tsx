@@ -1,6 +1,6 @@
 /** Everything that somebody should have a look at. */
 
-import { day, hour, moment, sessionOf } from "../clock";
+import { dateOf, day, hour, moment } from "../clock";
 import { Empty, Facts, Loaded, Raw, Section, Table, Tag, usePages } from "../parts";
 import * as words from "../words";
 
@@ -10,7 +10,8 @@ export function AlertsPage() {
     <>
       <h1>Alerty</h1>
       <p className="lead">
-        Ostrzeżenia zostają w panelu. Alarmy wymagają reakcji, więc idą też na telefon, jeśli powiadomienia są włączone.
+        Ostrzeżenia zostają w panelu. Alarmy wymagają reakcji, więc idą też na telefon, jeśli powiadomienia są
+        włączone.
       </p>
       <Section title="Od najnowszego">
         <Loaded answer={answer}>
@@ -23,7 +24,8 @@ export function AlertsPage() {
                   name="Alerty, od najnowszego"
                   rows={rows}
                   id={(a) => a.id}
-                  group={(a) => day(sessionOf(a.time), Date.parse(now))}
+                  // not by sessions: those begin at 23:00, and what happened last night was not tomorrow
+                  group={(a) => day(dateOf(a.time), Date.parse(now))}
                   columns={[
                     { head: "Czas", cell: (a) => hour(a.time) },
                     {
