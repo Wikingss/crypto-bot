@@ -10,8 +10,8 @@ export function AlertsPage() {
     <>
       <h1>Alerty</h1>
       <p className="lead">
-        Ostrzeżenia zostają w panelu. Alarmy wymagają reakcji, więc idą też na telefon, jeśli powiadomienia są
-        włączone.
+        Gdy powiadomienia są włączone, na telefon idą wszystkie alarmy („Trading desk: ALARM”), bo wymagają
+        reakcji, i najważniejsze ostrzeżenia („Trading desk”). Pozostałe ostrzeżenia zostają w panelu.
       </p>
       <Section title="Od najnowszego">
         <Loaded answer={answer}>

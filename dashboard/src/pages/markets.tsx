@@ -113,7 +113,10 @@ function Scan() {
           ) : (
             <>
               <p className="note">
-                Ocena od 0 do 100 mówi, czy rynek jest teraz tani i żywy. To nie jest prognoza.
+                Ocena od 0 do 100 mówi, czy rynek jest teraz tani i żywy. To nie jest prognoza. „Nie” niczego
+                nie blokuje: o każdym zleceniu rozstrzyga bramka, a ocena ustala tylko kolejność, gdy kilka
+                sygnałów przychodzi naraz.
+                <span className="wide"> „Rynek teraz” to sam opis, niczego nie otwiera ani nie blokuje.</span>
               </p>
               <Table
                 name="Przegląd rynków"
@@ -181,7 +184,12 @@ function ScanDetails({ row, currency }: { row: Schemas["ScanRow"]; currency: str
             "Zmienność na tle roku",
             m.range_rank === null ? "nieznana" : `większa niż w ${share(m.range_rank, { places: 0 })} dni`,
           ],
-          ["Rynek teraz", m.regime ? words.REGIME[m.regime] : "nieznany"],
+          [
+            "Rynek teraz",
+            m.regime
+              ? `${words.REGIME[m.regime]}; to sam opis, niczego nie otwiera ani nie blokuje`
+              : "nieznany",
+          ],
           ["Najmniejsza pozycja ryzykuje", amount(m.min_risk, currency)],
           ["Wolno zaryzykować", amount(m.budget, currency)],
           ["Historia", m.days === null ? "nieznana" : `${count(m.days)} dni`],

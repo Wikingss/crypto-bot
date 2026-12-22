@@ -96,6 +96,18 @@ async function before({ page, server: { url }, clean }) {
   clean();
 }
 
+/** The scan judges markets, but only the gate judges orders: nobody may take its "no" for a protection. */
+async function harmless({ page, server: { url }, clean }) {
+  await page.goto(`${url}#/rynki`);
+  const scan = page.locator("section", { has: page.getByRole("heading", { name: "Przegląd rynków" }) });
+  await scan.locator(".unfold").first().click();
+  await scan.locator(".details").waitFor();
+  const said = (await scan.innerText()).replaceAll("\u00a0", " ").replaceAll("\n", " ");
+  assert.match(said, /„Nie” niczego nie blokuje: o każdym zleceniu rozstrzyga bramka/);
+  assert.match(said, /Rynek teraz [\p{L} ]+; to sam opis, niczego nie otwiera ani nie blokuje/u);
+  clean();
+}
+
 /** What an agent wrote before its latest report is asked for only when somebody wants to read it. */
 async function earlier({ page, server: { url }, shot, clean }) {
   const asked = [];
@@ -358,7 +370,10 @@ const FLOWS = {
     details,
     // what the strategies in use would do to an account: in good years and in bad ones, never in one kind alone
     says("strategie", "Kwoty w USD", "Jak w 2010–2023", "Jak w 2024–2026"),
+    harmless,
     earlier,
+    // the titles as `desk.alerts` writes them
+    says("alerty", "wszystkie alarmy („Trading desk: ALARM”)", "najważniejsze ostrzeżenia („Trading desk”)"),
     doubleClicks,
     keys,
     impatience,

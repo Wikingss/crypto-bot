@@ -73,7 +73,10 @@ type ProcessStatus = Annotated[
 ]
 type Severity = Annotated[
     Literal["warning", "critical"],
-    Field(description="warning: do wiadomości w panelu. critical: wymaga reakcji, idzie też na telefon."),
+    Field(
+        description="warning: ostrzeżenie; na telefon idą tylko najważniejsze, reszta zostaje w panelu. "
+        "critical: alarm; wymaga reakcji, więc na telefon idzie zawsze, gdy powiadomienia są włączone."
+    ),
 ]
 type Agent = Annotated[
     Literal["auditor", "researcher", "scientist"],
@@ -571,7 +574,8 @@ class ScanMetrics(_Part):
     usual_spread: float | None = Field(description="Zwykły spread o tej godzinie, w jednostkach ceny")
     spread_ratio: float | None = Field(description="Ile razy obecny spread jest większy od zwykłego")
     cost_r: float | None = Field(
-        description="Koszt wejścia i wyjścia (spread i prowizja) w R; system dopuszcza najwyżej 0,10 R"
+        description="Koszt wejścia i wyjścia (spread i prowizja) w R; powyżej 0,10 R przegląd uznaje rynek "
+        "za zbyt drogi, ale zleceń to nie blokuje"
     )
     stop: float | None = Field(
         description="Typowy stop loss: 0,4 średniego dziennego zakresu, w jednostkach ceny"
@@ -580,7 +584,9 @@ class ScanMetrics(_Part):
     range_rank: float | None = Field(
         description="Zmienność na tle ostatnich 250 dni tego rynku, od 0 (najspokojniej) do 1 (najżywiej)"
     )
-    regime: Regime | None
+    regime: Regime | None = Field(
+        description="Rodzaj rynku teraz, sam opis: niczego nie otwiera ani nie blokuje; null, gdy nieznany"
+    )
     min_risk: float | None = Field(
         description="Ile ryzykuje najmniejsza możliwa pozycja z takim stopem, w walucie rachunku"
     )
@@ -590,9 +596,13 @@ class ScanMetrics(_Part):
 class ScanRow(_Part):
     market: str = Field(description="Nazwa rynku w systemie")
     symbol: str = Field(description="Nazwa instrumentu u brokera")
-    eligible: bool = Field(description="Czy rynek nadaje się teraz do handlu")
+    eligible: bool = Field(
+        description="Czy przegląd uznaje rynek za nadający się teraz do handlu. Niczego nie blokuje: "
+        "o każdym zleceniu rozstrzyga bramka."
+    )
     score: float = Field(
-        description="Ocena od 0 do 100: w 60% taniość, w 40% zmienność; to nie jest prognoza"
+        description="Ocena od 0 do 100: w 60% taniość, w 40% zmienność. To nie jest prognoza. Ustala tylko "
+        "kolejność, gdy kilka sygnałów przychodzi naraz."
     )
     reasons: list[str] = Field(description="Dlaczego rynek się nie nadaje; pusta lista, gdy się nadaje")
     metrics: ScanMetrics

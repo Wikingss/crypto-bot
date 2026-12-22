@@ -4251,7 +4251,7 @@
               }
             ],
             "title": "Cost R",
-            "description": "Koszt wejścia i wyjścia (spread i prowizja) w R; system dopuszcza najwyżej 0,10 R"
+            "description": "Koszt wejścia i wyjścia (spread i prowizja) w R; powyżej 0,10 R przegląd uznaje rynek za zbyt drogi, ale zleceń to nie blokuje"
           },
           "stop": {
             "anyOf": [
@@ -4297,7 +4297,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Rodzaj rynku teraz, sam opis: niczego nie otwiera ani nie blokuje; null, gdy nieznany"
           },
           "min_risk": {
             "anyOf": [
@@ -4357,12 +4358,12 @@
           "eligible": {
             "type": "boolean",
             "title": "Eligible",
-            "description": "Czy rynek nadaje się teraz do handlu"
+            "description": "Czy przegląd uznaje rynek za nadający się teraz do handlu. Niczego nie blokuje: o każdym zleceniu rozstrzyga bramka."
           },
           "score": {
             "type": "number",
             "title": "Score",
-            "description": "Ocena od 0 do 100: w 60% taniość, w 40% zmienność; to nie jest prognoza"
+            "description": "Ocena od 0 do 100: w 60% taniość, w 40% zmienność. To nie jest prognoza. Ustala tylko kolejność, gdy kilka sygnałów przychodzi naraz."
           },
           "reasons": {
             "items": {
@@ -4524,7 +4525,7 @@
           "warning",
           "critical"
         ],
-        "description": "warning: do wiadomości w panelu. critical: wymaga reakcji, idzie też na telefon."
+        "description": "warning: ostrzeżenie; na telefon idą tylko najważniejsze, reszta zostaje w panelu. critical: alarm; wymaga reakcji, więc na telefon idzie zawsze, gdy powiadomienia są włączone."
       },
       "Side": {
         "type": "integer",

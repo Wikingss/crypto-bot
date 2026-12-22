@@ -2242,7 +2242,7 @@ export interface components {
             spread_ratio: number | null;
             /**
              * Cost R
-             * @description Koszt wejścia i wyjścia (spread i prowizja) w R; system dopuszcza najwyżej 0,10 R
+             * @description Koszt wejścia i wyjścia (spread i prowizja) w R; powyżej 0,10 R przegląd uznaje rynek za zbyt drogi, ale zleceń to nie blokuje
              */
             cost_r: number | null;
             /**
@@ -2260,6 +2260,7 @@ export interface components {
              * @description Zmienność na tle ostatnich 250 dni tego rynku, od 0 (najspokojniej) do 1 (najżywiej)
              */
             range_rank: number | null;
+            /** @description Rodzaj rynku teraz, sam opis: niczego nie otwiera ani nie blokuje; null, gdy nieznany */
             regime: components["schemas"]["Regime"] | null;
             /**
              * Min Risk
@@ -2286,12 +2287,12 @@ export interface components {
             symbol: string;
             /**
              * Eligible
-             * @description Czy rynek nadaje się teraz do handlu
+             * @description Czy przegląd uznaje rynek za nadający się teraz do handlu. Niczego nie blokuje: o każdym zleceniu rozstrzyga bramka.
              */
             eligible: boolean;
             /**
              * Score
-             * @description Ocena od 0 do 100: w 60% taniość, w 40% zmienność; to nie jest prognoza
+             * @description Ocena od 0 do 100: w 60% taniość, w 40% zmienność. To nie jest prognoza. Ustala tylko kolejność, gdy kilka sygnałów przychodzi naraz.
              */
             score: number;
             /**
@@ -2385,7 +2386,7 @@ export interface components {
             sell_r: number | null;
         };
         /**
-         * @description warning: do wiadomości w panelu. critical: wymaga reakcji, idzie też na telefon.
+         * @description warning: ostrzeżenie; na telefon idą tylko najważniejsze, reszta zostaje w panelu. critical: alarm; wymaga reakcji, więc na telefon idzie zawsze, gdy powiadomienia są włączone.
          * @enum {string}
          */
         Severity: "warning" | "critical";
