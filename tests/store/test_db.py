@@ -3,6 +3,7 @@
 import sqlite3
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -160,3 +161,21 @@ def test_the_write_ahead_log_is_not_used(db: Database):
     # WAL database when two connections write and checkpoint at the same moment. We have several writers.
     assert db.query("PRAGMA journal_mode")[0][0] == "truncate"
     assert db.query("PRAGMA synchronous")[0][0] == 2  # FULL
+
+
+def test_a_change_that_cannot_be_finished_leaves_the_way_free(tmp_path):
+    """Somebody who reads for too long may cost one change, but not every later one of all processes."""
+    path = tmp_path / "desk.db"
+    with Database(path, patience=0.05) as db, closing(sqlite3.connect(path, isolation_level=None)) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM events").fetchall()
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            db.set_control("mode", "DEMO", actor="cli", now=T0)
+        reader.execute("COMMIT")
+
+        with Database(path, patience=0.05) as other:
+            other.set_control("experiments", "on", actor="cli", now=T0)
+        db.set_control("kill", "on", actor="cli", now=T0)
+        assert db.control("mode") is None
+        assert [e.ref for e in db.events()] == ["kill", "experiments"]
+        assert db.verify_journal() == 2

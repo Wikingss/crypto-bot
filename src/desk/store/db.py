@@ -71,8 +71,9 @@ def _hash(prev: str, fields: Sequence[str]) -> str:
 class Database:
     """Safe to share between threads: every thread gets its own connection."""
 
-    def __init__(self, path: Path | str) -> None:
-        self.path = Path(path)
+    def __init__(self, path: Path | str, *, patience: float = 15) -> None:
+        """`patience`: seconds to wait while another process holds the file."""
+        self.path, self._patience = Path(path), patience
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
         self._all: list[sqlite3.Connection] = []
@@ -88,7 +89,9 @@ class Database:
     def _connection(self) -> sqlite3.Connection:
         con: sqlite3.Connection | None = getattr(self._local, "con", None)
         if con is None:
-            con = sqlite3.connect(self.path, timeout=15, isolation_level=None, check_same_thread=False)
+            con = sqlite3.connect(
+                self.path, timeout=self._patience, isolation_level=None, check_same_thread=False
+            )
             con.row_factory = sqlite3.Row
             con.execute("PRAGMA journal_mode = TRUNCATE")
             # FULL: an order intent must survive a power cut, otherwise a restart could resend it
@@ -119,10 +122,13 @@ class Database:
         con.execute("BEGIN IMMEDIATE")
         try:
             yield con
+            con.execute("COMMIT")
         except BaseException:
-            con.execute("ROLLBACK")
+            # a commit fails too, when somebody reads for too long, and an open transaction would shut
+            # out every other process; after some errors SQLite has already taken the change back
+            if con.in_transaction:
+                con.execute("ROLLBACK")
             raise
-        con.execute("COMMIT")
 
     def query(self, sql: str, args: Sequence[Any] | Mapping[str, Any] = ()) -> list[sqlite3.Row]:
         return self._connection().execute(sql, args).fetchall()
