@@ -2,7 +2,7 @@
 
 Przejdź punkty po kolei. Każdy kończy się sprawdzeniem. Jeśli sprawdzenie nie wychodzi, nie idź dalej, tylko zajrzyj do [tabeli na końcu](#gdy-coś-nie-działa).
 
-Instalacja, aktualizacja, zabezpieczenie serwera i odinstalowanie przeszły na prawdziwych Windows Server 2022 i 2025, w testach na GitHubie. Połączenie z MetaTraderem działało dotąd tylko z atrapą terminala. **Pierwszy prawdziwy terminal to Twoja instalacja.** Dlatego system startuje w trybie bez zleceń, a kontrola z punktu 6 pokazuje, co jest nie tak.
+Instalacja, aktualizacja, zabezpieczenie serwera i odinstalowanie przeszły na prawdziwych Windows Server 2022 i 2025, w testach na GitHubie. Program spotkał tam też prawdziwy terminal MetaTrader 5, ale bez zalogowanego rachunku. **Pierwsze prawdziwe połączenie z brokerem będzie u Ciebie.** Dlatego system startuje bez zleceń, punkt 6 sprawdza wszystko po kolei, a w punkcie 10 najpierw idzie jedno zlecenie próbne.
 
 Chcesz najpierw zobaczyć, jak to działa? Punkty 3–6 możesz przejść na zwykłym komputerze z Windows 11. Do miesięcznej próby potrzebny jest serwer, bo komputer w domu zatrzyma każda przerwa w prądzie.
 
@@ -10,7 +10,7 @@ Chcesz najpierw zobaczyć, jak to działa? Punkty 3–6 możesz przejść na zwy
 
 | Rzecz | Koszt |
 |---|---|
-| Serwer VPS z Windows: 4 rdzenie, 8 GB pamięci, 75 GB dysku | około 60–115 zł miesięcznie |
+| Serwer VPS z Windows: 4 rdzenie, 8 GB pamięci, 75 GB dysku | około 60–120 zł miesięcznie |
 | Rachunek **demo** MetaTrader 5 | 0 |
 | Konto [Tailscale](https://tailscale.com/pricing), prywatna sieć między serwerem a telefonem | 0 |
 | Klucz [Claude API](https://platform.claude.com/) (nieobowiązkowy) | najwyżej 5 USD miesięcznie, tyle przepuszcza program |
@@ -61,12 +61,14 @@ To warunki ze stron brokerów z grudnia 2026, niesprawdzone w terminalu.
 
 Sprawdź też indeksy (S&P 500, Nasdaq, DAX), bo z nich korzystają trzy z czterech strategii. Na koncie 1000 USD najmniejsza pozycja powinna być warta **najwyżej 0,10 USD na punkt**. W terminalu: prawy przycisk na instrumencie, **Specification**, potem **Contract size** razy **Minimal volume**. Gdy wychodzi 1 USD na punkt, a złoto jest od 1 uncji, konto 1000 USD nie zawrze ani jednej transakcji.
 
-Otwórz rachunek **demo** z saldem 1000 USD albo jak najbliższym. Zapisz numer, hasło i dokładną nazwę serwera.
+Otwórz rachunek **demo** z saldem 1000 USD, bez bonusu. Gdy broker pyta o rodzaj rachunku, wybierz **hedging**. Zapisz numer, hasło i dokładną nazwę serwera.
+
+Broker daje demo tylko z inną kwotą, na przykład 50 000 PLN? To nie szkodzi. W punkcie 5 wpiszesz, że system ma grać tylko częścią wartą 1000 USD.
 
 ### Instalacja terminala
 
 1. Pobierz MetaTrader 5 ze strony swojego brokera. W pierwszym oknie instalatora kliknij **Settings** i wpisz katalog `C:\MT5`.
-2. Uruchom terminal. Gdy zapyta o firmę, znajdź swojego brokera, wybierz „Connect with an existing trade account” i zaloguj się ręcznie na demo. **Zaznacz zapisanie hasła.** Program nie zna Twojego hasła, pamięta je terminal.
+2. Uruchom terminal. Gdy zapyta o firmę, znajdź swojego brokera, wybierz „Connect with an existing trade account” i zaloguj się ręcznie na demo. **Zaznacz zapisanie hasła.** Program nie zna Twojego hasła, pamięta je terminal. Świeży terminal przez kilka minut się aktualizuje i pokazuje okno LiveUpdate. Pozwól mu skończyć. Na koniec żadne okno nie może na nic czekać.
 3. Nie włączaj na tym rachunku Passkey ani haseł jednorazowych. Po restarcie nikt by ich nie wpisał.
 4. Przełącz terminal na angielski: **View > Languages > English**. Nazwy poniżej są wtedy takie same jak na ekranie.
 5. Otwórz **Tools > Options** i ustaw:
@@ -76,7 +78,7 @@ Otwórz rachunek **demo** z saldem 1000 USD albo jak najbliższym. Zapisz numer,
 | Charts | **Max. bars in chart**: Unlimited |
 | Expert Advisors | zaznaczone **Allow Auto Trading** (w nowszych wersjach „Allow algorithmic trading”) |
 | Expert Advisors | **odznaczone** „Disable automatic trading through the external Python API” |
-| MCP | **odznaczone** „Enable internal server” |
+| MCP | **odznaczone** „Enable internal server”; świeży terminal włącza to sam |
 | AI Assistant | handel zabroniony, „Dangerous shell operations” wyłączone |
 
 6. Zamknij terminal, uruchom go ponownie i sprawdź, czy przycisk **Algo Trading** na górnym pasku jest zielony.
@@ -87,7 +89,7 @@ Otwórz rachunek **demo** z saldem 1000 USD albo jak najbliższym. Zapisz numer,
 ## 4. Program
 
 1. Zainstaluj [Git dla Windows](https://git-scm.com/download/win). Wszystkie pytania instalatora możesz zostawić bez zmian.
-2. Otwórz zwykłe okno PowerShell i wpisz:
+2. Otwórz zwykłe okno PowerShell, nie „jako administrator”, i wpisz:
 
 ```powershell
 git clone https://github.com/Wikingss/crypto-bot C:\desk
@@ -101,9 +103,9 @@ cd C:\desk
 powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1
 ```
 
-Instalator pobiera Pythona i biblioteki, tworzy polecenie `desk` i zadanie, które uruchamia system po każdym zalogowaniu. Na końcu pokazuje listę kontroli. Za pierwszym razem część z nich ma `BLAD`, bo ustawień jeszcze nie ma. System już działa, ale niczego nie wysyła.
+Instalator pobiera Pythona i biblioteki, tworzy polecenie `desk` i zadanie, które uruchamia system po każdym zalogowaniu. Potem pokazuje listę kontroli. Za pierwszym razem część z nich ma `BLAD`, bo ustawień jeszcze nie ma. Na końcu włącza system i czeka do 3 minut, aż odezwie się każda jego część. System już wtedy działa, ale niczego nie wysyła.
 
-**Sprawdzenie:** na końcu jest napis `GOTOWE`, a na serwerze pod adresem <http://127.0.0.1:8000> otwiera się panel.
+**Sprawdzenie:** ostatnie słowa to `GOTOWE. System dziala`, a na serwerze pod adresem <http://127.0.0.1:8000> otwiera się panel.
 
 ## 5. Ustawienia
 
@@ -115,6 +117,17 @@ terminal = "C:/MT5/terminal64.exe"
 login = 12345678
 server = "Nazwa-Demo"
 ```
+
+Na rachunku jest inna kwota niż 1000 USD? Znajdź w tym samym pliku, w części `[risk]`, wiersz `capital`, usuń z jego początku znak `#` i wpisz kwotę, którą ma grać system, w walucie rachunku:
+
+```toml
+capital = 1000.0
+```
+
+- Rachunek w złotych: przelicz 1000 USD po dzisiejszym kursie.
+- Rachunek centowy: wpisz centy, czyli `100000.0`.
+
+Reszty pieniędzy system nie rusza. Limity, wielkość pozycji i wyniki liczy tylko od swojej części, a panel pokazuje resztę osobno.
 
 Otwórz w Notatniku plik `C:\desk\.env`:
 
@@ -138,15 +151,25 @@ powershell -ExecutionPolicy Bypass -File C:\desk\deploy\windows\install.ps1
 
 ## 6. Kontrola
 
-Zrób ją w godzinach handlu (od niedzieli 23:00 do piątku 23:00), bo w weekend ceny stoją. W nowym oknie PowerShell:
+Zrób ją, gdy złoto jest w obrocie: od poniedziałku 0:00 do piątku 23:00, poza przerwą między 23:00 a 24:00. W nowym oknie PowerShell:
 
 ```powershell
 desk doctor
 ```
 
-Program sprawdza dwadzieścia rzeczy: rachunek, zegar serwera brokera, kwoty, historię, wyłączone serwery AI i całą resztę. Przy każdej pisze `ok` albo `BLAD` z podpowiedzią.
+Program sprawdza 21 rzeczy: rachunek, zegar serwera brokera, kwoty, historię, klucz API (bez kosztów), wyłączone serwery AI i całą resztę. Trwa to do 2 minut. Przy każdej pisze `ok` albo `BLAD` z podpowiedzią.
 
-Przeczytaj też linie z `uwaga`. Najważniejsza jest `symbols`: mówi, ile ryzykuje najmniejsza pozycja złota i czy to mieści się w limicie.
+Przeczytaj też linie z `uwaga`. Najważniejsza jest `symbols`. Mówi, ile ryzykuje najmniejsza pozycja złota i pozostałych rynków, którymi handlują strategie:
+
+| W linii `symbols` | Co znaczy |
+|---|---|
+| `mieszcza sie tez` | system może tym handlować |
+| `za duzo na limit` | sygnały na tym rynku będą odrzucane, bo najmniejsza pozycja ryzykuje za dużo |
+| `broker nie ma` | system nie znalazł tego rynku; jeśli broker nazywa go inaczej, wpisz tę nazwę w `desk.toml`, część `[symbols]` |
+
+Gdy złoto i wszystkie pozostałe rynki są za duże na limit, system nie zawrze żadnej transakcji. Zmień wtedy brokera albo typ konta teraz, nie po miesiącu.
+
+Linia `try_order` ma na razie `uwaga`. To normalne, zlecenie próbne jest w punkcie 10.
 
 **Sprawdzenie:** żadnej linii z `BLAD`.
 
@@ -159,7 +182,9 @@ Przeczytaj też linie z `uwaga`. Najważniejsza jest `symbols`: mówi, ile ryzyk
 powershell -ExecutionPolicy Bypass -File C:\desk\deploy\windows\harden.ps1
 ```
 
-Skrypt wyłącza usypianie, pilnuje zegara, wstrzymuje samoczynne aktualizacje i zamyka zdalny pulpit przed internetem. Ostatniego nie zrobi, dopóki nie widzi połączenia przez Tailscale, żeby Cię nie odciąć.
+Skrypt wyłącza usypianie, pilnuje zegara, wstrzymuje samoczynne aktualizacje i zamyka zdalny pulpit przed internetem. Po zamknięciu pyta, czy nadal widzisz okno. **Naciśnij wtedy T.** Bez tego po 2 minutach otworzy pulpit z powrotem, żeby Cię nie odciąć.
+
+Gdy zamiast pytania jest `UWAGA: zdalny pulpit NIE jest zamkniety przed internetem`, zrób to, co stoi za tym zdaniem, i uruchom skrypt jeszcze raz. Bez tego punktu nie idź dalej.
 
 3. **Od teraz zdalny pulpit zamykaj krzyżykiem, nigdy przez „Wyloguj”.** Wylogowanie zamyka terminal i system.
 4. Uruchom serwer ponownie, odczekaj 5 minut i połącz się przez Tailscale.
@@ -186,7 +211,7 @@ Zrób ją, zanim włączysz zlecenia.
 
 1. W Menedżerze zadań zakończ `terminal64.exe`. Program ma sam uruchomić terminal i w ciągu kilku minut `desk status` ma znów pokazywać pracę. Wiadomość na telefon przychodzi dopiero po 15 minutach bez połączenia, a przy otwartej pozycji po 2.
 2. Uruchom serwer ponownie i nie loguj się. Po kilku minutach na telefon ma przyjść `desk uruchomiony`.
-3. Naciśnij wyłącznik awaryjny w panelu. Na telefon ma przyjść wiadomość, a `desk status` ma pokazać, że nowe pozycje są wstrzymane. Potem zwolnij go: `desk unkill --reason "proba"`.
+3. Naciśnij w panelu **Zatrzymaj handel** i potwierdź. Na telefon ma przyjść wiadomość, a `desk status` ma pokazać, że nowe pozycje są wstrzymane. Potem zwolnij go: `desk unkill --reason "proba"`.
 4. Zostaw system na co najmniej 4 dni handlu bez ingerencji.
 
 **Sprawdzenie:** `desk report` pokazuje sygnały i transakcje na papierze, a panel nie ma czerwonych alarmów, których nie rozumiesz.
@@ -206,6 +231,14 @@ Jedną z nich proponuję od razu wstrzymać, bo traciła w obu okresach badania:
 ```powershell
 desk strategy suspend pullback-ac22-indices --reason "tracila w badaniu"
 ```
+
+Gdy złoto jest w obrocie, wyślij jedno zlecenie próbne. Program kupi najmniejszą pozycję ze stop lossem, sprawdzi ją u brokera i od razu zamknie. Kosztuje to tyle co spread, zwykle mniej niż dolara:
+
+```powershell
+desk try-order
+```
+
+Na końcu ma być `Cala droga zlecenia dziala`. Bez tego program nie pozwoli włączyć zleceń. Gdy złoto jest za duże na limit, sam weźmie inny rynek. Po zmianie rachunku próbę trzeba powtórzyć.
 
 Włącz zlecenia. Program powtórzy wszystkie kontrole i poprosi o przepisanie numeru rachunku:
 
@@ -227,8 +260,13 @@ desk mode demo
 | `symbols`: broker nie ma złota pod znaną nazwą | W Market Watch znajdź nazwę złota i wpisz ją w `desk.toml`: `[symbols]`, `XAUUSD = "nazwa"`. |
 | `clock`: zegar się spóźnia albo serwer czasu nie odpowiada | Uruchom `harden.ps1`. Zapora musi przepuszczać wychodzący UDP 123. |
 | `mcp_ports`: działa serwer AI | Wyłącz „Enable internal server” w terminalu i zamknij MetaEditor. |
+| `try_order`: żadne zlecenie nie przeszło drogi | Przy otwartym rynku wpisz `desk try-order` (punkt 10). |
+| `desk try-order`: `POZYCJA PROBY MOZE BYC OTWARTA` | Zamknij ją w terminalu albo w aplikacji MetaTrader 5 na telefonie, potem powtórz próbę. |
+| Instalator: `System jest wlaczony, ale nie pracuje caly` | Komunikat wymienia części, które milczą. Przyczyna jest w plikach w `C:\desk\var\logs`. |
 | Instalator mówi o braku uprawnień | Otwórz PowerShell jako administrator i uruchom go jeszcze raz. |
+| Instalator: `UWAGA: to okno ma prawa administratora` | Zamknij MetaTradera, jeśli otworzył go instalator. System otworzy go sobie sam. |
 | `harden.ps1` nie widzi Tailscale | Tailscale włączył inny użytkownik Windows. Zaloguj się na to konto. |
+| `harden.ps1`: `Zdalny pulpit jest znowu otwarty` | Nikt nie nacisnął T w ciągu 2 minut. Połącz się przez adres `100.…` i uruchom go jeszcze raz. |
 | Nie możesz się połączyć z serwerem | Użyj konsoli w panelu dostawcy. Zaporę cofa `Remove-NetFirewallRule -Group Desk`. |
 
 Dzienniki programu są w `C:\desk\var\logs`.

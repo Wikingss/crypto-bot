@@ -26,12 +26,14 @@ Celem nie jest kwota. Założenia właściciela: 1000 USD, tylko day trading, mi
 
 | Tryb | Co się dzieje | Jak włączyć |
 |---|---|---|
-| `DRY_RUN` | Prawdziwe notowania, zlecenia tylko na papierze, z saldem takim jak na rachunku demo (albo z `[paper] balance`). Tak zaczyna każda instalacja. | domyślnie, `desk mode dry` |
+| `DRY_RUN` | Prawdziwe notowania, zlecenia tylko na papierze, z taką kwotą, jaką system będzie miał na demo. Tak zaczyna każda instalacja. | domyślnie, `desk mode dry` |
 | `DEMO` | Zlecenia trafiają na rachunek demo wpisany w ustawieniach. | `desk mode demo`: przechodzi wszystkie kontrole i prosi o przepisanie numeru rachunku |
 
 Strategie bez dowodu handlują w `DRY_RUN` zawsze, a w `DEMO` dopiero po `desk experiments on`.
 
 Zmiana trybu zamyka najpierw wszystko, co otwarte w poprzednim.
+
+Przed włączeniem `DEMO` jedno zlecenie musi przejść całą drogę na tym rachunku. Robi to polecenie `desk try-order`: na sprawdzonym rachunku demo kupuje najmniejszą pozycję ze stop lossem i od razu ją zamyka. To jedyne zlecenie poza trybem `DEMO` i wydaje je tylko człowiek.
 
 ## 4. Części systemu
 
@@ -49,7 +51,7 @@ Zmiana trybu zamyka najpierw wszystko, co otwarte w poprzednim.
 | Execution Engine | `desk/execution.py` | wysyłanie, uzgadnianie, zamykanie |
 | Performance Auditor | `desk/audit.py`, `performance.py` | wynik, porównanie z badaniem, zawieszanie strategii |
 | Database | `desk/store/` | baza SQLite i dziennik |
-| Monitoring | `desk/supervisor.py`, `alerts.py`, `doctor.py` | procesy, alarmy, kontrola przed startem |
+| Monitoring | `desk/supervisor.py`, `pulse.py`, `alerts.py`, `doctor.py`, `tryout.py` | procesy, ceny, które przestały przychodzić, alarmy, kontrola i zlecenie próbne przed startem |
 | API | `desk/api/` | dane dla panelu, wyłącznik awaryjny |
 | Dashboard | `dashboard/` | panel w przeglądarce |
 | Strategy Scientist | `desk/ai/scientist.py` | propozycje do następnego badania |
@@ -111,6 +113,7 @@ Każdy musi być spełniony. Nazwy są takie jak w dzienniku i w panelu.
 | Otwarte pozycje | 4 | 8 |
 | Transakcje dziennie | 12 | 40 |
 
+- Kapitał to cały rachunek albo jego część wpisana w ustawieniach (`capital`). Resztą system się nie zajmuje: nie liczy jej do limitów, wielkości pozycji, depozytu ani wyników. Część ustala się raz, przy pierwszym spojrzeniu na rachunek, i nigdy nie jest dopełniana.
 - Straty liczone są tak, jakby wszystkie otwarte stopy zadziałały jednocześnie.
 - Na ten sam ruch (metale, indeksy, dolar, jen) otwarta jest najwyżej jedna pozycja w danym kierunku.
 - Limity są w ustawieniach, a górne granice w kodzie. Plik ustawień z większą wartością nie uruchomi programu.
@@ -126,12 +129,15 @@ Każdy musi być spełniony. Nazwy są takie jak w dzienniku i w panelu.
 | Limit straty dnia | zamykane | do następnego dnia handlowego | samo |
 | Limit obsunięcia albo brak miejsca na następną transakcję przed nim | zamykane | zablokowane | człowiek: `desk resume` |
 | Godzina zamknięcia dnia | zamykane | do następnego dnia | samo |
-| 10 minut przed NFP, CPI, FOMC | zamykane | 30 minut po publikacji (90 po FOMC) | samo |
+| 10 minut przed NFP, CPI, FOMC, także według innego terminu z ForexFactory albo strony Fed | zamykane | 30 minut po publikacji (90 po FOMC) | samo |
 | Zmiana trybu | zamykane | do zamknięcia ostatniej | samo |
 | Utrata połączenia | chroni je stop u brokera | zablokowane | samo |
-| Niejasna odpowiedź brokera, nieznana pozycja | bez zmian | zablokowane do wyjaśnienia | samo albo człowiek |
-| Baza niedostępna dłużej niż 2 minuty | zamykane | zablokowane | nadzorca uruchamia program ponownie |
-| Zatrzymanie programu | zamykane w ciągu 10 sekund | – | człowiek |
+| Terminal nie odpowiada od 10 minut (od 3, gdy coś jest otwarte) | chroni je stop u brokera | zablokowane | nadzorca zamyka terminal, a program otwiera go od nowa |
+| Ceny rynku nie przychodzą albo są stare | bez zmian | na tym rynku zablokowane, po 15 minutach wiadomość na telefon | samo |
+| Zlecenie bez odpowiedzi, obca pozycja na rachunku | bez zmian | zablokowane do wyjaśnienia | samo |
+| Nierozpoznana odpowiedź brokera, pozycja bez stopu, spóźniona realizacja, pozycja ze znakiem systemu spoza zapisów, pozycja bez wyjaśnienia przez godzinę | zamykane | zablokowane | człowiek: `desk resume` |
+| Baza niedostępna dłużej niż 2 minuty, także od samego startu | zamykane | zablokowane | nadzorca uruchamia program ponownie |
+| Zatrzymanie programu | zamykane w ciągu 12 sekund | – | człowiek |
 | Błąd w kodzie strategii | bez zmian do ich końca | strategia zawieszona | człowiek: `desk strategy resume` |
 
 ## 9. Strategie i badanie

@@ -23,7 +23,7 @@ Co sekundę sprawdza rachunek i pozycje, pyta strategie o nowe sygnały, przepus
 | poznać ocenę pierwotnego planu | [AUDYT.md](docs/AUDYT.md) |
 | zmieniać kod | [ARCHITEKTURA.md](docs/ARCHITEKTURA.md), [TESTY.md](docs/TESTY.md) |
 
-**Zatrzymanie awaryjne:** czerwony przycisk w panelu, `desk kill` na serwerze albo pusty plik `var/KILL`. Zamyka wszystkie pozycje i nie otwiera nowych.
+**Zatrzymanie awaryjne:** przycisk „Zatrzymaj handel” w panelu, `desk kill` na serwerze albo pusty plik `var/KILL`. Zamyka wszystkie pozycje i nie otwiera nowych.
 
 ## Dla programisty
 

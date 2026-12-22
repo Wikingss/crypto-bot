@@ -269,7 +269,7 @@ Plan zaczynał od konektora MT5. Zamieniłem kolejność: najpierw badanie, bo b
 | 2. Silnik i laboratorium | testy na danych losowych: brak przewagi daje brak wyniku | zrobione |
 | 3. Badanie | zasady zapisane przed wynikami, dane odłożone otwarte raz | zrobione |
 | 4. Ryzyko, bramka, zlecenia | losowe awarie nie tworzą podwójnej ani niechronionej pozycji | zrobione na atrapie |
-| 5. Pętla handlowa | transakcje zgodne z laboratorium co do minuty i powodu | zrobione na danych nagranych |
+| 5. Pętla handlowa | transakcje zgodne z laboratorium co do minuty i powodu | zrobione na danych nagranych, dwie różnice są opisane w [TESTY.md](TESTY.md) |
 | 6. AI, panel, alarmy, nadzorca | awaria każdej części nie zatrzymuje zamykania pozycji | zrobione na atrapach |
 | 7. Instalacja na Windows VPS | `desk doctor` bez błędów na prawdziwym terminalu demo | **do zrobienia przez właściciela** |
 | 8. Tydzień bez zleceń (DRY_RUN) | bez nieplanowanych restartów, notowania i sygnały kompletne | **do zrobienia** |

@@ -91,8 +91,10 @@ Niektórzy brokerzy zastępują komentarz własnym, dlatego uzgadnianie zna też
 | Co się psuje | Co się dzieje |
 |---|---|
 | Terminal nie odpowiada | trader łączy się coraz rzadziej, wejścia stoją, pozycji pilnuje stop u brokera |
+| Terminal działa, ale nikogo nie wpuszcza | po 10 minutach (po 3, gdy coś jest otwarte) trader prosi o nowy start, nadzorca zamyka terminal, a trader otwiera go od nowa; najwyżej raz na godzinę |
 | Terminal wisi | nadzorca po minucie ciszy (po 5 minutach, gdy trader zapowiedział długą rozmowę) uruchamia tradera od nowa, a za drugim razem w ciągu godziny także terminal |
-| Baza zablokowana | trader próbuje dalej; po 2 minutach zamyka pozycje bezpośrednio u brokera i kończy pracę |
+| Ceny jednego rynku stoją albo przychodzą stare | `pulse.py` porównuje je ze zwykłymi godzinami tego rynku; wejścia na nim stoją, a po 15 minutach idzie wiadomość na telefon |
+| Baza zablokowana, także od samego startu | trader próbuje dalej; po 2 minutach zamyka pozycje bezpośrednio u brokera i kończy pracę |
 | Baza zablokowana, wciśnięty wyłącznik w pliku | to samo od razu |
 | Błąd w strategii | ta strategia zostaje wstrzymana, reszta działa |
 | Błąd w traderze | zamyka pozycje, zapisuje ślad błędu, nadzorca uruchamia go ponownie |
@@ -110,7 +112,7 @@ Niektórzy brokerzy zastępują komentarz własnym, dlatego uzgadnianie zna też
 | `intents` | jeden wiersz to całe życie jednej transakcji |
 | `paper` | pozycje rachunku symulowanego |
 | `equity` | kapitał co minutę |
-| `risk_state`, `risk_days` | szczyt i blokada, początek każdego dnia i powód jego wcześniejszego końca |
+| `risk_state`, `risk_days` | szczyt, blokada i pieniądze poza systemem (`capital`), początek każdego dnia i powód jego wcześniejszego końca |
 | `strategies`, `trials`, `lab_runs`, `holdout_access` | strategie, każda próba, przebiegi badania, otwarcia danych odłożonych |
 | `ai_calls`, `ai_reports`, `proposals`, `blackouts` | wywołania i koszty modelu, raporty, propozycje, przerwy w handlu |
 | `calendar`, `instruments`, `scans` | publikacje, warunki kontraktów w czasie, wyniki skanera |
@@ -124,17 +126,20 @@ Notowania są w plikach Parquet: `data/bars/<źródło>/<rynek>/<rok-miesiąc>.p
 src/desk/
   domain, markets, clock, releases   wspólne pojęcia, bez wejścia i wyjścia
   config, context, switches, board   ustawienia, przełączniki, tablica
+  store/, data/                      baza z dziennikiem, pliki z notowaniami
   quant/                             świece, wskaźniki, reżimy, strategie
   lab/                               symulator, badanie, statystyka, werdykty
-  history, signals                   pamięć rynku i pytanie strategii na żywo
+  history, signals, pulse            pamięć rynku, pytanie strategii na żywo, czy ceny żyją
   gate, risk, riskbook               warunki, wielkość, limity
   execution                          jedyne miejsce, które wysyła zlecenia
   broker/                            MT5, rachunek papierowy, odtwarzanie
   trader, collector, supervisor      procesy
+  scanner, calendar_feed             porównanie rynków, terminy publikacji z sieci
   registry, audit, performance       stan strategii, ocena, wyniki
   ai/                                role modelu, budżet, źródła
   api/                               serwer panelu
-  reports, alerts, doctor, cli       teksty, telefon, kontrola, polecenia
+  reports, alerts, cli               teksty, telefon, polecenia
+  doctor, tryout                     kontrola całości, zlecenie próbne
 dashboard/                           źródła panelu (React, TypeScript)
 deploy/windows/                      instalacja, aktualizacja, ustawienia Windows
 research/                            zasady badania i opublikowany wynik

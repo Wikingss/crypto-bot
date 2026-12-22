@@ -104,7 +104,16 @@ Dla porównania: handel wszystkimi 78 próbami naraz tracił 0,06 R na transakcj
 - Miesiąc niczego nie dowiedzie w żadną stronę. Bardzo dobra strategia (roczny Sharpe 1,5) i tak kończy co trzeci miesiąc na minusie.
 - Na żywo zwykle jest gorzej niż w badaniu. Dla 215 strategii bankowych [mediana spadku Sharpe wyniosła 73%](https://alphaarchitect.com/beware-of-backtest-overfitting/).
 
-System sam porównuje wyniki z badaniem i zawiesza strategię, która wypada wyraźnie gorzej, niż tłumaczy pech.
+System sam porównuje wyniki z badaniem i zawiesza strategię, która wypada wyraźnie gorzej, niż tłumaczy pech. To bezpiecznik na duże awarie, a nie szybki wykrywacz. Sprawdziłem na transakcjach z badania, jak często zauważyłby strategię gorszą o 0,3 R na każdej transakcji:
+
+| Strategia | W 21 sesji | W 63 sesje | W 250 sesji |
+|---|---|---|---|
+| `trend-8366-gold` | 3–5% | 22–31% | 88–98% |
+| `noise-136f-indices` | 60–72% | 92–100% | 100% |
+| `breakout-8c92-indices` | 1–4% | 17–31% | 59–99% |
+| `pullback-ac22-indices` | 0% | 5–7% | 11–29% |
+
+Pierwsza liczba jest z gorszego okresu, druga z lepszego. Dobrej strategii zabiera głos rzadko: w 63 sesjach w 0–7% przypadków. Na 1000 USD transakcji jest mniej, więc wszystko trwa dłużej.
 
 ## Dane
 
@@ -150,7 +159,7 @@ Wady, które znalazłem, i co z nimi zrobiłem:
 - Nie ma odrzuconych zleceń ani awarii brokera.
 - Gdy limit ryzyka odrzuci sygnał, program dostaje następny, a badanie już go nie liczy. Na 1000 USD zmienia to wynik miesiąca o mniej niż dolara.
 - Nieplanowane zamknięcia giełd w USA (huragan w 2012, żałoby narodowe w 2018 i 2025) nie są w żadnym kalendarzu. Pozycja na indeksie mogłaby wtedy zostać otwarta do wznowienia handlu, ze stopem u brokera.
-- Na DAX-ie program zamyka pozycję 5 minut przed końcem dnia tego rynku, a badanie liczyło ostatnią cenę dnia. W dwóch odtworzonych dniach różnica wyniosła 0,01 i 0,07 R.
+- Na DAX-ie program zamyka pozycję 5 minut przed końcem dnia tego rynku, a badanie liczyło ostatnią cenę dnia. W 20 odtworzonych sesjach dotyczyło to czterech transakcji, a największa różnica wyniosła 0,07 R.
 - Lata 2024–2026 zostały już użyte. Następne badanie potrzebuje nowych danych odłożonych, czyli czasu.
 
 ## Jak powtórzyć
