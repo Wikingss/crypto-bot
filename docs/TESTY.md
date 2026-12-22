@@ -55,7 +55,7 @@ Skąd różnice:
 - **Zaokrąglenie stopu.** Broker przyjmuje ceny z dokładnością do ułamka punktu. Dwie transakcje zamknęły się przez to 1 i 32 minuty później niż w badaniu.
 - **Kolejność w jednej minucie.** Badanie pozwala wejść od nowa w tej samej minucie, w której zadziałał poprzedni stop. System najpierw widzi, że pozycji już nie ma. Sygnał czeka na to do 60 sekund.
 
-Największa pojedyncza różnica to 0,074 R.
+Największa pojedyncza różnica to 0,074 R. Koszty 24 transakcji z rachunku 1000 USD wyszły o 15% niższe, niż zakładało badanie, bo spready były w te cztery tygodnie trochę mniejsze niż zwykle.
 
 ### Próby generalne z awariami
 
@@ -69,6 +69,8 @@ Cały system, ze wszystkimi procesami, pracował w trybie demo ze sztucznym term
 | Naruszenia: podwójne zlecenie, pozycja bez stopu, przekroczony limit, pozycja nieznana systemowi | 0 | 0 | @V3@ |
 
 Zakłócenia to: procesy zabijane i zamrażane, terminal zawieszony, zamknięty albo taki, który nikogo nie wpuszcza, brak połączenia, stojące ceny, zablokowana baza, zgubione i spóźnione odpowiedzi brokera, wyłącznik awaryjny z panelu i z pliku. W trzeciej próbie terminal pokazywał też nowe pozycje dopiero po chwili, tak jak prawdziwy.
+
+W trzeciej próbie zdarzyło się też coś, czego nie planowałem: zrestartował się cały komputer, na którym to działało, z dwiema otwartymi pozycjami. Baza przetrwała nienaruszona, a system 16 sekund po starcie zamknął obie, bo ich czas już minął.
 
 W pierwszej próbie strata doszła do limitu dnia i system odmówił wszystkich 41 następnych wejść. Raz zatrzymał się sam, bo spóźnione zlecenie zamykające otworzyło pozycję w drugą stronę: rozpoznał ją, zamknął w sekundę i wysłał alarm.
 
