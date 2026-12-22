@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from desk.api.app import create_app
 from desk.config import Secrets
 from desk.context import Context, open_context
-from desk.lab.report import AccountCase, Curve, LabReport, Portfolio, Score, Trial, Verdict, save
+from desk.lab.report import AccountCase, Curve, LabReport, Portfolio, Score, Trial, save
 
 NOW = datetime(2027, 1, 5, 15, 0, tzinfo=UTC)
 """A Tuesday, 10:00 in New York."""
@@ -52,7 +52,7 @@ def client(ctx: Context) -> TestClient:
     return TestClient(create_app(ctx), base_url=HOME)
 
 
-def lab_report(*names: str, verdict: Verdict = "REJECTED", code: str = "abc") -> LabReport:
+def lab_report(*names: str) -> LabReport:
     score = Score(
         start=date(2009, 1, 1), end=date(2020, 1, 1), trades=1200, mean_r=0.05, std_r=1.5, cost_r=0.04,
         sharpe=0.7, t=2.1, profit_factor=None, win_rate=0.4, max_drawdown_r=30, positive_years=0.6,
@@ -60,13 +60,13 @@ def lab_report(*names: str, verdict: Verdict = "REJECTED", code: str = "abc") ->
     found = [
         Trial(
             id=name, family="noise", params={"band": 1.5, "anchor": "NY"}, group="GOLD", symbols=["XAUUSD"],
-            research=score, stressed_mean_r=0.03, deflated=0.4, holdout=None, verdict=verdict,
+            research=score, stressed_mean_r=0.03, deflated=0.4, holdout=None, verdict="REJECTED",
             reasons=["za malo dowodow"],
         )
         for name in names
     ]  # fmt: skip
     return LabReport(
-        created=NOW, code=code, data={"XAUUSD": "f00"}, trials_counted=29, pbo=0.4, trials=found,
+        created=NOW, code="abc", data={"XAUUSD": "f00"}, trials_counted=29, pbo=0.4, trials=found,
         portfolios=[Portfolio(name="p", description="d", research=score, holdout=score, probability=0.8,
                               low=-0.1, high=0.2)],
         curves=[Curve(name="p", months=["2009-01"], total_r=[1.5], holdout_from=None)],

@@ -1816,6 +1816,19 @@ def test_a_damaged_study_changes_nothing(rig):
     assert any("results.json" in text for text in rig.said("warning"))
 
 
+def test_one_word_changed_in_the_study_lets_nothing_trade(make):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")), verdict="REJECTED")
+    path = rig.home / "research" / "results.json"
+    path.write_text(path.read_text("utf-8").replace('"REJECTED"', '"APPROVED"'), encoding="utf-8")
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert rig.api.sent == []
+    assert registry.entries(rig.db) == []
+    assert any("nie wynika z liczb" in text for text in rig.said("warning"))
+
+
 def test_experiments_that_are_switched_off_close_the_gate_visibly(make):
     rig = make()
     rig.study(trial(Wish(at="10:00")), verdict="EXPERIMENT")

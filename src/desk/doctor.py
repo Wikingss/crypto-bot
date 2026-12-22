@@ -25,7 +25,7 @@ import anthropic
 import numpy as np
 import polars as pl
 
-from desk import riskbook, scanner, switches, tryout
+from desk import registry, riskbook, scanner, switches, tryout
 from desk.ai.client import AiUnavailable, connect, introduce, strange
 from desk.broker.base import Broker, BrokerError
 from desk.broker.choose import Choice, choose
@@ -34,7 +34,7 @@ from desk.clock import Clock, is_session, trading_day
 from desk.context import Context
 from desk.domain import Account, Check, Mode, Side, Terminal
 from desk.lab import stops
-from desk.lab.report import load
+from desk.lab.report import LabReport, load
 from desk.lab.stops import Stops
 from desk.markets import MARKETS
 from desk.quant.bars import Bars, Floats, resample, to_micros
@@ -252,11 +252,15 @@ class _Exam:
         return f"baza zdrowa, dziennik nienaruszony, wpisow: {self._ctx.db.verify_journal()}"
 
     def strategies(self) -> str:
-        path = self._ctx.settings.home / "research" / "results.json"
         try:
-            report = load(path)
+            report = self._study
         except ValueError as exc:
-            raise _Problem(f"{path.name}: raport z badan uszkodzony albo z innej wersji programu") from exc
+            raise _Problem("results.json: raport z badan uszkodzony albo z innej wersji programu") from exc
+        except registry.RegistryError as exc:
+            raise _Problem(
+                f"results.json: {exc}; system tego nie przyjmie i zostaje przy poprzednich wynikach,"
+                " przywroc plik, ktory przyszedl z programem"
+            ) from exc
         if report is None:
             return "uwaga: brak raportu z badan, wiec zadna strategia nie moze handlowac"
         if report.code != code_fingerprint():
@@ -448,15 +452,24 @@ class _Exam:
         return self._read[market]
 
     @cached_property
+    def _study(self) -> LabReport | None:
+        """The published study, read like the desk itself reads it."""
+        report = load(self._ctx.settings.home / "research" / "results.json")
+        if report is not None:
+            registry.check(report)
+        return report
+
+    @cached_property
     def _measured(self) -> tuple[list[str], Stops | None]:
         """The markets of the strategies that may trade, gold first, and what the study has measured there."""
-        folder, study = self._ctx.settings.home / "research", None
-        with suppress(ValueError):  # told by `strategies`
-            study = load(folder / "results.json")
+        study = None
+        with suppress(ValueError, registry.RegistryError):  # told by `strategies`
+            study = self._study
         if study is None:
             return [], None
         markets = dict.fromkeys(m for t in study.trials if t.verdict != "REJECTED" for m in t.symbols)
-        return sorted(markets, key=lambda m: m != GOLD), stops.load(folder / "stops.json", study)
+        path = self._ctx.settings.home / "research" / "stops.json"
+        return sorted(markets, key=lambda m: m != GOLD), stops.load(path, study)
 
     def _name(self, market: str) -> str:
         return "zloto" if market == GOLD else f"{market} ({self._choices[market].symbol})"

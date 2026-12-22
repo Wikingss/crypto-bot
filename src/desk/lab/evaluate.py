@@ -23,7 +23,6 @@ from desk.lab.report import (
     Score,
     SideCheck,
     Trial,
-    Verdict,
 )
 from desk.lab.select import Choice, choose, follow, next_quarter, walk
 from desk.lab.stats import (
@@ -41,13 +40,13 @@ from desk.lab.stats import (
 )
 from desk.lab.study import Study
 from desk.lab.universe import Trial as Tested
+from desk.lab.verdict import MIN_TRADES, judge
 from desk.quant.bars import Floats, Ints
 from desk.quant.strategy import code_fingerprint
 from desk.risk import RiskLimits
 
 SPA_LEVEL = 0.10
 PSR_LEVEL = 0.90
-MIN_TRADES = 300
 MIN_LOSERS = 20
 
 _HIGHEST = RiskLimits(per_trade=0.01, open_total=0.02, daily_loss=0.03, drawdown=0.10)
@@ -257,28 +256,15 @@ def _judge(
     proven: bool,
 ) -> Trial:
     found, later = research.score, holdout.score if holdout else None
-    doubts = []
-    if found.trades < MIN_TRADES:
-        doubts.append(f"za mało transakcji: {found.trades} z {MIN_TRADES}")
-    if found.mean_r <= 0:
-        doubts.append("traci po kosztach")
-    elif stressed <= 0:
-        doubts.append("traci, gdy koszty są o połowę wyższe")
-    if later and later.mean_r <= 0:
-        doubts.append("traci na danych odłożonych na koniec")
-    if adjusted_p > 0.05:
-        doubts.append("osobno nie do odróżnienia od szczęścia")
-    verdict: Verdict = "REJECTED"
-    if candidate:
-        # not being provable on its own is no obstacle: the evidence is that of the procedure
-        solid = found.trades >= MIN_TRADES and stressed > 0 and later is not None and later.mean_r > 0
-        verdict = "APPROVED" if proven and chosen and solid else "EXPERIMENT"
-        if not proven:
-            doubts.append("sama metoda wyboru nie przeszła wszystkich bramek")
-        elif not chosen:
-            doubts.append("wynik z przeszłości poniżej progu wyboru")
-    elif not doubts:
-        doubts.append("inny wariant albo inny pomysł ma lepszy wynik")
+    verdict, reasons = judge(
+        found,
+        later,
+        stressed=stressed,
+        adjusted_p=adjusted_p,
+        candidate=candidate,
+        chosen=chosen,
+        proven=proven,
+    )
     return Trial(
         id=trial.id,
         family=trial.family,
@@ -290,7 +276,7 @@ def _judge(
         deflated=deflated,
         holdout=later,
         verdict=verdict,
-        reasons=doubts,
+        reasons=reasons,
         adjusted_p=adjusted_p,
     )
 

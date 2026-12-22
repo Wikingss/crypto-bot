@@ -9,8 +9,10 @@ import pytest
 from desk.lab import accounts
 from desk.lab.accounts import outlook
 from desk.lab.evaluate import CASES, evaluate, score, side_checks
+from desk.lab.report import LabReport
 from desk.lab.study import SCENARIOS, Period, Study
 from desk.lab.universe import trials
+from desk.lab.verdict import contradicted
 from desk.quant.bars import MINUTE
 
 RESEARCH = Period(date(2010, 1, 4), date(2017, 12, 29))
@@ -143,6 +145,14 @@ def test_costs_that_eat_the_edge_block_the_approval():
     after = study(HOLDOUT, {GOOD: 0.1, ALSO: 0.1}, seed=2, cost=0.4)
     result = evaluate(before, after, TRIALS, created=NOW, draws=200)
     assert not {g.name: g.ok for g in result.gates}["costs"]
+
+
+def test_the_register_can_follow_every_verdict_of_the_lab(strong):
+    """Otherwise it would refuse a study although nobody has touched it."""
+    unopened = evaluate(study(RESEARCH, {GOOD: 0.15}, seed=1), None, TRIALS, created=NOW, draws=200)
+    for found in (strong, unopened, report({GOOD: 0.15, ALSO: 0.13}, later={GOOD: -0.15, ALSO: -0.15})):
+        assert {t.verdict for t in found.trials} > {"REJECTED"}
+        assert contradicted(LabReport.model_validate_json(found.model_dump_json())) == []
 
 
 def test_the_report_shows_the_rule_next_to_no_selection_at_all(strong):

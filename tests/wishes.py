@@ -12,6 +12,7 @@ import numpy as np
 
 from desk.lab import report as lab
 from desk.lab.universe import Trial, Unit
+from desk.lab.verdict import judge
 from desk.markets import MARKETS, Group
 from desk.quant.strategies.common import make_plan, until
 from desk.quant.strategy import Plan, Strategy, code_fingerprint
@@ -105,31 +106,51 @@ def entry(
     return Entry(trial(*strategies, name=name, market=market), status, code_fingerprint(), (market,), "")
 
 
-def published(verdicts: Mapping[Trial, str], home: Path, *, quarter: date = date(2027, 1, 1)) -> None:
-    """Write the study of a lab that gave these trials these verdicts."""
+def study(
+    verdicts: Mapping[Trial, str],
+    *,
+    created: datetime = datetime(2026, 11, 1, tzinfo=UTC),
+    code: str | None = None,
+    quarter: date = date(2027, 1, 1),
+) -> lab.LabReport:
+    """The report of a lab that gave these trials these verdicts, with everything that they follow from."""
     score = lab.Score(
         start=date(2010, 1, 4), end=date(2023, 12, 29), trades=900, mean_r=0.05, std_r=1.5, cost_r=0.04,
         sharpe=0.8, t=2.4, profit_factor=1.1, win_rate=0.42, max_drawdown_r=20.0, positive_years=0.7,
     )  # fmt: skip
-    rows = [
-        lab.Trial(
-            id=t.id,
-            family=t.family,
-            params=dict(t.params),
-            group=t.group.value,
-            symbols=[u.symbol for u in t.units],
-            research=score,
-            stressed_mean_r=0.03,
-            deflated=0.5,
-            holdout=score,
-            verdict=verdict,
-            reasons=["wynik"],
+    rows = []
+    for t, wanted in verdicts.items():
+        numbers = {"stressed": 0.03, "adjusted_p": 0.01, "proven": True}
+        picked = {"candidate": wanted != "REJECTED", "chosen": wanted == "APPROVED"}
+        verdict, reasons = judge(score, score, **numbers, **picked)
+        assert verdict == wanted
+        rows.append(
+            lab.Trial(
+                id=t.id,
+                family=t.family,
+                params=dict(t.params),
+                group=t.group.value,
+                symbols=[u.symbol for u in t.units],
+                research=score,
+                stressed_mean_r=0.03,
+                deflated=0.5,
+                holdout=score,
+                verdict=verdict,
+                reasons=reasons,
+                adjusted_p=0.01,
+            )
         )
-        for t, verdict in verdicts.items()
+    curves = [
+        lab.Curve(name=t.id, months=["2026-10"], total_r=[45.0], holdout_from="2024-01")
+        for t in rows
+        if t.verdict != "REJECTED"
     ]
-    made = lab.LabReport(
-        created=datetime(2026, 11, 1, tzinfo=UTC), code=code_fingerprint(), data={"XAUUSD": "a" * 16},
-        trials_counted=len(rows), pbo=0.2, trials=rows, portfolios=[], curves=[], accounts=[], notes=[],
-        quarter=quarter,
+    return lab.LabReport(
+        created=created, code=code or code_fingerprint(), data={"XAUUSD": "a" * 16}, trials_counted=len(rows),
+        pbo=0.2, trials=rows, portfolios=[], curves=curves, accounts=[], notes=[], quarter=quarter,
+        gates=[lab.Gate(name="costs", ok=True, detail="Zarabia przy wyższych kosztach")],
     )  # fmt: skip
-    lab.save(made, home / "research" / "results.json")
+
+
+def published(verdicts: Mapping[Trial, str], home: Path, *, quarter: date = date(2027, 1, 1)) -> None:
+    lab.save(study(verdicts, quarter=quarter), home / "research" / "results.json")

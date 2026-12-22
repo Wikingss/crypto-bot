@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import polars as pl
 import pytest
 
-from desk import board, doctor, switches, tryout
+from desk import board, doctor, registry, switches, tryout
 from desk.ai.client import AiUnavailable
 from desk.broker.base import Broker
 from desk.broker.mt5 import Mt5Broker
@@ -30,14 +30,14 @@ from desk.data.histdata import SpreadProfile, with_modelled_ask
 from desk.doctor import Probe, examine
 from desk.domain import Check, OrderRequest, Side, SymbolSpec
 from desk.lab import report, stops
-from desk.quant.strategy import code_fingerprint
+from desk.lab.universe import Unit, trials
 from desk.risk import RiskLimits
 from tests.ai.doubles import Claude, error
 from tests.broker.fake_mt5 import CONSTANTS, FakeMt5, ManualClock
 from tests.factories import intent
 from tests.quant.market import random_market
 from tests.test_trader import Rig, T, at, owes
-from tests.wishes import Wish, trial
+from tests.wishes import Wish, study, trial
 
 NOW = datetime(2026, 11, 10, 15, 0, tzinfo=UTC)
 NAMES = [
@@ -260,29 +260,14 @@ def test_a_busy_database_is_not_called_damaged(desk):
     assert "uszkodzona" not in detail
 
 
-SCORE = report.Score(
-    start=date(2010, 1, 4), end=date(2023, 12, 29), trades=900, mean_r=0.05, std_r=1.5, cost_r=0.04,
-    sharpe=0.8, t=2.4, profit_factor=1.1, win_rate=0.42, max_drawdown_r=20.0, positive_years=0.7,
-)  # fmt: skip
-
-
 def publish(
     desk: Desk, *verdicts: str, code: str | None = None, markets: Sequence[str] = ("XAUUSD",)
 ) -> Path:
-    """The lab's report with one trial for every verdict."""
-    trials = [
-        report.Trial(
-            id=f"noise-{n:04d}-gold", family="noise", params={}, group="GOLD", symbols=list(markets),
-            research=SCORE, stressed_mean_r=0.03, deflated=0.5, holdout=SCORE, verdict=verdict, reasons=[],
-        )
-        for n, verdict in enumerate(verdicts)
-    ]  # fmt: skip
+    """The lab's report with one strategy for every verdict, all of them in these markets."""
+    units = tuple(Unit(market, Wish()) for market in markets)
+    given = {replace(t, units=units): verdict for t, verdict in zip(trials(), verdicts, strict=False)}
     path = desk.ctx.settings.home / "research" / "results.json"
-    published = report.LabReport(
-        created=NOW, code=code or code_fingerprint(), data={}, trials_counted=len(trials), pbo=None,
-        trials=trials, portfolios=[], curves=[], accounts=[], notes=[],
-    )  # fmt: skip
-    report.save(published, path)
+    report.save(study(given, created=NOW, code=code), path)
     return path
 
 
@@ -294,16 +279,16 @@ def measured(
     `paid` holds the spreads of the study, in basis points for every hour. Without them it was one.
     """
     path = desk.ctx.settings.home / "research" / "results.json"
-    study = report.load(path)
+    known = report.load(path)
     rows = [
         stops.Signals(trial=t.id, symbol=symbol, monthly=10.0, stops=found.get(symbol, []))
-        for t in study.trials
+        for t in known.trials
         for symbol in t.symbols
         if t.verdict != "REJECTED"
     ]
     spreads = {row.symbol: [1.0] * 24 for row in rows} | (paid or {})
     made = stops.Stops(
-        code=code or study.code, start=date(2024, 1, 2), end=date(2026, 11, 13), signals=rows, spreads=spreads
+        code=code or known.code, start=date(2024, 1, 2), end=date(2026, 11, 13), signals=rows, spreads=spreads
     )
     report.save(made, path.with_name("stops.json"))
 
@@ -347,6 +332,21 @@ def test_an_unreadable_report_is_a_fault(desk, text):
     failed = desk.failures()
     assert list(failed) == ["strategies"]
     assert "results.json" in failed["strategies"]
+
+
+def test_a_study_that_the_register_refuses_is_a_fault(desk, monkeypatch):
+    """The trader goes on with the results it had, so nothing in this file may be counted."""
+    path = publish(desk, "REJECTED", "EXPERIMENT")
+    text = path.read_text("utf-8")
+    path.write_text(text.replace('"REJECTED"', '"APPROVED"'), encoding="utf-8")
+    failed = desk.failures()
+    assert list(failed) == ["strategies"]
+    assert f"nie wynika z liczb, ktore stoja obok niej: {trials()[0].id}" in failed["strategies"]
+    assert "przywroc" in failed["strategies"]
+    path.write_text(text, encoding="utf-8")
+    assert desk.failures() == {}
+    monkeypatch.setattr(registry, "trials", lambda: trials()[1:])
+    assert "spoza listy" in desk.failures()["strategies"]
 
 
 def test_a_calendar_that_runs_out_is_found_before_it_does(desk):

@@ -1,21 +1,17 @@
 """Which strategies may trade: the lab gives, a person or the auditor can only take away."""
 
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
 import pytest
 
 from desk import registry
-from desk.lab.report import LabReport, Score, Trial
+from desk.lab.report import LabReport
 from desk.lab.universe import Unit, trials
-from desk.quant.strategy import code_fingerprint
 from desk.store.db import Database
+from tests.wishes import study
 
 NOW = datetime(2027, 1, 4, 12, tzinfo=UTC)
-SCORE = Score(
-    start=date(2010, 1, 4), end=date(2023, 12, 29), trades=900, mean_r=0.05, std_r=1.5, cost_r=0.04,
-    sharpe=0.8, t=2.4, profit_factor=1.1, win_rate=0.42, max_drawdown_r=20.0, positive_years=0.7,
-)  # fmt: skip
 GOLD, INDEX = (next(t for t in trials() if t.cell == cell) for cell in ("trend-gold", "noise-indices"))
 
 
@@ -26,27 +22,8 @@ def db(tmp_path):
 
 
 def report(created: datetime = NOW, code: str | None = None, **verdicts: str) -> LabReport:
-    by_cell = {"gold": GOLD, "index": INDEX}
-    listed = [
-        Trial(
-            id=by_cell[name].id,
-            family=by_cell[name].family,
-            params=dict(by_cell[name].params),
-            group=by_cell[name].group.value,
-            symbols=[u.symbol for u in by_cell[name].units],
-            research=SCORE,
-            stressed_mean_r=0.03,
-            deflated=0.5,
-            holdout=SCORE,
-            verdict=verdict,
-            reasons=["wynik"],
-        )
-        for name, verdict in verdicts.items()
-    ]
-    return LabReport(
-        created=created, code=code or code_fingerprint(), data={"XAUUSD": "a" * 16},
-        trials_counted=len(listed), pbo=0.2, trials=listed, portfolios=[], curves=[], accounts=[], notes=[],
-    )  # fmt: skip
+    listed = {"gold": GOLD, "index": INDEX}
+    return study({listed[name]: verdict for name, verdict in verdicts.items()}, created=created, code=code)
 
 
 def status(db) -> dict[str, str]:
@@ -66,19 +43,30 @@ def test_a_rejected_trial_never_enters(db):
     assert registry.entries(db) == []
 
 
+def everything(db) -> list[list[tuple]]:
+    return [[tuple(r) for r in db.query(f"SELECT * FROM {t}")] for t in ("events", "strategies", "lab_runs")]
+
+
+def test_a_verdict_that_somebody_has_changed_by_hand_is_not_believed(db):
+    """One word in a file must not be enough to let a strategy trade. What was in force stays in force."""
+    registry.sync(db, report(gold="REJECTED", index="EXPERIMENT"), now=NOW)
+    before = everything(db)
+    published = report(NOW.replace(month=4), gold="REJECTED", index="EXPERIMENT")
+    for changed, verdict in ((0, "APPROVED"), (0, "EXPERIMENT"), (1, "APPROVED")):
+        trials = list(published.trials)
+        trials[changed] = trials[changed].model_copy(update={"verdict": verdict})
+        with pytest.raises(registry.RegistryError, match=f"nie wynika z liczb.*: {trials[changed].id}$"):
+            registry.sync(db, published.model_copy(update={"trials": trials}), now=NOW)
+    assert everything(db) == before
+
+
 def test_syncing_twice_changes_nothing(db):
     registry.sync(db, report(gold="APPROVED", index="APPROVED"), now=NOW)
     new = report(NOW.replace(month=4), gold="APPROVED", index="REJECTED")
     registry.sync(db, new, now=NOW)
-
-    def everything() -> list[list[tuple]]:
-        return [
-            [tuple(r) for r in db.query(f"SELECT * FROM {t}")] for t in ("events", "strategies", "lab_runs")
-        ]
-
-    before = everything()
+    before = everything(db)
     registry.sync(db, new, now=NOW.replace(month=5))
-    assert everything() == before
+    assert everything(db) == before
     assert db.one("SELECT count(*) AS n FROM trials")["n"] == 2
 
 

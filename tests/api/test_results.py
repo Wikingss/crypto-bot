@@ -19,12 +19,12 @@ from desk.context import Context
 from desk.domain import Mode
 from desk.lab.report import LabReport
 from desk.lab.universe import trials
-from desk.quant.strategy import code_fingerprint
 from desk.risk import RiskLimits
 from desk.riskbook import RiskBook
 from desk.store.db import dumps, insert, iso
 from tests.api.conftest import NOW, lab_report, publish
 from tests.factories import equity, intent
+from tests.wishes import study
 
 # -- trades --------------------------------------------------------------------------------------
 
@@ -426,12 +426,11 @@ def test_strategies_come_with_their_live_results(ctx: Context, client: TestClien
 
 def test_the_register_is_read_as_the_registry_writes_it(ctx: Context, client: TestClient):
     first, second = trials()[:2]
-    found = lab_report(first.id, second.id, verdict="EXPERIMENT", code=code_fingerprint())
-    registry.sync(ctx.db, found, now=NOW)
+    registry.sync(ctx.db, study({first: "EXPERIMENT", second: "EXPERIMENT"}), now=NOW)
     registry.suspend(ctx.db, second.id, actor="cli", now=NOW, reason="slabe wyniki")
     rows = {r["id"]: r for r in client.get("/api/strategies").json()["rows"]}
     assert rows[first.id]["symbols"] == ["XAUUSD"]
-    assert rows[first.id]["params"] == {"band": 1.5, "anchor": "NY"}
+    assert rows[first.id]["params"] == dict(first.params)
     assert [(rows[t.id]["status"], rows[t.id]["verdict"]) for t in (first, second)] == [
         ("EXPERIMENT", "EXPERIMENT"),
         ("SUSPENDED", "EXPERIMENT"),  # what it returns to when the suspension is lifted
@@ -442,10 +441,9 @@ def test_the_register_is_read_as_the_registry_writes_it(ctx: Context, client: Te
 
 def test_a_suspended_strategy_that_a_new_study_rejects_is_shown_so(ctx: Context, client: TestClient):
     first, second = trials()[:2]
-    code = code_fingerprint()
-    registry.sync(ctx.db, lab_report(first.id, second.id, verdict="EXPERIMENT", code=code), now=NOW)
+    registry.sync(ctx.db, study({first: "EXPERIMENT", second: "EXPERIMENT"}), now=NOW)
     registry.suspend(ctx.db, second.id, actor="cli", now=NOW, reason="slabe wyniki")
-    registry.sync(ctx.db, lab_report(first.id, verdict="EXPERIMENT", code=code), now=NOW)
+    registry.sync(ctx.db, study({first: "EXPERIMENT", second: "REJECTED"}), now=NOW)
     rows = {r["id"]: r for r in client.get("/api/strategies").json()["rows"]}
     assert (rows[second.id]["status"], rows[second.id]["verdict"]) == ("SUSPENDED", "REJECTED")
 
@@ -456,7 +454,7 @@ def test_a_strategy_whose_code_changed_after_the_research_is_marked(ctx: Context
 
 
 def test_a_strategy_with_a_market_that_was_not_studied_is_marked(ctx: Context, client: TestClient):
-    registry.sync(ctx.db, lab_report(trials()[0].id, verdict="EXPERIMENT", code=code_fingerprint()), now=NOW)
+    registry.sync(ctx.db, study({trials()[0]: "EXPERIMENT"}), now=NOW)
     with ctx.db.write() as con:
         con.execute("UPDATE strategies SET symbols = '[]'")
     assert client.get("/api/strategies").json()["rows"][0]["current"] is False

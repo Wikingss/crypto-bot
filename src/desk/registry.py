@@ -16,6 +16,7 @@ from datetime import datetime
 
 from desk.lab.report import LabReport
 from desk.lab.universe import Trial, trials
+from desk.lab.verdict import contradicted
 from desk.store.db import Database, dumps, insert, iso, log
 
 _WORDS = {
@@ -65,14 +66,22 @@ def entries(db: Database) -> list[Entry]:
     ]
 
 
+def check(report: LabReport) -> None:
+    """Refuse a report that the lab of this program cannot have written like this."""
+    known = {t.id for t in trials()}
+    if strange := [t.id for t in report.trials if t.id not in known]:
+        raise RegistryError(f"raport zawiera strategie spoza listy: {', '.join(strange)}")
+    if changed := contradicted(report):
+        raise RegistryError(f"ocena nie wynika z liczb, ktore stoja obok niej: {', '.join(changed)}")
+
+
 def sync(db: Database, report: LabReport, *, now: datetime) -> None:
     """Take over a published report: keep its results and update what may run.
 
     An older report that has been put back, alone or with its version of the program, is in force again.
     """
+    check(report)
     known = {t.id: t for t in trials()}
-    if strange := [t.id for t in report.trials if t.id not in known]:
-        raise RegistryError(f"raport zawiera strategie spoza listy: {', '.join(strange)}")
     text = report.model_dump_json()
     run_id = hashlib.sha256(text.encode()).hexdigest()[:16]
     with db.write() as con:
