@@ -23,7 +23,7 @@ from desk.broker.choose import choose
 from desk.broker.mt5 import RES_E_FAIL, RES_E_INTERNAL_FAIL, RES_E_NO_MEMORY, Mt5Broker
 from desk.broker.paper import PaperBroker
 from desk.broker.replay import ReplayClock, ReplayMarket
-from desk.clock import NEW_YORK, Clock, flat_deadline, is_market_open, is_session, trading_day
+from desk.clock import NEW_YORK, Clock, flat_deadline, is_market_open, trading_day
 from desk.config import Settings
 from desk.context import Context
 from desk.domain import Account, Check, ExitReason, Mode, Quote, Terminal

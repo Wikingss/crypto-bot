@@ -983,7 +983,7 @@ def test_a_replay_has_a_directory_of_its_own_and_ends_with_its_result(desk, home
     assert f'desk --state "{folder}" serve --port 8001' in before  # while the live panel has its own port
     assert "Wynik dnia: +2.50" in result
     assert f'desk --state "{folder}" report --day' in result
-    assert "ygnal" not in result  # the journal of the desk comes from other prices
+    assert "dziennik" not in result  # the journal of the desk comes from other prices
     assert not (home / "var" / "desk.db").exists()
 
 
