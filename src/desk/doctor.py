@@ -518,7 +518,8 @@ class _Exam:
         parts = [text]
         if shares:
             parts.append(f"przy obecnej zmiennosci miesci sie w nim: {_told(shares, monthly)}")
-        if few := bool(shares) and min(shares.values()) < _FEW:
+        few = bool(shares) and min(shares.values()) < _FEW
+        if few and stake.limit:  # for a part that is gone no contract is small enough
             larger = "wieksze capital w desk.toml" if stake.beyond else "wieksze saldo konta demo"
             rest = "reszta bedzie odrzucana, " if monthly else ""
             parts.append(f"{rest}pomoze mniejszy kontrakt albo {larger}")

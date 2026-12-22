@@ -868,6 +868,14 @@ def test_a_part_of_which_little_is_left_is_not_the_whole_account(trading):
     assert beside(trading)[0].endswith("saldo 900.00 USD, hedging, system gra kwota 400.00")
 
 
+def test_no_contract_is_small_enough_for_a_part_that_is_gone(trading):
+    measured(trading, XAUUSD=[0.1, 0.4])
+    trading.api.account["balance"] = 10_000.0
+    trading.start()
+    trading.api.account["balance"] = 8500.0
+    assert money(trading)[1].endswith("zloto 0% sygnalow, wiec system nie zawrze zadnej transakcji")
+
+
 @pytest.mark.parametrize("change", [{"login": 5_019_967}, {"server": "Broker-Demo2"}, {"capital": 2000.0}])
 def test_what_is_known_of_another_account_or_part_does_not_count(trading, change):
     trading.api.account["balance"] = 50_000.0
