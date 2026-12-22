@@ -990,6 +990,7 @@ def test_there_are_never_more_lines_than_the_event_loop_can_bear(
 def test_silent_lines_shut_the_owner_out_for_a_moment_only(
     ctx: Context, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
+    assert api.REQUEST <= 10  # the moment, in seconds
     with serving(ctx, monkeypatch) as (port, _), lines(port, 1) as (open_page,):
         open_page.sendall(ASK)
         assert answer(open_page) == 200
@@ -1109,6 +1110,7 @@ def test_an_answer_that_nobody_takes_does_not_keep_its_line(
     sizes = (50_000, 500_000)
     words = [fetch(built, size, *more) for size in sizes for more in ([], [b"Connection: close"])]
     monkeypatch.setattr(api, "KEEP_ALIVE", 1)
+    monkeypatch.setattr(api, "REQUEST", 60)  # an answer has longer: a phone may lose its network for a while
     with serving(ctx, monkeypatch) as (port, server):
         server.servers[0].sockets[0].setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
         with lines(port, len(words) + 1, room=4096) as visitors:
