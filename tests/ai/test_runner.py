@@ -545,13 +545,18 @@ def test_an_audit_is_not_put_off_to_a_time_that_belongs_to_the_next_one(office, 
     assert desk.step().detail == "auditor: brak polaczenia z dostawca modelu: ConnectError"
 
 
-def test_a_lost_answer_leaves_no_money_for_a_second_question_on_the_same_day(office):
-    """It is booked in full, because it may have to be paid. The limit wins over the promise."""
+def test_a_lost_answer_leaves_no_money_for_a_second_question_on_the_same_day(office, db):
+    """It is booked in full, because it may have to be paid. The limit wins over the promise, and who has
+    read the promise has to read that too."""
     desk = office(httpx2.ReadTimeout("too slow"))
+    equity(db, NOW, 1000.0)
     for n in range(8):
         beat = desk.step(NOW + n * QUARTER, times=2)
     assert [run["reason"] for run in desk.runs("researcher")] == ["timeout", "budget"]
     assert len(desk.claude.requests) == 1
+    *_, last, first = daily(db, Mode.DRY_RUN, NOW.date()).splitlines()
+    assert first.endswith("sprobuje ponownie o 13:15")
+    assert last.startswith("- 13:15 researcher: wywolanie nie miesci sie w limicie wydatkow")
     assert "nie miesci sie w limicie wydatkow" in beat.detail
     assert "sprobuje ponownie" not in beat.detail
 
