@@ -1,7 +1,12 @@
-"""Borders inside the program. A later change could cross one of them while every other test still passes."""
+"""Borders inside the program. A later change could cross one of them while every other test still passes.
+
+The rules read the code instead of running it, so each has a test of its own with lines that it has to find.
+"""
 
 import ast
+import re
 from collections.abc import Iterator
+from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
@@ -20,33 +25,110 @@ TRADING = {
     "desk.trader",
     "desk.tryout",
 }
+#: The tables that say what trading may do and what it has done.
+KEPT = {"controls", "intents", "risk_days", "risk_state", "strategies"}
+#: Ways to get hold of code that no import shows.
+BY_NAME = {
+    "__import__",
+    "eval",
+    "exec",
+    "import_module",
+    "importlib.import_module",
+    "importlib.machinery",
+    "importlib.util",
+    "runpy",
+}
+#: The beginning of a statement that changes a table.
+CHANGE = re.compile(r"\b(?:INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+(\w+)", re.IGNORECASE)
+#: The refusal of every account that is not certainly a demo account.
+REFUSAL = r"if not [\w.()]+\.is_demo:\n +raise "
 
 
-def module_name(path: Path) -> str:
-    parts = ("desk", *path.relative_to(SRC).with_suffix("").parts)
-    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+def parsed(code: str, package: str = "desk") -> ast.Module:
+    """The code of a module in this package, its relative imports written out."""
+    tree = ast.parse(code)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level:
+            node.module = resolve_name("." * node.level + (node.module or ""), package)
+    return tree
 
 
-TREES = {module_name(p): ast.parse(p.read_text(encoding="utf-8")) for p in SRC.rglob("*.py")}
+def _modules() -> Iterator[tuple[str, ast.Module]]:
+    for path in SRC.rglob("*.py"):
+        package = ".".join(("desk", *path.relative_to(SRC).parent.parts))
+        name = package if path.stem == "__init__" else f"{package}.{path.stem}"
+        yield name, parsed(path.read_text(encoding="utf-8"), package)
+
+
+TREES = dict(_modules())
 
 
 def references(tree: ast.AST, *names: str) -> set[str]:
-    """Every mention `something.name`, also one that is not called on the spot, as written in the code."""
-    return {ast.unparse(n) for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr in names}
+    """Every mention of a name as written in the code: `something.name`, also one that is not called on the
+    spot, and the name as a text, because `getattr` needs no more."""
+    return {
+        ast.unparse(n)
+        for n in ast.walk(tree)
+        if (isinstance(n, ast.Attribute) and n.attr in names)
+        or (isinstance(n, ast.Constant) and n.value in names)
+    }
+
+
+def imports(tree: ast.AST) -> Iterator[tuple[str, str]]:
+    """Everything that is imported, wherever in the file, and what it is called there."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            source = f"{node.module}." if isinstance(node, ast.ImportFrom) else ""
+            yield from ((f"{source}{a.name}", a.asname or a.name) for a in node.names)
 
 
 def imported(tree: ast.AST) -> Iterator[str]:
-    """Names of modules, wherever in the file the import stands, with the packages around them."""
+    """Names of modules, with the packages around them."""
+    for name, _ in imports(tree):
+        parts = name.split(".")
+        yield from (".".join(parts[:n]) for n in range(1, len(parts) + 1))
+
+
+def taken(tree: ast.AST, module: str) -> set[str]:
+    """What the code uses of a module, whatever it calls it."""
+    names = {name for full, name in imports(tree) if full == module}
+    alone = {full.removeprefix(f"{module}.") for full, _ in imports(tree) if full.startswith(f"{module}.")}
+    mentions = (n for n in ast.walk(tree) if isinstance(n, ast.Attribute))
+    return alone | {n.attr for n in mentions if ast.unparse(n.value) in names}
+
+
+def by_name(tree: ast.AST) -> set[str]:
+    """Where the code gets hold of other code without an import that names it."""
+    names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    return (names | set(imported(tree))) & BY_NAME | references(tree, *BY_NAME)
+
+
+def settings(tree: ast.AST) -> set[str]:
+    """Key and value of every entry that the code makes in the table of the switches by itself. An empty text
+    stands for a mention without them."""
+    return set(re.findall(r"\bset_control\b(?:\(([^,]*, [^,)]*))?", ast.unparse(tree)))
+
+
+def changed(tree: ast.AST) -> set[str]:
+    """The tables that the code changes, by SQL or through the helper `insert`."""
+    found = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            found = [a.name for a in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            found = [f"{node.module}.{a.name}" for a in node.names]
-        else:
-            continue
-        for name in found:
-            parts = name.split(".")
-            yield from (".".join(parts[:n]) for n in range(1, len(parts) + 1))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            found.update(CHANGE.findall(node.value))
+        elif isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == "insert":
+            found.update(a.value for a in node.args if isinstance(a, ast.Constant))
+    return found
+
+
+def unasked(tree: ast.AST) -> set[str]:
+    """Functions that hand an order to the broker's library although before that nothing, in them or in what
+    they call, refuses an account that is no demo account."""
+    functions = [(n.name, ast.unparse(n)) for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]
+    asking, asked = None, REFUSAL
+    while (found := [name for name, text in functions if re.search(asked, text)]) != asking:
+        asking, asked = found, "|".join([REFUSAL, *(rf"\.{name}\(" for name in found)])
+    sending = [(name, text.partition("order_send")[0]) for name, text in functions if "order_send" in text]
+    return {name for name, before in sending if not re.search(asked, before)}
 
 
 def within_reach(start: str) -> set[str]:
@@ -73,6 +155,10 @@ def test_orders_leave_through_one_module_only():
     }
 
 
+def test_the_adapter_asks_for_a_demo_account_before_every_order():
+    assert unasked(TREES["desk.broker.mt5"]) == set()
+
+
 def test_only_the_adapter_knows_the_library_of_the_broker():
     assert [module for module, tree in TREES.items() if "MetaTrader5" in imported(tree)] == [
         "desk.broker.mt5"
@@ -88,16 +174,30 @@ def test_the_collector_only_reads_from_the_broker():
     assert within_reach("desk.collector") & TRADING == {"desk.broker"}
 
 
+@pytest.mark.parametrize("process", ["desk.ai.runner", "desk.api.app"])
+def test_language_models_and_the_panel_change_no_table_of_trading(process):
+    found = {(module, table) for module in within_reach(process) for table in changed(TREES[module]) & KEPT}
+    assert found == {("desk.store.db", "controls")}  # `set_control`, of which the next tests speak
+
+
+def test_only_the_command_line_opens_what_a_switch_has_closed():
+    opening = {"release", "set_experiments", "set_mode"}
+    assert [m for m, t in TREES.items() if taken(t, "desk.switches") & opening] == ["desk.cli"]
+
+
+@pytest.mark.parametrize(("process", "may"), [("desk.ai.runner", set()), ("desk.api.app", {"'kill', 'on'"})])
+def test_past_the_switches_language_models_set_nothing_and_the_panel_only_stops(process, may):
+    hands = within_reach(process) - {"desk.switches", "desk.store.db"}
+    assert {text for module in hands for text in settings(TREES[module])} == may
+
+
 def test_language_models_cannot_touch_a_switch():
-    ai = {m: t for m, t in TREES.items() if m.startswith("desk.ai")}
-    used = {ast.unparse(n) for t in ai.values() for n in ast.walk(t) if isinstance(n, ast.Attribute)}
-    assert {text for text in used if text.startswith("switches.")} == {"switches.mode"}
-    assert not {text for text in used if text.endswith(".set_control")}
+    ai = [tree for module, tree in TREES.items() if module.startswith("desk.ai")]
+    assert {name for tree in ai for name in taken(tree, "desk.switches")} == {"mode"}
 
 
 def test_modules_are_loaded_by_name_only_where_the_processes_start():
-    ways = {"importlib.import_module", "runpy"}
-    assert [m for m, t in TREES.items() if ways & set(imported(t))] == ["desk.cli"]
+    assert [module for module, tree in TREES.items() if by_name(tree)] == ["desk.cli"]
 
 
 def test_the_time_comes_from_the_clock_of_the_desk():
@@ -119,11 +219,12 @@ def test_the_time_comes_from_the_clock_of_the_desk():
     [
         ("def f(b):\n    return b.market.send(1)", {"b.market.send"}),
         ("call = self._broker.send\ncall(order)", {"self._broker.send"}),
+        ("getattr(broker, 'send')(order)", {"'send'"}),
         ("def f(b):\n    return b.sender(1)", set()),
     ],
 )
 def test_a_mention_is_found_however_it_is_written(code, found):
-    assert references(ast.parse(code), "send") == found
+    assert references(parsed(code), "send") == found
 
 
 @pytest.mark.parametrize(
@@ -133,7 +234,92 @@ def test_a_mention_is_found_however_it_is_written(code, found):
         "from desk.broker import mt5",
         "import desk.broker.mt5 as harmless",
         "def f():\n    from desk import broker",
+        "from ..broker import mt5",
+        "from .. import broker as harmless",
     ],
 )
 def test_an_import_is_found_wherever_it_stands(code):
-    assert "desk.broker" in set(imported(ast.parse(code)))
+    assert "desk.broker" in set(imported(parsed(code, "desk.ai")))
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "harmless = __import__('desk.broker.mt5', fromlist=['x'])",
+        "import importlib\nimportlib.import_module('desk.broker.mt5')",
+        "from importlib import import_module as harmless",
+        "from importlib.util import find_spec",
+        "from runpy import run_module",
+        "exec('import desk.broker')",
+    ],
+)
+def test_a_module_that_is_loaded_by_name_is_found(code):
+    assert by_name(parsed(code))
+    assert not by_name(parsed("from importlib.metadata import version"))
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from desk import switches\nswitches.release(db)",
+        "from desk import switches as harmless\ncall = harmless.release",
+        "from desk.switches import release as harmless",
+        "import desk.switches\ndesk.switches.release(db)",
+        "from . import switches\nswitches.release(db)",
+    ],
+)
+def test_a_switch_is_found_under_every_name(code):
+    assert taken(parsed(code), "desk.switches") == {"release"}
+
+
+@pytest.mark.parametrize(
+    ("code", "found"),
+    [
+        ("ctx.db.set_control('kill', 'on', actor='panel')", {"'kill', 'on'"}),
+        ("db.set_control('kill', 'off')", {"'kill', 'off'"}),
+        ('db.set_control(key="mode", value="DEMO", actor="ai")', {"key='mode', value='DEMO'"}),
+        ("call = db.set_control\ncall('kill', 'on')", {""}),
+        ("getattr(db, 'set_control')('kill', 'on')", {""}),
+    ],
+)
+def test_a_control_that_is_set_past_the_switches_is_found(code, found):
+    assert settings(parsed(code)) == found
+
+
+@pytest.mark.parametrize(
+    ("code", "found"),
+    [
+        ("con.execute(\"UPDATE controls SET value = 'DEMO' WHERE key = 'mode'\")", {"controls"}),
+        ("SQL = 'insert or replace into\\n risk_state values (?)'", {"risk_state"}),
+        ("con.execute(f'DELETE FROM intents WHERE id = {name}')", {"intents"}),
+        ("insert(con, 'strategies', row)", {"strategies"}),
+        ("ctx.db.insert('risk_days', row)", {"risk_days"}),
+        ("db.query('SELECT value FROM controls')", set()),
+    ],
+)
+def test_a_table_that_is_changed_is_found(code, found):
+    assert changed(parsed(code)) == found
+
+
+def method(name: str, *lines: str) -> str:
+    return "\n    ".join([f"def {name}(self):", *lines]) + "\n"
+
+
+REFUSE = "if not self.account().is_demo:\n        raise BrokerError('nie demo')"
+SEND = "self._api.order_send(1)"
+
+
+@pytest.mark.parametrize(
+    ("code", "found"),
+    [
+        (method("f", REFUSE, SEND), set()),
+        (method("f", "self.g()", SEND) + method("g", "self.h()") + method("h", REFUSE), set()),
+        (method("f", SEND) + method("g", REFUSE), {"f"}),
+        (method("f", SEND, REFUSE), {"f"}),
+        (method("f", "self._ask('zlecenie', 'order_send', 1)"), {"f"}),
+        (method("f", "self.g()", SEND) + method("g", "self.account().is_demo"), {"f"}),
+    ],
+    ids=["asked", "asked by others", "not asked", "asked too late", "called by a text", "no refusal"],
+)
+def test_an_order_without_the_question_for_a_demo_account_is_found(code, found):
+    assert unasked(parsed(code)) == found
