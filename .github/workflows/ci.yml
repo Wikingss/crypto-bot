@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    paths-ignore: ["docs/**", "**.md"]
+    paths-ignore: ["docs/**", "**.md", ".github/workflows/terminal.yml", "tests/terminal/**"]
   workflow_dispatch:
 
 permissions:

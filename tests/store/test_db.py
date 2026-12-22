@@ -65,9 +65,11 @@ def test_verification_finds_a_tampered_event(db: Database, tmp_path: Path):
     for i in range(5):
         db.log("trader", "signal", {"i": i}, now=T0)
     assert db.verify_journal() == 5
-    raw = sqlite3.connect(tmp_path / "desk.sqlite3")
-    raw.executescript("DROP TRIGGER events_no_update; UPDATE events SET payload = '{\"i\":99}' WHERE id = 3;")
-    raw.close()
+    with closing(sqlite3.connect(tmp_path / "desk.sqlite3")) as raw:
+        raw.execute("PRAGMA journal_mode = TRUNCATE")  # Windows deletes no journal file that `db` holds open
+        raw.executescript(
+            "DROP TRIGGER events_no_update; UPDATE events SET payload = '{\"i\":99}' WHERE id = 3;"
+        )
     with pytest.raises(JournalBroken, match="3"):
         db.verify_journal()
 
@@ -142,9 +144,8 @@ def test_reopening_an_existing_file_keeps_data_and_schema(tmp_path: Path):
 def test_a_newer_schema_is_refused_instead_of_damaged(tmp_path: Path):
     path = tmp_path / "desk.sqlite3"
     Database(path).close()
-    raw = sqlite3.connect(path)
-    raw.execute("PRAGMA user_version = 999")
-    raw.close()
+    with closing(sqlite3.connect(path)) as raw:
+        raw.execute("PRAGMA user_version = 999")
     with pytest.raises(RuntimeError, match="nowsz"):
         Database(path)
 
