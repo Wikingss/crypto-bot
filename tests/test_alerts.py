@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from desk.alerts import LIMIT, PHONE, WINDOW, Alerts
+from desk.alerts import LIMIT, PHONE, WINDOW, Address, Alerts
 from desk.store.db import Database
 from tests.supervisor_doubles import ALERTS, Internet
 
@@ -130,6 +130,24 @@ def test_an_outage_is_noted_once_and_never_with_the_address(db, internet, alerts
     alerts.flush(NOW + timedelta(hours=1))
     assert "znowu" in str(db.events(limit=1)[0].payload)
     assert not any("tajny" in str(e.payload) for e in db.events())
+
+
+def test_an_address_that_never_works_is_in_the_summary_of_every_day(db, internet):
+    """A mistyped address of the outside guard was told on the first evening only."""
+    internet.answer = httpx.ConnectError("no such host")
+    with internet.client() as http:
+        guard = Address(db, http, "https://ping.example/pomylka", "straznik")
+        for minute in range(0, 3 * 24 * 60, 5):
+            guard.attempt(NOW + timedelta(minutes=minute), "GET")
+        assert [e.ts for e in db.events()] == [NOW + timedelta(days=day) for day in (2, 1, 0)]
+        assert {e.severity for e in db.events()} == {"warning"}
+        # and a clock that is set back does not silence it for the time it was wrong
+        guard.attempt(NOW - timedelta(days=30), "GET")
+        assert len(db.events()) == 4
+        internet.answer = 200
+        for minute in range(5):
+            guard.attempt(NOW + timedelta(days=4, minutes=minute), "GET")
+    assert ["znowu dochodzi" in str(e.payload) for e in db.events()] == [True, *[False] * 4]
 
 
 def test_a_flood_is_cut_to_ten_messages_with_one_that_counts_the_rest(db, internet, alerts):

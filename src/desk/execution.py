@@ -47,6 +47,8 @@ _PAUSES = (2, 5, 10, 30, 60)
 _PAUSE_IN_DOUBT = 10
 #: Slippage, in points, that is accepted when a position has to go.
 _ANY_PRICE = 10_000
+#: What the owner can do about a position that does not close. Its market may end within minutes.
+_BY_HAND = ", zamknij ja teraz w terminalu albo w MetaTrader 5 na telefonie"
 #: How often a question is asked again whose answer may only be late, and the seconds in between.
 _LOOKS, _LOOK_PAUSE = 5, 0.5
 _EXITS = {"SL": ExitReason.STOP, "TP": ExitReason.TARGET}
@@ -129,6 +131,7 @@ class Executor:
         """
         self._db, self._broker, self._book, self._clock = db, broker, book, clock
         self._mode, self._magic, self._busy = mode, magic, busy
+        self._by_hand = _BY_HAND if mode is Mode.DEMO else ""  # a simulated position is in no terminal
         self.holdings: list[Holding] = []
         self.doubts: tuple[str, ...] = ()
         """What the books and the broker disagreed about in the last `reconcile`."""
@@ -359,7 +362,8 @@ class Executor:
             risk = row["risk_money"] * position.volume / row["fill_volume"]
             self._set(name, fill_volume=position.volume, risk_money=risk)
         if row["state"] == "CLOSING":
-            self._doubt(name, f"pozycja {size} nie jest jeszcze zamknieta", now, alarm=timedelta(minutes=1))
+            text = f"pozycja {size} nie jest jeszcze zamknieta"
+            self._doubt(name, text, now, alarm=timedelta(minutes=1), hint=self._by_hand)
             if name not in self._attempts or self._attempts[name].due(now):
                 self._leave(name, position)
         elif not position.sl:
@@ -500,14 +504,17 @@ class Executor:
         except BrokerError:
             return None
 
-    def _doubt(self, key: str, text: str, now: datetime, *, alarm: timedelta | None = None) -> None:
+    def _doubt(
+        self, key: str, text: str, now: datetime, *, alarm: timedelta | None = None, hint: str = ""
+    ) -> None:
+        """`hint` tells the owner on the phone what to do about it."""
         trouble = self._troubles.get(key)
         if trouble is None:
             trouble = _Trouble(now, alarm)
             if alarm is None:
                 self._log("books", {"message": text}, severity="warning")
         elif trouble.alarm is not None and now - trouble.since >= trouble.alarm:
-            self._log("books", {"message": text}, severity="critical")
+            self._log("books", {"message": text + hint}, severity="critical")
             trouble.alarm *= 6
         self._present[key] = (trouble, text)
 

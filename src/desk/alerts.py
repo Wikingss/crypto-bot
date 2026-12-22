@@ -26,6 +26,8 @@ WINDOW = timedelta(minutes=10)
 #: Beginning of `ref` of a journal entry that goes to the phone although it is no alarm.
 PHONE = "phone:"
 TIMEOUT = httpx.Timeout(5)
+#: An address that still does not work is mentioned again, so that it stands in the summary of every day.
+REMINDER = timedelta(days=1)
 
 _KEY = "alerts"
 _LENGTH = 800
@@ -59,14 +61,15 @@ class Backoff:
 
 
 class Address:
-    """A service outside the desk. Every outage is journalled once, without the address: it is a secret."""
+    """A service outside the desk. An outage is journalled once a day, without the address: it is a secret."""
 
     def __init__(self, db: Database, http: httpx.Client, url: str, name: str, *, denial: str = "") -> None:
         """`denial` in the body of an answer means a refusal although the status says success."""
         self._db, self._http, self._name, self._denial = db, http, name, denial
         self.url = url.strip()
         self._backoff = Backoff()
-        self._down = False
+        self._told: datetime | None = None
+        """When the present outage was last journalled."""
 
     def ready(self, now: datetime) -> bool:
         return bool(self.url) and self._backoff.ready(now)
@@ -88,18 +91,19 @@ class Address:
             self._backoff.failed(now)
         else:
             self._backoff.reset()
-        if bool(problem) is not self._down:
-            text = (
-                f"{self._name}: nie dochodzi ({problem}), ponawiam"
-                if problem
-                else f"{self._name}: znowu dochodzi"
-            )
-            severity = "warning" if problem else "info"
-            # a journal that is out of reach gets the note next time; what was delivered stays delivered
-            with contextlib.suppress(sqlite3.Error):
-                self._db.log("supervisor", "system", {"message": text}, now=now, severity=severity)
-                self._down = bool(problem)
+        # a journal that is out of reach gets the note next time; what was delivered stays delivered
+        with contextlib.suppress(sqlite3.Error):
+            if problem and (self._told is None or passed(self._told, now, REMINDER)):
+                self._note(f"nie dochodzi ({problem}), ponawiam", now, "warning")
+                self._told = now
+            elif not problem and self._told is not None:
+                self._note("znowu dochodzi", now, "info")
+                self._told = None
         return not problem
+
+    def _note(self, text: str, now: datetime, severity: str) -> None:
+        message = {"message": f"{self._name}: {text}"}
+        self._db.log("supervisor", "system", message, now=now, severity=severity)
 
 
 class Alerts:

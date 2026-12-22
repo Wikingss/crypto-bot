@@ -755,6 +755,22 @@ def test_a_position_that_cannot_be_closed_rings_the_phone_and_blocks_new_orders(
     assert len(one.api.sent) < 60
 
 
+@pytest.mark.parametrize("mode", Mode)
+def test_the_alarm_about_a_position_that_stays_open_says_what_to_do(one, mode):
+    """The market may end in ten minutes, which is no time to look for the right page of the guide."""
+    one.desk = Executor(one.db, one.broker, one.book, one.clock, mode=mode, magic=MAGIC)
+    one.open()
+    for _ in range(50):
+        one.api.script(retcode=10018)
+    one.desk.close(one.desk.holdings[0], ExitReason.END_OF_DAY)
+    one.wait(65)
+    [alarm] = one.alarms()
+    assert "nie jest jeszcze zamknieta" in alarm
+    # a simulated position is not in the terminal
+    assert ("zamknij ja teraz w terminalu albo w MetaTrader 5 na telefonie" in alarm) is (mode is Mode.DEMO)
+    assert "telefon" not in " ".join(one.desk.doubts)
+
+
 def test_a_closing_order_without_an_answer_is_looked_up_first(rig):
     rig.open()
     rig.api.script(retcode=10012, fills_after=3)
