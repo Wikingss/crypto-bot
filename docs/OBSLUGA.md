@@ -89,7 +89,7 @@ Alarmy mają tytuł `Trading desk: ALARM`, pozostałe wiadomości `Trading desk`
 | `nie ma u brokera czynnego instrumentu dla rynku …` | Strategie na tym rynku nie handlują. | Jeśli broker nazywa go inaczej, wpisz tę nazwę w `desk.toml`, część `[symbols]`. |
 | `broker zmienil warunki kontraktu` | Zmieniła się na przykład wielkość kontraktu albo najmniejsza pozycja. | Uruchom `desk doctor`. |
 | `koszty sa … raza wieksze niz w badaniu …` | Ostatnie transakcje kosztowały o ponad połowę więcej, niż zakładało badanie. Z takimi kosztami strategie głównie tracą. Wiadomość przychodzi najwyżej raz w miesiącu. | Otwórz w panelu stronę Wyniki, część Koszty. Jeśli winny jest spread, poszukaj tańszego brokera. |
-| `nowe badanie potwierdzilo strategie: …` | Nowe wyniki badania dopuściły te strategie. Handlują na demo także przy wyłączonych eksperymentach. | Jeśli to nie Ty powtórzyłeś badanie ani nie zaktualizowałeś programu, naciśnij wyłącznik i sprawdź, kto ma dostęp do serwera. |
+| `nowe badanie dopuscilo strategie: …` | Nowe wyniki badania dopuściły te strategie. Handlują na demo także przy wyłączonych eksperymentach. | Jeśli to nie Ty powtórzyłeś badanie ani nie zaktualizowałeś programu, naciśnij wyłącznik i sprawdź, kto ma dostęp do serwera. |
 | `W kalendarzu programu brakuje` albo `Rozne terminy` | Nie wiadomo, kiedy jest ważna publikacja. W tym czasie system nie otwiera pozycji. | Zaktualizuj program. Terminy sięgają listopada 2027. |
 | `dysk jest prawie pelny` | Zostało mniej niż 2 GB. | Usuń zbędne pliki z serwera. |
 | `trader zatrzymany przez blad …` albo `nadzorca, …` | Błąd w programie. Przy pierwszym pozycje zostały zamknięte, a handel startuje od nowa. | Prześlij treść razem z plikami z `C:\desk\var\logs` osobie, która poprawia program. |
@@ -113,7 +113,7 @@ Niektóre ostrzeżenia nie przychodzą osobno na telefon. Są w panelu, na stron
 
 - `terminal nie odpowiada, zostanie uruchomiony od nowa`: gdy MetaTrader przez kilka minut nie wpuszcza programu, system sam go zamyka i otwiera. Jeśli chcesz dłużej pracować w terminalu, zatrzymaj najpierw system.
 - `w kalendarzu programu zabraknie …`: kończą się zapisane terminy publikacji. Zaktualizuj program.
-- `notowania z sesji … niepelne`: w zapisanych cenach z tego dnia brakuje około trzech godzin albo więcej. Przychodzi raz, 6–12 godzin po końcu sesji. W lokalne święto to normalne. W zwykły dzień sprawdź, czy serwer i terminal działały. Dopisek `podejrzane, skok ceny na jedna minute` znaczy, że cena na minutę uciekła daleko i wróciła. Porównaj ją z wykresem w terminalu.
+- `notowania z sesji … niepelne`: w zapisanych cenach z tego dnia brakuje około trzech godzin albo więcej. Przychodzi raz, zwykle 6–12 godzin po końcu sesji. W lokalne święto to normalne. W zwykły dzień sprawdź, czy serwer i terminal działały. Dopisek `podejrzane, skok ceny na jedna minute` znaczy, że cena na minutę uciekła daleko i wróciła. Porównaj ją z wykresem w terminalu.
 
 ## Blokady handlu
 
@@ -180,7 +180,7 @@ Po pierwszym tygodniu symulacji zrób jeszcze jeden sprawdzian, z datą poniedzi
 desk replay --start 2027-01-11 --days 5
 ```
 
-System przeżywa wtedy te same dni jeszcze raz, na zapisanych cenach. Ostatni akapit powinien zaczynać się od `Sygnaly zgodne`. Gdy zaczyna się od `Sygnaly ROZNE`, prześlij go osobie, która poprawia program.
+System przeżywa wtedy te same dni jeszcze raz, na zapisanych cenach. Ostatni akapit powinien zaczynać się od `Sygnaly zgodne`, a w alarmach z tego tygodnia nie powinno być `notowania z sesji … niepelne`. Gdy zobaczysz `Sygnaly ROZNE`, prześlij cały wynik osobie, która poprawia program.
 
 Zdalny pulpit zamykaj krzyżykiem, nigdy przez „Wyloguj”.
 

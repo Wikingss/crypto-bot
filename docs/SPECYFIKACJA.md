@@ -183,6 +183,7 @@ Zasady: [PREREJESTRACJA.md](../research/PREREJESTRACJA.md). Wyniki: [BADANIE.md]
 - Czas w programie to zawsze UTC. Dzień handlowy zmienia się o 17:00 w Nowym Jorku.
 - Baza przechowuje: zamiary i zlecenia, realizacje, pozycje, historię kapitału, stan ryzyka, strategie, próby i badania, decyzje i odmowy bramki, raporty i koszty AI, kalendarz, specyfikacje instrumentów, skany, błędy, zdarzenia i polecenia właściciela.
 - Notowania leżą w plikach Parquet, po jednym na rynek i miesiąc.
+- `desk replay` odtwarza zakończone sesje całym systemem: na notowaniach z HistData, gdy ten komputer je ma, a inaczej na notowaniach brokera, które zapisał collector. Nigdy ich nie miesza. Po odtworzeniu notowań brokera porównuje sygnały z dziennikiem.
 - Dziennika nie da się zmienić bez śladu: każdy wpis zawiera skrót poprzedniego. `desk verify` to sprawdza.
 - Kopia bazy powstaje codziennie, w chwili bez otwartych pozycji. System uruchomiony z kopii wstaje w `DRY_RUN` i z wciśniętym wyłącznikiem awaryjnym, bo kopia nie wie, co się działo później.
 
