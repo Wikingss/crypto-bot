@@ -1,8 +1,9 @@
-"""The process `agents`: runs each role when its time has come, at most once, and shows that it is alive.
+"""The process `agents`: runs each role when its time has come, and shows that it is alive.
 
 What has been done is read from the journal, where every run names the time at which it was due. So
 nothing is repeated after a restart or when the clock is set back. A run that was cut off counts as well:
-its call may have been answered, and it has to be paid.
+its call may have been answered, and it has to be paid. Only a run that failed for a reason that passes
+is tried again: a little later, a few times, and within the hours of its role.
 """
 
 from __future__ import annotations
@@ -24,11 +25,11 @@ import httpx2
 from desk import board
 from desk.ai import auditor, researcher, scientist
 from desk.ai.budget import Budget
-from desk.ai.client import AiUnavailable, ClaudeModel, Model, RoleContext, connect, strange
+from desk.ai.client import PASSING, AiUnavailable, ClaudeModel, Model, RoleContext, connect, strange
 from desk.ai.sources import clean, plain
 from desk.clock import NEW_YORK, flat_deadline, is_session
 from desk.context import Context
-from desk.reports import discreet, private
+from desk.reports import discreet, local, private
 from desk.store.db import iso, parse
 
 PROCESS = "agents"
@@ -38,6 +39,8 @@ _DESK = Path(__file__).parents[1]
 _MORNING, _SATURDAY = time(7, 0), time(9, 0)
 #: How long the ideas of a Saturday can still be made up for, in case the computer was off.
 _LATE = timedelta(hours=36)
+#: How long a role waits after a failure that passes, and how often it tries again for the same due time.
+_WAIT, _TRIES = timedelta(minutes=15), 3
 
 
 def _briefing(now: datetime) -> datetime | None:
@@ -118,6 +121,8 @@ class Runner:
         entry = json.loads(run["payload"])
         if entry["reason"] == "budget" and run["ts"][:10] < iso(now)[:10]:
             return None  # nothing was asked, and a new day has a limit of its own
+        if entry["again"] and not run["ts"] <= iso(now) < entry["again"]:
+            return None  # the wait is over, or nobody knows any more how long it was: the clock was set back
         return "" if entry["ok"] else str(entry["message"])
 
     def _perform(self, role: Role, due: datetime, model: Model, now: datetime) -> None:
@@ -137,9 +142,16 @@ class Runner:
     def _write_down(
         self, role: Role, due: datetime | None, reason: str, text: str, report: int | None = None
     ) -> None:
-        calls = self._unwritten(role)
+        now, calls = self._ctx.clock.now(), self._unwritten(role)
         cost = sum(call["usd"] for call in calls)
         text = plain(clean(discreet(text, self._hide), 500)) + (f", koszt {cost:.3f} USD" if cost else "")
+        again, waited = None, self._waited(role, due)
+        if reason in PASSING and waited < _TRIES and role.due(now + _WAIT) == due:
+            again = now + _WAIT
+            text += f", sprobuje ponownie o {local(again, now)}"
+        # A limit that was reached is no fault, and it would be told again every day. Of a trouble that
+        # lasts, the owner hears when it begins and when nobody tries any more.
+        quiet = reason in ("", "budget") or (waited and again)
         self._db.log(
             PROCESS,
             "ai",
@@ -148,16 +160,25 @@ class Runner:
                 "ok": not reason,
                 "reason": reason,
                 "due": due and iso(due),
+                "again": again and iso(again),
                 "report": report,
                 "call": calls[-1]["id"] if calls else None,
                 "model": calls[-1]["model"] if calls else None,
                 "cost_usd": round(cost, 4),
             },
-            now=self._ctx.clock.now(),
+            now=now,
             ref=role.name,
-            # a limit that was reached is no fault, and it would be told again every day
-            severity="warning" if reason not in ("", "budget") else "info",
+            severity="info" if quiet else "warning",
         )
+
+    def _waited(self, role: Role, due: datetime | None) -> int:
+        """How many times the run that was due has been put off to a later try."""
+        count = self._db.query(
+            "SELECT COUNT(*) FROM events WHERE kind = 'ai' AND ref = ?"
+            " AND json_extract(payload, '$.due') = ? AND json_extract(payload, '$.again') IS NOT NULL",
+            (role.name, due and iso(due)),
+        )
+        return int(count[0][0])
 
     def _unwritten(self, role: Role) -> list[sqlite3.Row]:
         """The calls that no entry tells of yet. At the start they come from a process that was cut off."""

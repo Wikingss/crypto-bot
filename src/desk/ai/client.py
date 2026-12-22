@@ -44,6 +44,8 @@ REASONS = {
     "sources": "zadne zrodlo wiadomosci nie odpowiada",
     "lab_report": "raport z badan strategii jest uszkodzony",
 }
+#: These pass by themselves, so the same question may well be answered a little later.
+PASSING = frozenset({"timeout", "connection", "rate_limit", "overloaded", "server", "sources"})
 
 _ADDRESS = "https://api.anthropic.com"
 _TIMEOUT = anthropic.Timeout(120, connect=10)

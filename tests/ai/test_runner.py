@@ -161,6 +161,7 @@ def test_every_run_leaves_one_entry_with_its_cost(office):
         "ok": True,
         "reason": "",
         "due": "2027-01-05T12:00:00.000+00:00",
+        "again": None,
         "report": 1,
         "call": 1,
         "model": OPUS,
@@ -330,7 +331,7 @@ def test_an_audit_for_which_too_little_was_left_is_made_up_after_midnight_too(of
     assert (beat.status, desk.calls[-1]) == ("ok", ("auditor", "ok"))
 
 
-@pytest.mark.parametrize("answer", [error(400, "invalid_request_error"), httpx2.ReadTimeout("too slow")])
+@pytest.mark.parametrize("answer", [error(400, "invalid_request_error"), message("", stop="refusal")])
 def test_an_audit_that_failed_for_another_reason_is_not_repeated_after_midnight(office, db, answer):
     desk = office(answer, now=EVENING)
     db.log("trader", "error", {"message": "blad"}, now=NOW, severity="warning")
@@ -374,9 +375,9 @@ def test_a_lost_answer_is_booked_in_full_and_the_entry_says_so(office):
     (run,) = desk.runs("researcher")
     assert (run["ok"], run["reason"], run["model"]) == (False, "timeout", OPUS)
     assert 0.2 < run["cost_usd"] < 0.5
-    assert (
-        run["message"]
-        == f"researcher: model nie odpowiedzial na czas: ReadTimeout, koszt {run['cost_usd']:.3f} USD"
+    assert run["message"] == (
+        "researcher: model nie odpowiedzial na czas: ReadTimeout,"
+        f" koszt {run['cost_usd']:.3f} USD, sprobuje ponownie o 13:15"
     )
 
 
@@ -406,11 +407,11 @@ def test_the_place_of_a_mistake_is_never_a_library_also_when_everything_lies_in_
     assert " w sources.py:" in desk.runs("researcher")[0]["message"]
 
 
-def test_a_day_without_the_internet_is_one_warning(office, db):
+def test_without_the_internet_there_is_one_warning_and_not_one_for_every_source(office, db):
     desk = office(web=Web({}))
-    beat = desk.step(times=3)
-    assert beat.detail == "researcher: zadne zrodlo wiadomosci nie odpowiada: brak polaczenia, ConnectError"
-    assert len(db.events(kind="ai", min_severity="warning")) == 1
+    desk.step(times=3)
+    (event,) = db.events(kind="ai", min_severity="warning")
+    assert event.payload["message"].startswith("researcher: zadne zrodlo wiadomosci nie odpowiada: brak pol")
 
 
 @pytest.mark.parametrize(
@@ -428,6 +429,160 @@ def test_the_key_is_never_written_down(office, db, answer):
     desk.step(times=3)
     assert len(desk.claude.requests) >= 1
     assert KEY not in str(tables(db))
+
+
+# -- tried again ---------------------------------------------------------------------------------
+
+QUARTER = timedelta(minutes=15)
+SATURDAY = datetime(2027, 1, 9, 14, 0, tzinfo=UTC)
+NO_ROUTE = [httpx2.ConnectError("no route")] * 3  # the first attempt and two repetitions of the SDK
+
+
+def test_a_moment_without_the_internet_costs_a_quarter_of_an_hour_and_not_the_briefing(office, db):
+    desk = office(BRIEFING)
+    news, desk.web.pages = desk.web.pages, {}
+    desk.step()
+    desk.web.pages = news
+    for seconds in range(10, 900, 10):
+        beat = desk.step(NOW + timedelta(seconds=seconds))
+    (run,) = desk.runs("researcher")  # one entry, and not one every ten seconds
+    assert run["message"] == (
+        "researcher: zadne zrodlo wiadomosci nie odpowiada: brak polaczenia, ConnectError,"
+        " sprobuje ponownie o 13:15"  # in Poland, where it is 13:00
+    )
+    assert (beat.status, beat.detail) == ("degraded", run["message"])
+    assert desk.step(NOW + QUARTER).status == "ok"
+    assert desk.runs("researcher")[1]["message"] == "researcher: raport 1, koszt 0.006 USD"
+    assert len(desk.runs("researcher")) == 2
+
+
+def test_there_are_three_more_tries_a_day_however_often_the_process_begins_anew(office, db):
+    desk = office(web=Web({}))
+    for start in (NOW, NOW + timedelta(days=1)):
+        for minutes in range(0, 10 * 60, 5):
+            desk.restart()
+            desk.step(start + timedelta(minutes=minutes), times=2)
+    entries = list(reversed(db.events(kind="ai", ref="researcher")))
+    assert [e.ts for e in entries] == [
+        start + n * QUARTER for start in (NOW, NOW + timedelta(days=1)) for n in range(4)
+    ]
+    promises = [e.payload["message"].partition(", sprobuje ponownie o ")[2] for e in entries]
+    assert promises == ["13:15", "13:30", "13:45", ""] * 2
+    # the beginning and the end of a trouble are news, and what lies between them is not
+    assert [e.severity for e in entries] == ["warning", "info", "info", "warning"] * 2
+
+
+@pytest.mark.parametrize(
+    ("answers", "reason"),
+    [
+        (NO_ROUTE, "connection"),
+        ([httpx2.ReadError("cut off")], "connection"),
+        ([httpx2.ReadTimeout("too slow")], "timeout"),
+        ([error(504, "timeout_error")], "timeout"),
+        ([error(529, "overloaded_error")] * 3, "overloaded"),
+        ([error(429, "rate_limit_error", retry_after="3600")], "rate_limit"),
+        ([error(500, "api_error")], "server"),
+    ],
+)
+def test_what_passes_by_itself_is_tried_again(office, answers, reason):
+    desk = office(*answers, BRIEFING, daily_usd=5)
+    desk.step()
+    desk.step(NOW + QUARTER)
+    assert [run["reason"] for run in desk.runs("researcher")] == [reason, ""]
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (error(401, "authentication_error"), "auth"),
+        (error(400, "invalid_request_error"), "request"),
+        (error(402, "billing_error"), "billing"),
+        (error(429, "rate_limit_error", code="enforced_spend_limit_reached"), "spend_limit"),
+        (message("", stop="refusal"), "refusal"),
+        (message("{", stop="max_tokens"), "max_tokens"),
+        (message("{", stop="schema_enforcement_failed"), "schema_enforcement_failed"),
+        (message("", stop="pause_turn"), "unfinished"),
+        (message("{"), "invalid_answer"),
+    ],
+)
+def test_what_would_only_happen_once_more_is_not_tried_again(office, db, answer, reason):
+    desk = office(answer, daily_usd=5)
+    for n in range(8):
+        beat = desk.step(NOW + n * QUARTER, times=2)
+    (entry,) = db.events(kind="ai", ref="researcher")
+    assert (entry.payload["reason"], entry.severity) == (reason, "warning")
+    assert beat.detail == entry.payload["message"]
+    assert "sprobuje ponownie" not in beat.detail
+
+
+@pytest.mark.parametrize(("before", "promised"), [(15, [False]), (16, [True, False])])
+def test_nothing_is_promised_or_tried_outside_of_the_hours_of_a_role(office, before, promised):
+    closing = datetime(2027, 1, 5, 21, 45, tzinfo=UTC)
+    desk = office(web=Web({}))
+    for minutes in range(-before, 60):
+        desk.step(closing + timedelta(minutes=minutes))
+    assert ["sprobuje ponownie" in run["message"] for run in desk.runs("researcher")] == promised
+
+
+def test_an_audit_is_not_put_off_to_a_time_that_belongs_to_the_next_one(office, db):
+    desk = office(*NO_ROUTE, now=EVENING - timedelta(minutes=10))  # Monday's, on a Tuesday evening
+    db.log("trader", "error", {"message": "blad"}, now=NOW - timedelta(hours=20), severity="warning")
+    assert desk.step().detail == "auditor: brak polaczenia z dostawca modelu: ConnectError"
+
+
+def test_a_lost_answer_leaves_no_money_for_a_second_question_on_the_same_day(office):
+    """It is booked in full, because it may have to be paid. The limit wins over the promise."""
+    desk = office(httpx2.ReadTimeout("too slow"))
+    for n in range(8):
+        beat = desk.step(NOW + n * QUARTER, times=2)
+    assert [run["reason"] for run in desk.runs("researcher")] == ["timeout", "budget"]
+    assert len(desk.claude.requests) == 1
+    assert "nie miesci sie w limicie wydatkow" in beat.detail
+    assert "sprobuje ponownie" not in beat.detail
+
+
+def test_a_new_try_waits_for_the_money_of_the_next_day(office, db):
+    desk = office(*NO_ROUTE, message({"summary": "Spokojnie.", "findings": []}), now=EVENING)
+    db.log("trader", "error", {"message": "blad"}, now=NOW, severity="warning")
+    assert desk.step().detail.endswith("sprobuje ponownie o 23:15")
+    budget = Budget(db, desk.ctx.settings.ai, desk.clock)
+    budget.settle(budget.reserve("scientist", OPUS, 0.5, "x"), [Usage(OPUS, 125_000, 0)], "ok")
+    desk.restart()
+    beat = desk.step(datetime(2027, 1, 5, 23, 59, tzinfo=UTC), times=3)
+    assert beat.detail == "dzienny limit wydatkow na AI jest wyczerpany (0.50 z 0.50 USD)"
+    assert len(desk.claude.requests) == 3
+    assert desk.step(datetime(2027, 1, 6, tzinfo=UTC), times=3).status == "ok"
+    assert desk.calls[-1] == ("auditor", "ok")
+
+
+def test_a_day_without_money_does_not_use_up_a_try(office, db):
+    desk = office(*NO_ROUTE * 4, now=EVENING)
+    db.log("trader", "error", {"message": "blad"}, now=NOW, severity="warning")
+    budget = Budget(db, desk.ctx.settings.ai, desk.clock)
+    budget.settle(budget.reserve("researcher", OPUS, 0.4, "x"), [Usage(OPUS, 100_000, 0)], "ok")
+    for n in range(20):
+        desk.step(EVENING + n * QUARTER)
+    entries = [(e.payload["reason"], e.severity) for e in reversed(db.events(kind="ai", ref="auditor"))]
+    failed = [("connection", severity) for severity in ("warning", "info", "info", "warning")]
+    assert entries == [("budget", "info"), *failed]
+
+
+def test_a_refused_connection_on_a_saturday_does_not_cost_the_ideas_of_the_week(office, db, tmp_path):
+    save(published(), tmp_path / "research" / "results.json")
+    desk = office(*NO_ROUTE, message(ideas(idea(band=2.0))), now=SATURDAY)
+    desk.step(times=3)
+    desk.step(SATURDAY + QUARTER, times=3)
+    assert [run["reason"] for run in desk.runs("scientist")] == ["connection", ""]
+    assert len(db.query("SELECT 1 FROM proposals")) == 1
+
+
+def test_a_clock_that_is_set_back_makes_nobody_wait_for_hours(office):
+    desk = office(BRIEFING, now=NOW + timedelta(hours=3))
+    news, desk.web.pages = desk.web.pages, {}
+    desk.step()
+    desk.web.pages = news
+    assert desk.step(NOW + timedelta(minutes=1)).status == "ok"
+    assert desk.calls == [("researcher", "ok")]
 
 
 # -- signs of life -------------------------------------------------------------------------------
