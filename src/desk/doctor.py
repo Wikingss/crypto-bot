@@ -679,12 +679,13 @@ def _plain(price: float) -> str:
 
 
 def _told(shares: dict[str, float], monthly: float) -> str:
-    """Which part of the signals of every market fits, and how many trades that makes in a month."""
+    """Which part of the signals of every market fits, and how many that makes in a month. Not all of them
+    become trades: on a larger account the other limits stop four of ten."""
     each = ", ".join(f"{name} {share:.0%}" for name, share in shares.items()).replace("%", "% sygnalow", 1)
-    if monthly >= 1:
-        return f"{each}, razem okolo {monthly:.0f} transakcji miesiecznie"
+    if monthly >= 2:
+        return f"{each}, razem okolo {monthly:.0f} sygnalow miesiecznie"
     if monthly > 0:
-        return f"{each}, razem mniej niz jedna transakcja miesiecznie"
+        return f"{each}, razem mniej niz dwa sygnaly miesiecznie"
     return f"{each}, wiec system nie zawrze zadnej transakcji"
 
 

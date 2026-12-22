@@ -540,7 +540,7 @@ def test_the_share_of_the_studied_signals_that_fits_is_told_for_every_market(des
     assert check.detail == (
         "uwaga: zloto to GOLD.mini, najmniejsza pozycja 0.01 lota (0.1 oz), limit na transakcje 2.50 USD;"
         " przy obecnej zmiennosci miesci sie w nim: zloto 100% sygnalow, SPXUSD (US500) 67%,"
-        " NSXUSD (US100) 10%, razem okolo 18 transakcji miesiecznie; reszta bedzie odrzucana,"
+        " NSXUSD (US100) 10%, razem okolo 18 sygnalow miesiecznie; reszta bedzie odrzucana,"
         " pomoze mniejszy kontrakt albo wieksze saldo konta demo; broker nie ma: GRXEUR"
     )
 
@@ -567,13 +567,13 @@ def test_the_strategies_of_one_market_count_together(desk):
     report.save(known.model_copy(update={"signals": [known.signals[0], far]}), path)
     small_contracts(desk)
     detail = desk.checks()["symbols"].detail
-    assert "zloto 25% sygnalow, razem okolo 10 transakcji miesiecznie" in detail
+    assert "zloto 25% sygnalow, razem okolo 10 sygnalow miesiecznie" in detail
 
 
 @pytest.mark.parametrize(
     ("closest", "said"),
     [
-        (0.69, "zloto 0% sygnalow, razem mniej niz jedna transakcja miesiecznie; reszta bedzie odrzucana"),
+        (0.69, "zloto 0% sygnalow, razem mniej niz dwa sygnaly miesiecznie; reszta bedzie odrzucana"),
         (0.7, "zloto 0% sygnalow, wiec system nie zawrze zadnej transakcji; pomoze"),
     ],
 )
@@ -620,7 +620,7 @@ def test_the_published_study_judges_a_broker_of_the_guide_in_a_wild_month(desk):
 
     small, usual = told(10.0), told(100.0)
     assert "zloto 50% sygnalow, SPXUSD (US500) 10%, NSXUSD (US100) 0%, GRXEUR (DE40) 0%" in small
-    assert "razem okolo 14 transakcji miesiecznie" in small
+    assert "razem okolo 14 sygnalow miesiecznie" in small
     assert "system nie zawrze zadnej transakcji" in usual
 
 
@@ -645,7 +645,7 @@ def test_a_market_without_history_is_no_reason_to_stop(desk):
     assert check.ok
     assert check.detail.startswith("uwaga")
     assert "nie wiadomo: SPXUSD (swiece US500: terminal nie odpowiada" in check.detail
-    assert "transakcji miesiecznie" not in check.detail
+    assert "miesiecznie" not in check.detail
 
 
 @pytest.mark.parametrize("for_demo", [False, True])
@@ -735,6 +735,10 @@ def test_the_part_that_the_desk_will_take_is_named(desk):
     detail = desk.checks()["account"].detail
     assert detail.startswith("konto demo")
     assert detail.endswith("saldo 10000.00 USD, hedging, system zagra kwota 1000.00")
+    desk.configure("risk", capital=10_000.0)
+    detail = desk.checks()["account"].detail
+    assert detail.startswith("konto demo")
+    assert detail.endswith("system zagra kwota 10000.00")
     desk.configure("risk", capital=50_000.0)
     check = desk.checks()["account"]
     assert check.ok
@@ -872,8 +876,10 @@ def test_no_contract_is_small_enough_for_a_part_that_is_gone(trading):
     measured(trading, XAUUSD=[0.1, 0.4])
     trading.api.account["balance"] = 10_000.0
     trading.start()
-    trading.api.account["balance"] = 8500.0
-    assert money(trading)[1].endswith("zloto 0% sygnalow, wiec system nie zawrze zadnej transakcji")
+    trading.api.account["balance"] = 9000.0  # all that is not the desk's
+    account, symbols = money(trading)
+    assert "dla systemu nic nie zostalo" in account
+    assert symbols.endswith("zloto 0% sygnalow, wiec system nie zawrze zadnej transakcji")
 
 
 @pytest.mark.parametrize("change", [{"login": 5_019_967}, {"server": "Broker-Demo2"}, {"capital": 2000.0}])
