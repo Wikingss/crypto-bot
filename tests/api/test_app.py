@@ -7,11 +7,12 @@ import socket
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import replace
 from datetime import datetime, timedelta
+from http.client import HTTPResponse
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -50,6 +51,15 @@ def seen_at(ctx: Context, moment: datetime) -> bool:
     for _ in range(1000):
         beat = board.beats(ctx.db).get("api")
         if beat is not None and beat.time == moment:
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def until(true: Callable[[], object]) -> bool:
+    """Wait for something that another thread does."""
+    for _ in range(1000):
+        if true():
             return True
         time.sleep(0.01)
     return False
@@ -886,3 +896,180 @@ def test_a_taken_port_is_explained(ctx: Context):
         port = taken.getsockname()[1]
         with pytest.raises(SystemExit, match=rf"port {port} jest zajety albo zablokowany"):
             api.run(on_port(ctx, port))
+
+
+# -- open lines ----------------------------------------------------------------------------------
+
+ASK = b"GET /api/health HTTP/1.1\r\nHost: pulpit.tail1234.ts.net\r\n\r\n"
+STOP = (
+    b"POST /api/kill HTTP/1.1\r\nHost: pulpit.tail1234.ts.net\r\nX-Desk: kill\r\n"
+    b"Content-Type: application/json\r\nContent-Length: 18\r\n\r\n"
+)
+HALVES = {"half of the headers": ASK[:30], "no body": STOP, "half of the body": STOP + b'{"reason"'}
+
+
+@contextmanager
+def lines(port: int, count: int, room: int = 0) -> Iterator[list[socket.socket]]:
+    """Connections on which nobody has said anything yet. `room` is for bytes that nobody has read."""
+    opened: list[socket.socket] = []
+    try:
+        for _ in range(count):
+            line = socket.socket()
+            opened.append(line)
+            line.settimeout(10)
+            if room:
+                line.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, room)
+            line.connect(("127.0.0.1", port))
+        yield opened
+    finally:
+        for line in opened:
+            line.close()
+
+
+def answer(line: socket.socket) -> int:
+    """Read one whole answer. Returns its status."""
+    with HTTPResponse(line) as response:
+        response.begin()
+        response.read()
+        return response.status
+
+
+def hung_up(line: socket.socket) -> bool:
+    """Has the server closed the connection, or does it do so within ten seconds?"""
+    try:
+        while line.recv(65536):
+            pass
+    except TimeoutError:
+        return False
+    except ConnectionError:
+        pass
+    return True
+
+
+def test_there_are_never_more_lines_than_the_event_loop_can_bear(
+    ctx: Context, monkeypatch: pytest.MonkeyPatch
+):
+    assert api.LINES < 500  # on Windows it asks select(), which takes 512 sockets
+    monkeypatch.setattr(api, "REQUEST", 60)
+    with serving(ctx, monkeypatch) as (port, server), lines(port, 300) as silent:
+        assert all(hung_up(line) for line in silent[api.LINES :])
+        assert len(server.server_state.connections) == api.LINES
+
+
+def test_silent_lines_shut_the_owner_out_for_a_moment_only(
+    ctx: Context, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    with serving(ctx, monkeypatch) as (port, _), lines(port, 1) as (open_page,):
+        open_page.sendall(ASK)
+        assert answer(open_page) == 200
+        monkeypatch.setattr(api, "REQUEST", 1)
+        with lines(port, 300) as silent:
+            open_page.sendall(ASK)
+            assert answer(open_page) == 200
+            assert all(hung_up(line) for line in silent)
+            began = time.monotonic()
+            with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as new_page:
+                assert new_page.get("/api/health").status_code == 200
+                assert new_page.post("/api/kill", json={"reason": "stop"}, headers=KILL).status_code == 200
+            assert time.monotonic() - began < 2
+    assert "stop" in switches.killed(ctx.db, ctx.state_dir)
+    assert capsys.readouterr().err == ""  # nor can anybody fill the disk with them
+
+
+@pytest.mark.parametrize("half", HALVES.values(), ids=HALVES)
+def test_half_a_request_is_not_waited_for(ctx: Context, monkeypatch: pytest.MonkeyPatch, half: bytes):
+    with serving(ctx, monkeypatch) as (port, _), lines(port, 3) as (first, later, at_once):
+        later.sendall(ASK)
+        assert answer(later) == 200
+        monkeypatch.setattr(api, "REQUEST", 0.5)
+        first.sendall(half)
+        later.sendall(half)
+        at_once.sendall(ASK + half)
+        assert all(hung_up(line) for line in (first, later, at_once))
+
+
+def test_a_request_that_trickles_in_does_not_keep_its_line(ctx: Context, monkeypatch: pytest.MonkeyPatch):
+    with serving(ctx, monkeypatch) as (port, server), lines(port, 1) as (line,):
+        assert until(lambda: server.server_state.connections)
+        monkeypatch.setattr(api, "REQUEST", 0.5)
+        line.sendall(ASK[:-2] + b"X-Slow: ")
+        with suppress(ConnectionError):
+            for _ in range(100):
+                line.sendall(b"a")
+                time.sleep(0.05)
+        assert not server.server_state.connections
+
+
+def test_a_request_that_arrives_in_pieces_is_answered(ctx: Context, monkeypatch: pytest.MonkeyPatch):
+    # a phone in a bad network sends it like this
+    words = STOP + b'{"reason": "stop"}'
+    with serving(ctx, monkeypatch) as (port, _), lines(port, 1) as (line,):
+        for start in range(0, len(words), 20):
+            line.sendall(words[start : start + 20])
+            time.sleep(0.02)
+        assert answer(line) == 200
+    assert "stop" in switches.killed(ctx.db, ctx.state_dir)
+
+
+def test_a_browser_keeps_its_lines_between_its_questions(ctx: Context, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(api, "REQUEST", 1)
+    with serving(ctx, monkeypatch) as (port, _), lines(port, 6) as browser:
+        for pause in (0, 1.2):
+            time.sleep(pause)
+            for line in browser:
+                line.sendall(ASK)
+            assert [answer(line) for line in browser] == [200] * 6
+
+
+def test_a_slow_answer_is_not_cut_off(ctx: Context, monkeypatch: pytest.MonkeyPatch):
+    # time is short for the one who asks; a database that is busy is no fault of his
+    health = queries.health
+
+    def slow(context: Context) -> object:
+        time.sleep(0.6)
+        return health(context)
+
+    monkeypatch.setattr(queries, "health", slow)
+    with serving(ctx, monkeypatch) as (port, server), lines(port, 1) as (line,):
+        assert until(lambda: server.server_state.connections)
+        monkeypatch.setattr(api, "REQUEST", 0.2)
+        line.sendall(ASK)
+        assert answer(line) == 200
+
+
+def fetch(built: Path, size: int, *more: bytes) -> bytes:
+    """Put a file of this size among those of the dashboard. Returns the request for it."""
+    file = built / "assets" / f"{size}.js"
+    file.write_bytes(b"x" * size)
+    return b"\r\n".join([ASK.replace(b"api/health", b"assets/" + file.name.encode())[:-4], *more, b"", b""])
+
+
+def test_an_answer_that_nobody_takes_does_not_keep_its_line(
+    ctx: Context, built: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # a small one is out of the hands of the program that wrote it, and yet somebody has to take it
+    sizes = (50_000, 500_000)
+    words = [fetch(built, size, *more) for size in sizes for more in ([], [b"Connection: close"])]
+    monkeypatch.setattr(api, "KEEP_ALIVE", 1)
+    with serving(ctx, monkeypatch) as (port, server):
+        server.servers[0].sockets[0].setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        with lines(port, len(words) + 1, room=4096) as visitors:
+            for line, said in zip(visitors, [*words, words[0]], strict=True):
+                line.sendall(said)
+            assert until(lambda: len(server.server_state.connections) == len(visitors))
+            time.sleep(0.2)
+            visitors[-1].sendall(ASK)  # who goes on asking must read as well
+            assert until(lambda: not server.server_state.connections)
+
+
+def test_an_answer_that_is_taken_slowly_arrives(ctx: Context, built: Path, monkeypatch: pytest.MonkeyPatch):
+    words, part = fetch(built, 2_000_000), 100_000
+    monkeypatch.setattr(api, "KEEP_ALIVE", 1)
+    with serving(ctx, monkeypatch) as (port, server):
+        server.servers[0].sockets[0].setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
+        with lines(port, 1, room=65536) as (line,), HTTPResponse(line) as response:
+            line.sendall(words)
+            response.begin()
+            for _ in range(20):
+                assert len(response.read(part)) == part
+                time.sleep(0.1)

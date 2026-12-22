@@ -21,8 +21,9 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
-from typing import Annotated, Concatenate, Literal
+from typing import Annotated, Any, Concatenate, Literal
 
+import h11
 import uvicorn
 from fastapi import FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -32,6 +33,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from desk import board, switches
 from desk.api import models, queries
@@ -49,6 +51,9 @@ PATIENCE = 3.0
 #: Seconds for which a silent connection is kept. The panel asks every 5 and every 60 seconds; if the server
 #: hung up just then, a question would get lost, and Tailscale does not repeat the one that stops the desk.
 KEEP_ALIVE = 75
+#: Connections at a time, and seconds in which a whole request has to arrive.
+LINES = 200
+REQUEST = 10
 #: The only thing anybody has to send is the reason for a stop.
 MOST_BYTES = 64 * 1024
 
@@ -124,6 +129,57 @@ class Pulse:
             detail="" if built else "brak plikow panelu, dziala tylko API",
             pid=os.getpid(),
         )
+
+
+class Line(H11Protocol):
+    """A connection to the panel. On Windows the event loop takes 512 of them and one more ends the process,
+    so there are never that many. Lines that are never given back would lock the owner out all the same, so
+    whoever leaves a request unfinished or an answer untaken is hung up on; uvicorn waits for ever."""
+
+    _seconds = 0.0
+    _timer: asyncio.TimerHandle | None = None
+
+    def connection_made(self, transport: Any) -> None:
+        super().connection_made(transport)
+        if len(self.connections) > LINES:
+            self.transport.abort()
+            return
+        self.transport.set_write_buffer_limits(0)  # writing pauses until everything has been taken
+        self._allow(REQUEST)
+
+    def handle_events(self) -> None:
+        super().handle_events()
+        self._watch()
+
+    def pause_writing(self) -> None:
+        super().pause_writing()
+        self._watch()
+
+    def resume_writing(self) -> None:
+        super().resume_writing()
+        self._watch()
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        self._allow(0)
+        super().connection_lost(exc)
+
+    def _watch(self) -> None:
+        asking = self.conn.their_state
+        if self.flow.write_paused:
+            self._allow(KEEP_ALIVE)
+        elif asking is h11.SEND_BODY or (asking is h11.IDLE and self.conn.trailing_data[0]):
+            self._allow(REQUEST)
+        else:
+            self._allow(0)
+
+    def _allow(self, seconds: float) -> None:
+        """Time for the other end, none for our own work. What is running already does not begin anew."""
+        if seconds == self._seconds:
+            return
+        if self._timer is not None:
+            self._timer.cancel()
+        self._seconds = seconds
+        self._timer = self.loop.call_later(seconds, self.transport.abort) if seconds else None
 
 
 class Shield:
@@ -312,6 +368,7 @@ def run(ctx: Context) -> None:
                 port=api.port,
                 # the usual loop of Windows stops listening for good when a visitor hangs up on his way in
                 loop="asyncio:SelectorEventLoop",
+                http=Line,
                 ws="none",
                 log_level="warning",
                 access_log=False,
