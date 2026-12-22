@@ -209,7 +209,8 @@ class FakeMt5:
         self.zone = zone
         """The rule of the server's clock, for bars, deals and quotes."""
         self.skew = timedelta(0)
-        """Quotes run ahead of that rule by this much, as if the broker had changed its clock."""
+        """New quotes, deals and positions run ahead of that rule by this much, as if the broker had changed
+        its clock. Less than nothing stands for a computer that is fast."""
         self.account: dict[str, Any] = dict.fromkeys(AccountInfo._fields, 0) | {
             "login": CHOSEN.login,
             "server": "Broker-Demo",
@@ -439,7 +440,7 @@ class FakeMt5:
         bid, ask = self._quote(args[0])
         if not bid:
             return Tick(0, 0.0, 0.0, 0.0, 0, 0, 0, 0.0)
-        stamp = round((self._server(self._quoted(args[0])) + self.skew.total_seconds()) * 1000)
+        stamp = round(self._server(self._quoted(args[0]) + self.skew) * 1000)
         return Tick(stamp // 1000, bid, ask, 0.0, 0, stamp, 6, 0.0)
 
     def copy_rates_range(self, *args: Any) -> Any:
@@ -795,7 +796,7 @@ class FakeMt5:
                 tp=request["tp"],
                 magic=request["magic"],
                 comment=request["comment"],
-                time=moment,
+                time=moment + self.skew,
             )
             self._open.append(against)
         total = against.volume + volume
@@ -844,7 +845,7 @@ class FakeMt5:
 
     def _book(self, moment: datetime, **fields: Any) -> int:
         """Write a deal down, described by the package's field names, and settle it on the balance."""
-        stamp = round(self._server(moment) * 1000)
+        stamp = round(self._server(moment + self.skew) * 1000)
         row = dict.fromkeys(TradeDeal._fields, 0) | dict.fromkeys(("symbol", "comment", "external_id"), "")
         row |= dict.fromkeys(("volume", "price", "swap", "profit", "fee"), 0.0) | fields
         row["commission"] = -round(self.commission * row["volume"], 2)

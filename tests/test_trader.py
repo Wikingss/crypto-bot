@@ -1327,6 +1327,7 @@ def test_a_new_demo_account_starts_with_its_own_limits(make, balance):
     rig.api.account.update(login=7_000_001, balance=balance)
     chosen = rig.ctx.settings.model_copy(update={"broker": BrokerSettings(login=7_000_001, server=SERVER)})
     rig.ctx = replace(rig.ctx, settings=chosen)
+    rig.demo()  # orders are allowed on one account, so they have to be allowed again
     rig.start()
     risk = rig.view(board.RiskView)
     assert (risk.day_start, risk.peak) == (balance, balance)
