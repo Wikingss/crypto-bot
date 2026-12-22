@@ -2606,6 +2606,15 @@ def test_the_server_can_replay_the_prices_of_its_own_broker(recorded, monkeypatc
     assert {(s.market, s.strategy, s.side) for s in found.alone} == {("XAUUSD", wish.id, 1)}
 
 
+def test_a_replay_knows_its_strategies_from_the_first_moment_on(recorded, monkeypatch):
+    """One that is noted later counts as unknown until then when the signals are compared with the desk's."""
+    wish = trial(Wish())
+    monkeypatch.setattr(registry, "trials", lambda: (wish,))
+    published({wish: "EXPERIMENT"}, recorded.settings.home)
+    trader.prepare(recorded, start=date(2026, 10, 12), days=3)
+    assert [e.ts for e in recorded.db.events(kind="strategy")] == [opening(date(2026, 10, 12))]
+
+
 @pytest.mark.parametrize(("now", "over"), [("2026-10-12T20:59", 0), ("2026-10-13T20:59", 1)])
 def test_only_sessions_that_are_over_can_be_replayed(recorded, now, over):
     """The collector goes on writing: a day that still runs would end with the last price it has by now."""
