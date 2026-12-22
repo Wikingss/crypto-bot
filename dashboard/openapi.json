@@ -1,0 +1,5237 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Desk",
+    "description": "Dane panelu. Wszystkie czasy są w UTC, kwoty w walucie z pola origin.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/overview": {
+      "get": {
+        "summary": "Overview",
+        "description": "State of the desk at a glance; meant to be asked every few seconds.",
+        "operationId": "overview",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "summary": "Health",
+        "description": "Short form of the overview for scripts.",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/positions": {
+      "get": {
+        "summary": "Positions",
+        "description": "Open positions as the trader last saw them, and orders whose fate is not settled.",
+        "operationId": "positions",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Positions"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/trades": {
+      "get": {
+        "summary": "Trades",
+        "description": "Closed trades, newest first.",
+        "operationId": "trades",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "description": "Ile wierszy najwyżej",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Ile wierszy najwyżej"
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tylko starsze niż ta transakcja; patrz next",
+              "title": "Before"
+            },
+            "description": "Tylko starsze niż ta transakcja; patrz next"
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Mode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Wyniki którego trybu; domyślnie tego, który jest włączony",
+              "title": "Mode"
+            },
+            "description": "Wyniki którego trybu; domyślnie tego, który jest włączony"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trades"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nieznane before",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/equity": {
+      "get": {
+        "summary": "Equity",
+        "description": "The account over time, thinned to what a screen can show.",
+        "operationId": "equity",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 3650,
+              "minimum": 1,
+              "description": "Ile ostatnich dni",
+              "default": 30,
+              "title": "Days"
+            },
+            "description": "Ile ostatnich dni"
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Mode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Wyniki którego trybu; domyślnie tego, który jest włączony",
+              "title": "Mode"
+            },
+            "description": "Wyniki którego trybu; domyślnie tego, który jest włączony"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Equity"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/daily": {
+      "get": {
+        "summary": "Daily",
+        "description": "Result of every session with the running averages.",
+        "operationId": "daily",
+        "parameters": [
+          {
+            "name": "sessions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "description": "Ile ostatnich sesji",
+              "default": 60,
+              "title": "Sessions"
+            },
+            "description": "Ile ostatnich sesji"
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Mode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Wyniki którego trybu; domyślnie tego, który jest włączony",
+              "title": "Mode"
+            },
+            "description": "Wyniki którego trybu; domyślnie tego, który jest włączony"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Daily"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/monthly": {
+      "get": {
+        "summary": "Monthly",
+        "description": "Result of every month.",
+        "operationId": "monthly",
+        "parameters": [
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Mode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Wyniki którego trybu; domyślnie tego, który jest włączony",
+              "title": "Mode"
+            },
+            "description": "Wyniki którego trybu; domyślnie tego, który jest włączony"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Monthly"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/strategies": {
+      "get": {
+        "summary": "Strategies",
+        "description": "The register of strategies with their results in this desk.",
+        "operationId": "strategies",
+        "parameters": [
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Mode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Wyniki którego trybu; domyślnie tego, który jest włączony",
+              "title": "Mode"
+            },
+            "description": "Wyniki którego trybu; domyślnie tego, który jest włączony"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Strategies"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lab": {
+      "get": {
+        "summary": "Lab",
+        "description": "The published research report.",
+        "operationId": "lab",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lab"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/decisions": {
+      "get": {
+        "summary": "Decisions",
+        "description": "Verdicts of the gate with every check, newest first.",
+        "operationId": "decisions",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "description": "Ile wierszy najwyżej",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Ile wierszy najwyżej"
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 9223372036854775807,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tylko wpisy starsze niż ten numer; patrz next",
+              "title": "Before"
+            },
+            "description": "Tylko wpisy starsze niż ten numer; patrz next"
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "refused",
+                    "accepted"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tylko odrzucone albo tylko przyjęte",
+              "title": "Only"
+            },
+            "description": "Tylko odrzucone albo tylko przyjęte"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decisions"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/markets": {
+      "get": {
+        "summary": "Markets",
+        "description": "Quotes of the trader and the latest scan.",
+        "operationId": "markets",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Markets"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/calendar": {
+      "get": {
+        "summary": "Calendar",
+        "description": "Scheduled releases and the windows in which nothing is opened.",
+        "operationId": "calendar",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Calendar"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai": {
+      "get": {
+        "summary": "Ai",
+        "description": "Spending, latest reports and proposals of the AI agents.",
+        "operationId": "ai",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ai"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/alerts": {
+      "get": {
+        "summary": "Alerts",
+        "description": "Warnings and critical events, newest first.",
+        "operationId": "alerts",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "description": "Ile wierszy najwyżej",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Ile wierszy najwyżej"
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 9223372036854775807,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tylko wpisy starsze niż ten numer; patrz next",
+              "title": "Before"
+            },
+            "description": "Tylko wpisy starsze niż ten numer; patrz next"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Alerts"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/kill": {
+      "post": {
+        "summary": "Kill",
+        "description": "Engage the kill switch. Only `desk unkill` on the server can release it.",
+        "operationId": "kill",
+        "parameters": [
+          {
+            "name": "x-desk",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "kill",
+              "type": "string",
+              "title": "X-Desk"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KillRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Killed"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Account": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "Chwila, którą opisują te dane (UTC)"
+          },
+          "age_seconds": {
+            "type": "number",
+            "title": "Age Seconds",
+            "description": "Wiek danych w sekundach"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "description": "Dane są starsze, niż powinny być: pokaż je jako nieaktualne"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source",
+            "description": "Skąd są te liczby: od brokera, z symulacji czy z historii"
+          },
+          "server": {
+            "type": "string",
+            "title": "Server",
+            "description": "Serwer brokera"
+          },
+          "login": {
+            "type": "string",
+            "title": "Login",
+            "description": "Numer rachunku, widoczne tylko ostatnie cyfry"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "description": "Waluta rachunku"
+          },
+          "balance": {
+            "type": "number",
+            "title": "Balance",
+            "description": "Saldo: kapitał bez wyniku otwartych pozycji"
+          },
+          "equity": {
+            "type": "number",
+            "title": "Equity",
+            "description": "Kapitał: saldo razem z wynikiem otwartych pozycji"
+          },
+          "margin_free": {
+            "type": "number",
+            "title": "Margin Free",
+            "description": "Wolny depozyt zabezpieczający"
+          },
+          "is_demo": {
+            "type": "boolean",
+            "title": "Is Demo",
+            "description": "Rachunek jest na pewno rachunkiem demo. Przy fałszu system nie wyśle żadnego zlecenia."
+          },
+          "hedging": {
+            "type": "boolean",
+            "title": "Hedging",
+            "description": "Prawda: każda pozycja osobno (hedging). Fałsz: jedna pozycja na instrument (netting)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "as_of",
+          "age_seconds",
+          "stale",
+          "source",
+          "server",
+          "login",
+          "currency",
+          "balance",
+          "equity",
+          "margin_free",
+          "is_demo",
+          "hedging"
+        ],
+        "title": "Account"
+      },
+      "AccountCase": {
+        "properties": {
+          "balance": {
+            "type": "number",
+            "title": "Balance",
+            "description": "Saldo na początku; każdy miesiąc zaczyna się z nim od nowa"
+          },
+          "contract": {
+            "type": "string",
+            "title": "Contract",
+            "description": "Najmniejsza pozycja na złocie, na jaką pozwala broker"
+          },
+          "risk_per_trade": {
+            "type": "number",
+            "title": "Risk Per Trade",
+            "description": "Ryzyko jednej transakcji jako część salda"
+          },
+          "months": {
+            "type": "integer",
+            "title": "Months",
+            "description": "Liczba policzonych miesięcy"
+          },
+          "traded": {
+            "type": "number",
+            "title": "Traded",
+            "description": "Udział sygnałów, na które rachunek było stać, od 0 do 1"
+          },
+          "month_p05": {
+            "type": "number",
+            "title": "Month P05",
+            "description": "Słaby miesiąc: gorszy był co dwudziesty. Część salda; 0.02 to 2%"
+          },
+          "month_median": {
+            "type": "number",
+            "title": "Month Median",
+            "description": "Typowy miesiąc: połowa była lepsza, połowa gorsza. Część salda"
+          },
+          "month_p95": {
+            "type": "number",
+            "title": "Month P95",
+            "description": "Dobry miesiąc: lepszy był co dwudziesty. Część salda"
+          },
+          "losing_months": {
+            "type": "number",
+            "title": "Losing Months",
+            "description": "Udział miesięcy ze stratą, od 0 do 1"
+          },
+          "max_drawdown": {
+            "type": "number",
+            "title": "Max Drawdown",
+            "description": "Największe obsunięcie w ciągu jednego miesiąca. Część salda"
+          },
+          "period": {
+            "type": "string",
+            "title": "Period",
+            "default": "",
+            "description": "Z jakich miesięcy pochodzą transakcje"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "balance",
+          "contract",
+          "risk_per_trade",
+          "months",
+          "traded",
+          "month_p05",
+          "month_median",
+          "month_p95",
+          "losing_months",
+          "max_drawdown",
+          "period"
+        ],
+        "title": "AccountCase",
+        "description": "What the same trades would have done to an account of a given size, minimum lots included."
+      },
+      "Ai": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "Czy agenci AI są włączeni w ustawieniach"
+          },
+          "key_present": {
+            "type": "boolean",
+            "title": "Key Present",
+            "description": "Czy na serwerze jest klucz do modeli; bez niego agenci nic nie robią"
+          },
+          "spending": {
+            "$ref": "#/components/schemas/AiSpending"
+          },
+          "usage": {
+            "items": {
+              "$ref": "#/components/schemas/AiUsage"
+            },
+            "type": "array",
+            "title": "Usage",
+            "description": "Wywołania w tym miesiącu według agenta i modelu"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/AiRun"
+            },
+            "type": "array",
+            "title": "Runs",
+            "description": "Ostatnie uruchomienie każdego agenta, także takie bez raportu"
+          },
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/AiReport"
+            },
+            "type": "array",
+            "title": "Reports",
+            "description": "Ostatni raport każdego agenta; może być starszy niż runs"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/Proposal"
+            },
+            "type": "array",
+            "title": "Proposals",
+            "description": "Propozycje od najnowszej, najwyżej 50"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "enabled",
+          "key_present",
+          "spending",
+          "usage",
+          "runs",
+          "reports",
+          "proposals"
+        ],
+        "title": "Ai"
+      },
+      "AiBlackout": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start"
+          },
+          "stop": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Stop"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "quote": {
+            "type": "string",
+            "title": "Quote",
+            "description": "Dosłowny cytat z ogłoszenia, na którym opiera się ta przerwa"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ogłoszenie, z którego pochodzi cytat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "stop",
+          "reason",
+          "quote",
+          "item"
+        ],
+        "title": "AiBlackout",
+        "description": "A pause that the researcher has added. The list in force, with all sources, is in the calendar."
+      },
+      "AiClaim": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "Stwierdzenie agenta"
+          },
+          "quote": {
+            "type": "string",
+            "title": "Quote",
+            "description": "Dosłowny cytat z ogłoszenia, na którym opiera się to stwierdzenie"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ogłoszenie, z którego pochodzi cytat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text",
+          "quote",
+          "item"
+        ],
+        "title": "AiClaim"
+      },
+      "AiFinding": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "Co się stało i co sprawdzić"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Weight"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/JournalEntry"
+            },
+            "type": "array",
+            "title": "Events",
+            "description": "Wpisy w dzienniku, na których opiera się ta uwaga"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text",
+          "severity",
+          "events"
+        ],
+        "title": "AiFinding"
+      },
+      "AiHypothesis": {
+        "properties": {
+          "family": {
+            "type": "string",
+            "title": "Family",
+            "description": "Rodzina strategii"
+          },
+          "params": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Params",
+            "description": "Parametry inne niż domyślne"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "Dlaczego mogłoby to działać i jaki wynik by temu zaprzeczył"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "family",
+          "params",
+          "reason"
+        ],
+        "title": "AiHypothesis",
+        "description": "A configuration that nobody has tested yet."
+      },
+      "AiItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Wydawca, na przykład Fed albo EBC"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "Tytuł w języku wydawcy"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url",
+            "description": "Adres na stronie wydawcy; null, gdy nieznany"
+          },
+          "published": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published",
+            "description": "Czas publikacji (UTC); null, gdy nieznany"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "title",
+          "url",
+          "published"
+        ],
+        "title": "AiItem",
+        "description": "An announcement that the researcher has read."
+      },
+      "AiReport": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Time"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role",
+            "description": "Agent, który napisał raport: researcher, scientist albo auditor"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "description": "Model, który odpowiedział"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session",
+            "description": "Sesja, której dotyczy audyt; null w innych raportach"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary",
+            "description": "Podsumowanie po polsku; null, gdy raport go nie ma"
+          },
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/AiClaim"
+            },
+            "type": "array",
+            "title": "Claims",
+            "description": "Fakty z ogłoszeń, które znalazł researcher"
+          },
+          "blackouts": {
+            "items": {
+              "$ref": "#/components/schemas/AiBlackout"
+            },
+            "type": "array",
+            "title": "Blackouts",
+            "description": "Przerwy w handlu, które dodał researcher"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/AiFinding"
+            },
+            "type": "array",
+            "title": "Findings",
+            "description": "Uwagi, które zgłosił auditor"
+          },
+          "hypotheses": {
+            "items": {
+              "$ref": "#/components/schemas/AiHypothesis"
+            },
+            "type": "array",
+            "title": "Hypotheses",
+            "description": "Pomysły na badania, które miał scientist; na decyzję czekają w proposals"
+          },
+          "caveat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caveat",
+            "description": "Zastrzeżenie, które trzeba pokazać razem z pomysłami; null w innych raportach"
+          },
+          "discarded": {
+            "type": "integer",
+            "title": "Discarded",
+            "description": "Ile stwierdzeń modelu program odrzucił, bo nie miały pokrycia w danych"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AiItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Ogłoszenia, które przeczytał researcher"
+          },
+          "content": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Content",
+            "description": "Cały zapis raportu, do rozwinięcia szczegółów"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "time",
+          "role",
+          "model",
+          "session",
+          "summary",
+          "claims",
+          "blackouts",
+          "findings",
+          "hypotheses",
+          "caveat",
+          "discarded",
+          "items",
+          "content"
+        ],
+        "title": "AiReport",
+        "description": "The last words of one agent. They are for a person; the program acts on none of them, except that\nthe pauses of the researcher hold."
+      },
+      "AiRun": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "title": "Role",
+            "description": "Agent: researcher, scientist albo auditor"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Time",
+            "description": "Czas ostatniego uruchomienia (UTC)"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok",
+            "description": "Czy się udało, także gdy nie było nic do zrobienia; null, gdy nie wiadomo"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "Co z tego wyszło"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role",
+          "time",
+          "ok",
+          "text"
+        ],
+        "title": "AiRun",
+        "description": "When an agent last worked: it tells a quiet week from a broken agent."
+      },
+      "AiSpending": {
+        "properties": {
+          "today": {
+            "type": "number",
+            "title": "Today",
+            "description": "Wydane dzisiaj, w dolarach"
+          },
+          "today_limit": {
+            "type": "number",
+            "title": "Today Limit",
+            "description": "Dzienny limit, w dolarach"
+          },
+          "month": {
+            "type": "number",
+            "title": "Month",
+            "description": "Wydane w tym miesiącu, w dolarach"
+          },
+          "month_limit": {
+            "type": "number",
+            "title": "Month Limit",
+            "description": "Miesięczny limit, w dolarach"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "today",
+          "today_limit",
+          "month",
+          "month_limit"
+        ],
+        "title": "AiSpending",
+        "description": "An unfinished call counts at the full amount that was reserved for it."
+      },
+      "AiUsage": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "title": "Role",
+            "description": "Agent: researcher, scientist albo auditor"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "description": "Model językowy"
+          },
+          "calls": {
+            "type": "integer",
+            "title": "Calls",
+            "description": "Liczba wywołań w tym miesiącu"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed",
+            "description": "Ile z nich się nie udało"
+          },
+          "input_tokens": {
+            "type": "integer",
+            "title": "Input Tokens",
+            "description": "Tokeny wejściowe, razem z odczytanymi i zapisanymi w pamięci podręcznej"
+          },
+          "output_tokens": {
+            "type": "integer",
+            "title": "Output Tokens",
+            "description": "Tokeny wyjściowe"
+          },
+          "cost": {
+            "type": "number",
+            "title": "Cost",
+            "description": "Koszt w dolarach; niedokończone wywołanie liczy się w całości"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role",
+          "model",
+          "calls",
+          "failed",
+          "input_tokens",
+          "output_tokens",
+          "cost"
+        ],
+        "title": "AiUsage"
+      },
+      "Alert": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "Numer wpisu w dzienniku"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Time"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "Rodzaj wpisu, na przykład order, risk, control, calendar, error"
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor",
+            "description": "Kto zapisał: proces albo człowiek przez cli lub panel"
+          },
+          "ref": {
+            "type": "string",
+            "title": "Ref",
+            "description": "Czego dotyczy, na przykład identyfikator transakcji; bywa puste"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "Treść do pokazania, ta sama co w powiadomieniu na telefon"
+          },
+          "payload": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Payload",
+            "description": "Cały zapis, do rozwinięcia szczegółów"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "time",
+          "severity",
+          "kind",
+          "actor",
+          "ref",
+          "text",
+          "payload"
+        ],
+        "title": "Alert"
+      },
+      "Alerts": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "Od najnowszego"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next",
+            "description": "Wartość before dla starszej strony; null, gdy to już wszystkie"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "rows",
+          "next"
+        ],
+        "title": "Alerts"
+      },
+      "Blackout": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start"
+          },
+          "stop": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Stop"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols",
+            "description": "Rynki, których dotyczy; pusta lista oznacza wszystkie"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Kto je dodał: kalendarz albo agent AI"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "description": "Czy okno trwa w tej chwili"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "start",
+          "stop",
+          "symbols",
+          "reason",
+          "source",
+          "active"
+        ],
+        "title": "Blackout",
+        "description": "A window in which nothing may be opened."
+      },
+      "Calendar": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/CalendarSource"
+            },
+            "type": "array",
+            "title": "Sources",
+            "description": "Źródła zewnętrzne, z którymi porównywana jest lista"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/CalendarEvent"
+            },
+            "type": "array",
+            "title": "Events",
+            "description": "Publikacje od wczoraj na 60 dni naprzód, od najstarszej. Ta sama publikacja może być na liście kilka razy, raz z każdego źródła."
+          },
+          "blackouts": {
+            "items": {
+              "$ref": "#/components/schemas/Blackout"
+            },
+            "type": "array",
+            "title": "Blackouts",
+            "description": "Trwające i przyszłe przerwy w handlu, od najbliższej"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing",
+            "description": "Czego brakuje w oficjalnym kalendarzu; dopóki lista nie jest pusta, system nie handluje"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "sources",
+          "events",
+          "blackouts",
+          "missing"
+        ],
+        "title": "Calendar"
+      },
+      "CalendarEvent": {
+        "properties": {
+          "time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Time",
+            "description": "Czas publikacji (UTC)"
+          },
+          "country": {
+            "type": "string",
+            "title": "Country",
+            "description": "Waluta kraju, na przykład USD"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "Nazwa publikacji; źródła obce podają ją po angielsku"
+          },
+          "impact": {
+            "type": "string",
+            "title": "Impact",
+            "description": "Ważność podana przez źródło, na przykład High"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "official: lista w programie, która decyduje. Inne tylko ją sprawdzają."
+          },
+          "fetched": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fetched",
+            "description": "Kiedy system przejął ten wpis (UTC)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "time",
+          "country",
+          "title",
+          "impact",
+          "source",
+          "fetched"
+        ],
+        "title": "CalendarEvent"
+      },
+      "CalendarSource": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Ta sama nazwa co source we wpisach"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Nazwa do pokazania"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of",
+            "description": "Ostatnie udane pobranie (UTC); null, gdy żadnego nie było"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "Dlaczego ostatnie pobranie się nie udało; null, gdy się udało albo go nie było"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "label",
+          "as_of",
+          "problem"
+        ],
+        "title": "CalendarSource",
+        "description": "An outside list. It can only add windows and raise an alarm, never remove anything."
+      },
+      "Curve": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Nazwa połączenia albo identyfikator próby"
+          },
+          "months": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Months",
+            "description": "Miesiące w postaci RRRR-MM"
+          },
+          "total_r": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Total R",
+            "description": "Suma wyników w R na koniec każdego z tych miesięcy"
+          },
+          "holdout_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holdout From",
+            "description": "Miesiąc, od którego zaczyna się okres odłożony na koniec; null, gdy go nie otwarto"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "months",
+          "total_r",
+          "holdout_from"
+        ],
+        "title": "Curve",
+        "description": "Running sum of daily results at month ends."
+      },
+      "Daily": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/DayResult"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "Sesje od najstarszej, także te bez transakcji"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "origin",
+          "rows"
+        ],
+        "title": "Daily"
+      },
+      "DayResult": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day",
+            "description": "Dzień handlowy"
+          },
+          "finished": {
+            "type": "boolean",
+            "title": "Finished",
+            "description": "Fałsz: sesja trwa i wynik jeszcze się zmieni"
+          },
+          "net": {
+            "type": "number",
+            "title": "Net",
+            "description": "Wynik netto"
+          },
+          "r": {
+            "type": "number",
+            "title": "R",
+            "description": "Suma wyników w R"
+          },
+          "trades": {
+            "type": "integer",
+            "title": "Trades",
+            "description": "Liczba zamkniętych transakcji"
+          },
+          "mean_20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean 20",
+            "description": "Średni wynik 20 sesji kończących się tą; null, gdy było ich mniej albo sesja trwa"
+          },
+          "mean_60": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean 60",
+            "description": "Średni wynik 60 sesji kończących się tą; null, gdy było ich mniej albo sesja trwa"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "day",
+          "finished",
+          "net",
+          "r",
+          "trades",
+          "mean_20",
+          "mean_60"
+        ],
+        "title": "DayResult"
+      },
+      "Decision": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "Numer wpisu w dzienniku"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Time"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/Mode",
+            "description": "Tryb, w którym zapadła decyzja"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok",
+            "description": "Prawda: sygnał przyjęty. Fałsz: odrzucony. Null: zapis tego nie mówi."
+          },
+          "intent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent Id",
+            "description": "Identyfikator transakcji"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Strategia; to samo co id w /api/strategies"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market",
+            "description": "Nazwa rynku w systemie"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol",
+            "description": "Nazwa instrumentu u brokera"
+          },
+          "side": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Side"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signal_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Time",
+            "description": "Zamknięcie świecy, z której powstał sygnał (UTC)"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume",
+            "description": "Wielkość policzona przez system, w lotach"
+          },
+          "risk": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk",
+            "description": "Kwota ryzykowana"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionCheck"
+            },
+            "type": "array",
+            "title": "Checks",
+            "description": "Wszystkie sprawdzone warunki, w kolejności sprawdzania"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IntentState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Co się stało z transakcją; null, gdy nie powstała, na przykład po odmowie"
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/OrderStep"
+            },
+            "type": "array",
+            "title": "Orders",
+            "description": "Odpowiedzi brokera na zlecenia tej transakcji, od najstarszej"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "time",
+          "mode",
+          "ok",
+          "intent_id",
+          "strategy_id",
+          "market",
+          "symbol",
+          "side",
+          "signal_time",
+          "volume",
+          "risk",
+          "checks",
+          "state",
+          "orders"
+        ],
+        "title": "Decision",
+        "description": "One verdict of the gate. A field that an old or damaged record lacks is null, never guessed."
+      },
+      "DecisionCheck": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Nazwa warunku w programie, na przykład spread"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Nazwa warunku do pokazania; nieznany warunek ma tu samo name"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok",
+            "description": "Czy warunek był spełniony; null, gdy zapis tego nie mówi"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "description": "Liczby stojące za odpowiedzią"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "label",
+          "ok",
+          "detail"
+        ],
+        "title": "DecisionCheck"
+      },
+      "Decisions": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/Decision"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "Od najnowszej"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next",
+            "description": "Wartość before dla starszej strony; null, gdy to już wszystkie"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "rows",
+          "next"
+        ],
+        "title": "Decisions"
+      },
+      "Equity": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin"
+          },
+          "step_seconds": {
+            "type": "integer",
+            "title": "Step Seconds",
+            "description": "Największa odległość sąsiednich punktów, gdy żadnego odczytu nie brakuje. Większa oznacza brak danych: nie łącz takich punktów linią."
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/EquityPoint"
+            },
+            "type": "array",
+            "title": "Points",
+            "description": "Od najstarszego"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "origin",
+          "step_seconds",
+          "points"
+        ],
+        "title": "Equity"
+      },
+      "EquityPoint": {
+        "properties": {
+          "time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Time",
+            "description": "Czas odczytu (UTC)"
+          },
+          "balance": {
+            "type": "number",
+            "title": "Balance",
+            "description": "Saldo"
+          },
+          "equity": {
+            "type": "number",
+            "title": "Equity",
+            "description": "Kapitał razem z otwartymi pozycjami"
+          },
+          "low": {
+            "type": "number",
+            "title": "Low",
+            "description": "Najniższy kapitał w przedziale kończącym się tym odczytem"
+          },
+          "high": {
+            "type": "number",
+            "title": "High",
+            "description": "Najwyższy kapitał w przedziale kończącym się tym odczytem"
+          },
+          "open_risk": {
+            "type": "number",
+            "title": "Open Risk",
+            "description": "Ryzyko otwartych pozycji"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "time",
+          "balance",
+          "equity",
+          "low",
+          "high",
+          "open_risk"
+        ],
+        "title": "EquityPoint",
+        "description": "The last reading of its interval, with the extremes between the readings kept."
+      },
+      "ExitReason": {
+        "type": "string",
+        "enum": [
+          "STOP",
+          "TARGET",
+          "TIME",
+          "END_OF_DAY",
+          "SIGNAL",
+          "KILL",
+          "BROKER"
+        ],
+        "description": "STOP: stop loss. TARGET: cel zysku. TIME: minął czas trzymania. END_OF_DAY: koniec dnia handlowego. SIGNAL: strategia odwołała sygnał. KILL: wyłącznik awaryjny. BROKER: zamknięcie poza systemem (broker albo ręcznie w terminalu)."
+      },
+      "Figures": {
+        "properties": {
+          "sessions": {
+            "type": "integer",
+            "title": "Sessions",
+            "description": "Liczba sesji w okresie, także tych bez transakcji"
+          },
+          "trades": {
+            "type": "integer",
+            "title": "Trades",
+            "description": "Liczba zamkniętych transakcji; te o nieznanym wyniku (net równe null na liście transakcji) nie wchodzą do żadnej sumy"
+          },
+          "net": {
+            "type": "number",
+            "title": "Net",
+            "description": "Wynik netto, po wszystkich kosztach"
+          },
+          "daily_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Mean",
+            "description": "Średni wynik netto na sesję; sesja bez transakcji liczy się jako zero"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate",
+            "description": "Udział transakcji zyskownych, od 0 do 1"
+          },
+          "profit_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Factor",
+            "description": "Suma zysków podzielona przez sumę strat; powyżej 1 system zarabia. Null, gdy nie było jeszcze straty."
+          },
+          "expectancy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectancy",
+            "description": "Średni wynik netto jednej transakcji"
+          },
+          "expectancy_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectancy R",
+            "description": "Średni wynik transakcji w R; 1 R to kwota ryzykowana na tej transakcji"
+          },
+          "max_drawdown": {
+            "type": "number",
+            "title": "Max Drawdown",
+            "description": "Największy spadek sumy wyników od szczytu, sesja do sesji"
+          },
+          "best_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Day",
+            "description": "Wynik najlepszej sesji"
+          },
+          "worst_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst Day",
+            "description": "Wynik najgorszej sesji"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sessions",
+          "trades",
+          "net",
+          "daily_mean",
+          "win_rate",
+          "profit_factor",
+          "expectancy",
+          "expectancy_r",
+          "max_drawdown",
+          "best_day",
+          "worst_day"
+        ],
+        "title": "Figures",
+        "description": "`desk.performance.Metrics`; null means that the number cannot be known yet."
+      },
+      "FormerStrategy": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "live": {
+            "$ref": "#/components/schemas/Figures"
+          },
+          "last_trade": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Trade",
+            "description": "Ostatnia zamknięta transakcja"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "live",
+          "last_trade"
+        ],
+        "title": "FormerStrategy",
+        "description": "Results of a strategy that the register no longer lists. They count in the totals, so they show."
+      },
+      "Gate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Nazwa warunku w programie"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "description": "Czy warunek jest spełniony"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "description": "Zdanie do pokazania, z liczbami"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "ok",
+          "detail"
+        ],
+        "title": "Gate",
+        "description": "One condition that the whole selection procedure had to meet, fixed before the results."
+      },
+      "Group": {
+        "type": "string",
+        "enum": [
+          "GOLD",
+          "SILVER",
+          "INDICES",
+          "FX"
+        ],
+        "description": "GOLD: złoto. SILVER: srebro. INDICES: indeksy giełdowe. FX: waluty."
+      },
+      "Health": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "description": "Prawda, gdy lista problemów jest pusta"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Problems",
+            "description": "Co nie działa, gotowymi zdaniami"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "ok",
+          "problems"
+        ],
+        "title": "Health"
+      },
+      "IntentState": {
+        "type": "string",
+        "enum": [
+          "PENDING",
+          "SENT",
+          "UNKNOWN",
+          "OPEN",
+          "CLOSING",
+          "CLOSED",
+          "REJECTED",
+          "ABANDONED"
+        ],
+        "description": "PENDING: zapisane, jeszcze niewysłane. SENT: wysłane, bez odpowiedzi. UNKNOWN: los zlecenia nieznany. OPEN: pozycja otwarta. CLOSING: trwa zamykanie. CLOSED: zamknięte i rozliczone. REJECTED: odrzucone przez brokera. ABANDONED: porzucone, niewysłane."
+      },
+      "JournalEntry": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "Numer wpisu w dzienniku"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Time"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "Rodzaj wpisu, na przykład gate, order, trade, error"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "Treść do pokazania"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "time",
+          "kind",
+          "text"
+        ],
+        "title": "JournalEntry"
+      },
+      "JsonValue": {},
+      "Kill": {
+        "properties": {
+          "engaged": {
+            "type": "boolean",
+            "title": "Engaged",
+            "description": "Wyłącznik awaryjny działa: nic nowego nie zostanie otwarte. Zwolnić go można tylko na serwerze poleceniem desk unkill."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Powód zatrzymania; null, gdy wyłącznik nie działa"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since",
+            "description": "Od kiedy; null, gdy wyłącznik nie działa albo zatrzymuje sam plik KILL"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor",
+            "description": "Kto go użył, na przykład panel albo cli"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "engaged",
+          "reason",
+          "since",
+          "actor"
+        ],
+        "title": "Kill"
+      },
+      "KillRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Reason",
+            "description": "Powód zatrzymania; trafi do dziennika. Zbyt długi zostanie skrócony."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "KillRequest"
+      },
+      "Killed": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "kill": {
+            "$ref": "#/components/schemas/Kill"
+          },
+          "journaled": {
+            "type": "boolean",
+            "title": "Journaled",
+            "description": "Czy powód zapisano w dzienniku. Fałsz: baza nie odpowiadała, ale handel i tak zatrzymuje plik KILL."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "kill",
+          "journaled"
+        ],
+        "title": "Killed"
+      },
+      "Lab": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LabReport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ostatni raport z badań; null, gdy go jeszcze nie ma"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "Dlaczego raportu nie da się pokazać; null, gdy wszystko w porządku"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "report",
+          "problem"
+        ],
+        "title": "Lab"
+      },
+      "LabReport": {
+        "properties": {
+          "created": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created",
+            "description": "Kiedy powstał raport (UTC)"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "Odcisk kodu, który zbadano"
+          },
+          "data": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Data",
+            "description": "Odcisk danych każdego rynku"
+          },
+          "trials_counted": {
+            "type": "integer",
+            "title": "Trials Counted",
+            "description": "Ile konfiguracji zbadano; im więcej, tym łatwiej o szczęśliwy przypadek"
+          },
+          "pbo": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pbo",
+            "description": "Szansa, że najlepsza próba jednej połowy danych w drugiej wypada poniżej środka, od 0 do 1"
+          },
+          "trials": {
+            "items": {
+              "$ref": "#/components/schemas/Trial"
+            },
+            "type": "array",
+            "title": "Trials",
+            "description": "Wszystkie zbadane konfiguracje, także odrzucone"
+          },
+          "portfolios": {
+            "items": {
+              "$ref": "#/components/schemas/Portfolio"
+            },
+            "type": "array",
+            "title": "Portfolios",
+            "description": "Połączenia wielu prób według reguły ustalonej z góry"
+          },
+          "curves": {
+            "items": {
+              "$ref": "#/components/schemas/Curve"
+            },
+            "type": "array",
+            "title": "Curves",
+            "description": "Przebieg wyników w czasie"
+          },
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AccountCase"
+            },
+            "type": "array",
+            "title": "Accounts",
+            "description": "Co te same transakcje zrobiłyby z rachunkiem o danej wielkości"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes",
+            "description": "Zastrzeżenia do danych i metody"
+          },
+          "spa": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spa",
+            "description": "Szansa, że najlepsza próba wygląda tak dobrze, choć żadna nie ma przewagi, od 0 do 1"
+          },
+          "winner_loses": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Winner Loses",
+            "description": "Jak często najlepsza próba jednej połowy danych traci w drugiej, od 0 do 1"
+          },
+          "gates": {
+            "items": {
+              "$ref": "#/components/schemas/Gate"
+            },
+            "type": "array",
+            "title": "Gates",
+            "default": [],
+            "description": "Warunki, które musiał spełnić cały sposób wyboru; ustalone, zanim poznano wyniki"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/SideCheck"
+            },
+            "type": "array",
+            "title": "Checks",
+            "default": [],
+            "description": "Te same konfiguracje na rynku odłożonym na bok; tylko do wglądu, nic z tego nie wybrano"
+          },
+          "openings": {
+            "items": {
+              "$ref": "#/components/schemas/Opening"
+            },
+            "type": "array",
+            "title": "Openings",
+            "default": [],
+            "description": "Kiedy zaglądano do okresu odłożonego na koniec; każde spojrzenie osłabia jego dowód"
+          },
+          "quarter": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarter",
+            "description": "Pierwszy dzień kwartału, na który wybrano strategie"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "created",
+          "code",
+          "data",
+          "trials_counted",
+          "pbo",
+          "trials",
+          "portfolios",
+          "curves",
+          "accounts",
+          "notes",
+          "spa",
+          "winner_loses",
+          "gates",
+          "checks",
+          "openings",
+          "quarter"
+        ],
+        "title": "LabReport"
+      },
+      "MarketQuote": {
+        "properties": {
+          "market": {
+            "type": "string",
+            "title": "Market",
+            "description": "Nazwa rynku w systemie"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Group"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rodzaj rynku; null, gdy rynek jest nieznany"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol",
+            "description": "Nazwa instrumentu u brokera"
+          },
+          "bid": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bid",
+            "description": "Cena sprzedaży; null, gdy nie było jeszcze notowania"
+          },
+          "ask": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ask",
+            "description": "Cena kupna; null, gdy nie było jeszcze notowania"
+          },
+          "spread": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spread",
+            "description": "Różnica między kupnem a sprzedażą, w jednostkach ceny"
+          },
+          "usual_spread": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usual Spread",
+            "description": "Zwykły spread o tej porze; null, gdy za mało danych"
+          },
+          "quote_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Time",
+            "description": "Czas notowania (UTC); gdy rynek śpi, bywa stary"
+          },
+          "state": {
+            "type": "string",
+            "title": "State",
+            "description": "Dlaczego nie można teraz handlować; puste, gdy można"
+          },
+          "next_release": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Release",
+            "description": "Najbliższa ważna publikacja danych (UTC)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "market",
+          "group",
+          "symbol",
+          "bid",
+          "ask",
+          "spread",
+          "usual_spread",
+          "quote_time",
+          "state",
+          "next_release"
+        ],
+        "title": "MarketQuote"
+      },
+      "MarketTable": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "Chwila, którą opisują te dane (UTC)"
+          },
+          "age_seconds": {
+            "type": "number",
+            "title": "Age Seconds",
+            "description": "Wiek danych w sekundach"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "description": "Dane są starsze, niż powinny być: pokaż je jako nieaktualne"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/MarketQuote"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "as_of",
+          "age_seconds",
+          "stale",
+          "rows"
+        ],
+        "title": "MarketTable"
+      },
+      "Markets": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "quotes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarketTable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Notowania z programu handlowego; null, gdy jeszcze ich nie podał"
+          },
+          "scan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Scan"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ostatni przegląd rynków; null, gdy żadnego jeszcze nie było"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "quotes",
+          "scan"
+        ],
+        "title": "Markets"
+      },
+      "Mode": {
+        "type": "string",
+        "enum": [
+          "DRY_RUN",
+          "DEMO"
+        ],
+        "description": "DRY_RUN: zlecenia są tylko symulowane. DEMO: zlecenia trafiają na rachunek demo brokera."
+      },
+      "Month": {
+        "properties": {
+          "sessions": {
+            "type": "integer",
+            "title": "Sessions",
+            "description": "Liczba sesji w okresie, także tych bez transakcji"
+          },
+          "trades": {
+            "type": "integer",
+            "title": "Trades",
+            "description": "Liczba zamkniętych transakcji; te o nieznanym wyniku (net równe null na liście transakcji) nie wchodzą do żadnej sumy"
+          },
+          "net": {
+            "type": "number",
+            "title": "Net",
+            "description": "Wynik netto, po wszystkich kosztach"
+          },
+          "daily_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Mean",
+            "description": "Średni wynik netto na sesję; sesja bez transakcji liczy się jako zero"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate",
+            "description": "Udział transakcji zyskownych, od 0 do 1"
+          },
+          "profit_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Factor",
+            "description": "Suma zysków podzielona przez sumę strat; powyżej 1 system zarabia. Null, gdy nie było jeszcze straty."
+          },
+          "expectancy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectancy",
+            "description": "Średni wynik netto jednej transakcji"
+          },
+          "expectancy_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectancy R",
+            "description": "Średni wynik transakcji w R; 1 R to kwota ryzykowana na tej transakcji"
+          },
+          "max_drawdown": {
+            "type": "number",
+            "title": "Max Drawdown",
+            "description": "Największy spadek sumy wyników od szczytu, sesja do sesji"
+          },
+          "best_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Day",
+            "description": "Wynik najlepszej sesji"
+          },
+          "worst_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst Day",
+            "description": "Wynik najgorszej sesji"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "description": "Miesiąc w postaci RRRR-MM"
+          },
+          "start_equity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Equity",
+            "description": "Pierwszy odczyt kapitału w tym miesiącu"
+          },
+          "growth": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Growth",
+            "description": "Wynik netto jako część kapitału z początku miesiąca; 0.02 to 2%"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sessions",
+          "trades",
+          "net",
+          "daily_mean",
+          "win_rate",
+          "profit_factor",
+          "expectancy",
+          "expectancy_r",
+          "max_drawdown",
+          "best_day",
+          "worst_day",
+          "month",
+          "start_equity",
+          "growth"
+        ],
+        "title": "Month"
+      },
+      "Monthly": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/Month"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "Miesiące od najstarszego; ostatni zwykle jeszcze trwa"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "origin",
+          "rows"
+        ],
+        "title": "Monthly"
+      },
+      "Opening": {
+        "properties": {
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Ts",
+            "description": "Kiedy (UTC)"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "Dlaczego"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "Odcisk kodu, który wtedy sprawdzano"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ts",
+          "reason",
+          "code"
+        ],
+        "title": "Opening",
+        "description": "One look at the sealed period. The more there are, the less its result is worth."
+      },
+      "OrderStep": {
+        "properties": {
+          "time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Time"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "close"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action",
+            "description": "Otwarcie albo zamknięcie pozycji"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code",
+            "description": "Kod odpowiedzi brokera"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "Odpowiedź brokera"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price",
+            "description": "Cena realizacji; null, gdy zlecenie nie zostało zrealizowane"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume",
+            "description": "Zrealizowana wielkość w lotach"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "time",
+          "action",
+          "outcome",
+          "code",
+          "message",
+          "price",
+          "volume"
+        ],
+        "title": "OrderStep",
+        "description": "What the broker answered to an order that followed from the decision."
+      },
+      "Origin": {
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/Mode",
+            "description": "Tryb, w którym powstały te wyniki"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source",
+            "description": "Rachunek, którego dotyczą te wyniki"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency",
+            "description": "Waluta kwot; null, gdy jeszcze nieznana"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "source",
+          "currency"
+        ],
+        "title": "Origin",
+        "description": "Whose money the numbers are. It goes with every result and has to be shown with it."
+      },
+      "Outcome": {
+        "type": "string",
+        "enum": [
+          "FILLED",
+          "PARTIAL",
+          "REJECTED",
+          "UNKNOWN"
+        ],
+        "description": "FILLED: zrealizowane. PARTIAL: zrealizowane częściowo. REJECTED: odrzucone. UNKNOWN: broker nie potwierdził, czy zlecenie istnieje; system to wyjaśnia i niczego nie ponawia."
+      },
+      "Overview": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin"
+          },
+          "kill": {
+            "$ref": "#/components/schemas/Kill"
+          },
+          "gate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TradeGate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bramka zleceń; null, gdy program handlowy jeszcze jej nie podał"
+          },
+          "account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Account"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stan rachunku; null, gdy jeszcze nieznany"
+          },
+          "risk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Risk"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Limity ryzyka i ich wykorzystanie; null, gdy jeszcze nieznane"
+          },
+          "terminal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Terminal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stan MetaTradera; null, gdy jeszcze nieznany"
+          },
+          "processes": {
+            "items": {
+              "$ref": "#/components/schemas/Process"
+            },
+            "type": "array",
+            "title": "Processes"
+          },
+          "today": {
+            "$ref": "#/components/schemas/Today"
+          },
+          "last_20": {
+            "$ref": "#/components/schemas/Figures",
+            "description": "Ostatnie 20 zakończonych sesji; trwająca sesja jest w today"
+          },
+          "last_60": {
+            "$ref": "#/components/schemas/Figures",
+            "description": "Ostatnie 60 zakończonych sesji"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Figures",
+            "description": "Wszystkie zakończone sesje od uruchomienia systemu"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Problems",
+            "description": "Co nie działa, gotowymi zdaniami; pusta lista, gdy wszystkie procesy żyją, dane są świeże, a rachunek brokera jest rachunkiem demo"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "origin",
+          "kill",
+          "gate",
+          "account",
+          "risk",
+          "terminal",
+          "processes",
+          "today",
+          "last_20",
+          "last_60",
+          "total",
+          "problems"
+        ],
+        "title": "Overview"
+      },
+      "Portfolio": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Nazwa do pokazania"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "Według jakiej reguły powstało"
+          },
+          "research": {
+            "$ref": "#/components/schemas/Score",
+            "description": "Wynik okresu badawczego, czyli danych, na których szukano strategii"
+          },
+          "holdout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Score"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Wynik okresu odłożonego na koniec; null, dopóki go nie otwarto"
+          },
+          "probability": {
+            "type": "number",
+            "title": "Probability",
+            "description": "Szansa, że prawdziwy wynik jest dodatni, od 0 do 1 (okres badawczy)"
+          },
+          "low": {
+            "type": "number",
+            "title": "Low",
+            "description": "Dolna granica średniego wyniku dziennego w R (przedział ufności 95%)"
+          },
+          "high": {
+            "type": "number",
+            "title": "High",
+            "description": "Górna granica średniego wyniku dziennego w R (przedział ufności 95%)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "research",
+          "holdout",
+          "probability",
+          "low",
+          "high"
+        ],
+        "title": "Portfolio",
+        "description": "A combination of trials, chosen by a rule fixed in advance."
+      },
+      "Position": {
+        "properties": {
+          "intent_id": {
+            "type": "string",
+            "title": "Intent Id",
+            "description": "Identyfikator transakcji, ten sam co w decyzjach i historii"
+          },
+          "strategy_id": {
+            "type": "string",
+            "title": "Strategy Id",
+            "description": "Strategia; to samo co id w /api/strategies"
+          },
+          "market": {
+            "type": "string",
+            "title": "Market",
+            "description": "Nazwa rynku w systemie, na przykład XAUUSD"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol",
+            "description": "Nazwa instrumentu u brokera"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "volume": {
+            "type": "number",
+            "title": "Volume",
+            "description": "Wielkość w lotach"
+          },
+          "entry": {
+            "type": "number",
+            "title": "Entry",
+            "description": "Cena otwarcia"
+          },
+          "sl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sl",
+            "description": "Stop loss u brokera; null, gdy go nie ma"
+          },
+          "tp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tp",
+            "description": "Cel zysku u brokera; null, gdy strategia go nie używa"
+          },
+          "price": {
+            "type": "number",
+            "title": "Price",
+            "description": "Cena, po której pozycję można teraz zamknąć"
+          },
+          "profit": {
+            "type": "number",
+            "title": "Profit",
+            "description": "Bieżący wynik"
+          },
+          "r": {
+            "type": "number",
+            "title": "R",
+            "description": "Bieżący wynik w R; 1 R to kwota ryzykowana na tej transakcji"
+          },
+          "risk": {
+            "type": "number",
+            "title": "Risk",
+            "description": "Strata, gdy zadziała stop"
+          },
+          "opened": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened"
+          },
+          "hold_until": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Hold Until",
+            "description": "Najpóźniejsza pora zamknięcia (UTC)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "intent_id",
+          "strategy_id",
+          "market",
+          "symbol",
+          "side",
+          "volume",
+          "entry",
+          "sl",
+          "tp",
+          "price",
+          "profit",
+          "r",
+          "risk",
+          "opened",
+          "hold_until"
+        ],
+        "title": "Position"
+      },
+      "PositionTable": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "Chwila, którą opisują te dane (UTC)"
+          },
+          "age_seconds": {
+            "type": "number",
+            "title": "Age Seconds",
+            "description": "Wiek danych w sekundach"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "description": "Dane są starsze, niż powinny być: pokaż je jako nieaktualne"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/Position"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "as_of",
+          "age_seconds",
+          "stale",
+          "rows"
+        ],
+        "title": "PositionTable"
+      },
+      "Positions": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositionTable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Otwarte pozycje; null, gdy program handlowy jeszcze ich nie podał, czyli nie wiadomo, czy jakieś są"
+          },
+          "unsettled": {
+            "items": {
+              "$ref": "#/components/schemas/Unsettled"
+            },
+            "type": "array",
+            "title": "Unsettled",
+            "description": "Zlecenia w drodze z obu trybów, od najnowszych. UNKNOWN wstrzymuje otwieranie pozycji."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "origin",
+          "table",
+          "unsettled"
+        ],
+        "title": "Positions"
+      },
+      "Problem": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "description": "Komunikat do pokazania użytkownikowi"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "error"
+        ],
+        "title": "Problem",
+        "description": "Body of every answer that is not a success."
+      },
+      "Process": {
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/ProcessName"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Nazwa procesu do pokazania"
+          },
+          "alive": {
+            "type": "boolean",
+            "title": "Alive",
+            "description": "Proces daje znaki życia, według prawdziwego zegara także przy odtwarzaniu historii; fałsz również wtedy, gdy nigdy się nie zgłosił"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ostatni zgłoszony stan; null, gdy nigdy się nie zgłosił"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "description": "Szczegóły podane przez proces, często puste"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of",
+            "description": "Ostatni znak życia (UTC)"
+          },
+          "age_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Seconds",
+            "description": "Ile sekund minęło od ostatniego znaku życia"
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pid",
+            "description": "Numer procesu w systemie"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "label",
+          "alive",
+          "status",
+          "detail",
+          "as_of",
+          "age_seconds",
+          "pid"
+        ],
+        "title": "Process"
+      },
+      "ProcessName": {
+        "type": "string",
+        "enum": [
+          "trader",
+          "collector",
+          "agents",
+          "api",
+          "supervisor"
+        ]
+      },
+      "ProcessStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "busy",
+          "degraded",
+          "error"
+        ],
+        "description": "ok: pracuje. busy: czeka na odpowiedź z zewnątrz. degraded: działa, ale bez części funkcji. error: zgłasza błąd."
+      },
+      "Proposal": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "Numer do polecenia desk proposals"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Time"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Kto zaproponował"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "Rodzaj propozycji"
+          },
+          "hypothesis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiHypothesis"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Treść, gdy kind to hypothesis; null, gdy zapis ma inną postać"
+          },
+          "payload": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Payload",
+            "description": "Cały zapis propozycji"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProposalStatus"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At",
+            "description": "Kiedy zapadła decyzja (UTC); null, gdy jeszcze nie"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By",
+            "description": "Kto zdecydował; null, gdy decyzji jeszcze nie ma"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "description": "Uzasadnienie decyzji"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "time",
+          "source",
+          "kind",
+          "hypothesis",
+          "payload",
+          "status",
+          "decided_at",
+          "decided_by",
+          "note"
+        ],
+        "title": "Proposal",
+        "description": "An idea of an agent. It changes nothing until a person accepts it on the server."
+      },
+      "ProposalStatus": {
+        "type": "string",
+        "enum": [
+          "NEW",
+          "ACCEPTED",
+          "REJECTED"
+        ],
+        "description": "NEW: czeka na decyzję człowieka. ACCEPTED: przyjęta. REJECTED: odrzucona."
+      },
+      "Regime": {
+        "type": "string",
+        "enum": [
+          "MIXED",
+          "RANGING",
+          "TREND_UP",
+          "TREND_DOWN",
+          "HIGH_VOLATILITY",
+          "LOW_VOLATILITY"
+        ],
+        "description": "MIXED: bez wyraźnego kierunku. RANGING: ruch w bok. TREND_UP: trend w górę. TREND_DOWN: trend w dół. HIGH_VOLATILITY: dużo większe wahania niż zwykle. LOW_VOLATILITY: dużo mniejsze wahania niż zwykle."
+      },
+      "Risk": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "Chwila, którą opisują te dane (UTC)"
+          },
+          "age_seconds": {
+            "type": "number",
+            "title": "Age Seconds",
+            "description": "Wiek danych w sekundach"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "description": "Dane są starsze, niż powinny być: pokaż je jako nieaktualne"
+          },
+          "halted": {
+            "type": "string",
+            "title": "Halted",
+            "description": "Powód zatrzymania, które może zdjąć tylko człowiek; pusty, gdy go nie ma"
+          },
+          "per_trade": {
+            "type": "number",
+            "title": "Per Trade",
+            "description": "Najwięcej, ile wolno zaryzykować na jednej transakcji"
+          },
+          "open_risk": {
+            "type": "number",
+            "title": "Open Risk",
+            "description": "Łączne ryzyko otwartych pozycji: strata, gdy zadziałają stopy"
+          },
+          "open_limit": {
+            "type": "number",
+            "title": "Open Limit",
+            "description": "Limit łącznego ryzyka otwartych pozycji"
+          },
+          "day_start": {
+            "type": "number",
+            "title": "Day Start",
+            "description": "Kapitał na początku dnia handlowego"
+          },
+          "day_worst": {
+            "type": "number",
+            "title": "Day Worst",
+            "description": "Strata dnia, gdyby zadziałały wszystkie stopy; ujemna, gdy dzień i tak będzie na plusie"
+          },
+          "day_limit": {
+            "type": "number",
+            "title": "Day Limit",
+            "description": "Dzienny limit straty"
+          },
+          "peak": {
+            "type": "number",
+            "title": "Peak",
+            "description": "Najwyższy kapitał w historii rachunku"
+          },
+          "drawdown_worst": {
+            "type": "number",
+            "title": "Drawdown Worst",
+            "description": "Obsunięcie od szczytu, gdyby zadziałały wszystkie stopy"
+          },
+          "drawdown_limit": {
+            "type": "number",
+            "title": "Drawdown Limit",
+            "description": "Limit obsunięcia; po przekroczeniu decyduje człowiek"
+          },
+          "trades_today": {
+            "type": "integer",
+            "title": "Trades Today",
+            "description": "Transakcje otwarte dzisiaj"
+          },
+          "trades_limit": {
+            "type": "integer",
+            "title": "Trades Limit",
+            "description": "Najwięcej transakcji w ciągu dnia"
+          },
+          "positions": {
+            "type": "integer",
+            "title": "Positions",
+            "description": "Otwarte pozycje"
+          },
+          "positions_limit": {
+            "type": "integer",
+            "title": "Positions Limit",
+            "description": "Najwięcej pozycji otwartych jednocześnie"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "as_of",
+          "age_seconds",
+          "stale",
+          "halted",
+          "per_trade",
+          "open_risk",
+          "open_limit",
+          "day_start",
+          "day_worst",
+          "day_limit",
+          "peak",
+          "drawdown_worst",
+          "drawdown_limit",
+          "trades_today",
+          "trades_limit",
+          "positions",
+          "positions_limit"
+        ],
+        "title": "Risk",
+        "description": "Every limit in money next to its use, for the worst case: all stops are hit."
+      },
+      "Scan": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "Chwila, którą opisują te dane (UTC)"
+          },
+          "age_seconds": {
+            "type": "number",
+            "title": "Age Seconds",
+            "description": "Wiek danych w sekundach"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "description": "Dane są starsze, niż powinny być: pokaż je jako nieaktualne"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ScanRow"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "Najpierw rynki, które się nadają, od najwyższej oceny"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "as_of",
+          "age_seconds",
+          "stale",
+          "rows"
+        ],
+        "title": "Scan"
+      },
+      "ScanMetrics": {
+        "properties": {
+          "days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days",
+            "description": "Ile dni handlowych historii zna system"
+          },
+          "spread": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spread",
+            "description": "Spread z ostatnich minut, w jednostkach ceny"
+          },
+          "usual_spread": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usual Spread",
+            "description": "Zwykły spread o tej godzinie, w jednostkach ceny"
+          },
+          "spread_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spread Ratio",
+            "description": "Ile razy obecny spread jest większy od zwykłego"
+          },
+          "cost_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost R",
+            "description": "Koszt wejścia i wyjścia (spread i prowizja) w R; system dopuszcza najwyżej 0,10 R"
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop",
+            "description": "Typowy stop loss: 0,4 średniego dziennego zakresu, w jednostkach ceny"
+          },
+          "range_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Range Pct",
+            "description": "Średni dzienny zakres w procentach ceny"
+          },
+          "range_rank": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Range Rank",
+            "description": "Zmienność na tle ostatnich 250 dni tego rynku, od 0 (najspokojniej) do 1 (najżywiej)"
+          },
+          "regime": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Regime"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "min_risk": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Risk",
+            "description": "Ile ryzykuje najmniejsza możliwa pozycja z takim stopem, w walucie rachunku"
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget",
+            "description": "Ile wolno zaryzykować w jednej transakcji, w walucie rachunku"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "days",
+          "spread",
+          "usual_spread",
+          "spread_ratio",
+          "cost_r",
+          "stop",
+          "range_pct",
+          "range_rank",
+          "regime",
+          "min_risk",
+          "budget"
+        ],
+        "title": "ScanMetrics",
+        "description": "What the scanner measured. A value that could not be measured is null."
+      },
+      "ScanRow": {
+        "properties": {
+          "market": {
+            "type": "string",
+            "title": "Market",
+            "description": "Nazwa rynku w systemie"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol",
+            "description": "Nazwa instrumentu u brokera"
+          },
+          "eligible": {
+            "type": "boolean",
+            "title": "Eligible",
+            "description": "Czy rynek nadaje się teraz do handlu"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score",
+            "description": "Ocena od 0 do 100: w 60% taniość, w 40% zmienność; to nie jest prognoza"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons",
+            "description": "Dlaczego rynek się nie nadaje; pusta lista, gdy się nadaje"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/ScanMetrics"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "market",
+          "symbol",
+          "eligible",
+          "score",
+          "reasons",
+          "metrics"
+        ],
+        "title": "ScanRow"
+      },
+      "Score": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date",
+            "title": "Start",
+            "description": "Pierwszy dzień okresu"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "title": "End",
+            "description": "Ostatni dzień okresu"
+          },
+          "trades": {
+            "type": "integer",
+            "title": "Trades",
+            "description": "Liczba transakcji"
+          },
+          "mean_r": {
+            "type": "number",
+            "title": "Mean R",
+            "description": "Średni wynik transakcji w R, po wszystkich kosztach"
+          },
+          "cost_r": {
+            "type": "number",
+            "title": "Cost R",
+            "description": "Średni koszt transakcji w R: spread, poślizg i prowizja"
+          },
+          "sharpe": {
+            "type": "number",
+            "title": "Sharpe",
+            "description": "Roczny współczynnik Sharpe'a z wyników dziennych, razem z dniami bez transakcji"
+          },
+          "t": {
+            "type": "number",
+            "title": "T",
+            "description": "Średni wynik dzienny podzielony przez jego niepewność; poniżej 2 to może być przypadek"
+          },
+          "profit_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Factor",
+            "description": "Suma zysków podzielona przez sumę strat; null, gdy nie było straty"
+          },
+          "win_rate": {
+            "type": "number",
+            "title": "Win Rate",
+            "description": "Udział transakcji zyskownych, od 0 do 1"
+          },
+          "max_drawdown_r": {
+            "type": "number",
+            "title": "Max Drawdown R",
+            "description": "Największy spadek sumy wyników od szczytu, w R"
+          },
+          "positive_years": {
+            "type": "number",
+            "title": "Positive Years",
+            "description": "Udział lat zakończonych na plusie, od 0 do 1"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "trades",
+          "mean_r",
+          "cost_r",
+          "sharpe",
+          "t",
+          "profit_factor",
+          "win_rate",
+          "max_drawdown_r",
+          "positive_years"
+        ],
+        "title": "Score",
+        "description": "Results of one period."
+      },
+      "Severity": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "critical"
+        ],
+        "description": "warning: do wiadomości w panelu. critical: wymaga reakcji, idzie też na telefon."
+      },
+      "Side": {
+        "type": "integer",
+        "enum": [
+          1,
+          -1
+        ],
+        "description": "1: kupno (long). -1: sprzedaż (short)."
+      },
+      "SideCheck": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Identyfikator, ten sam co w rejestrze strategii"
+          },
+          "family": {
+            "type": "string",
+            "title": "Family",
+            "description": "Rodzina strategii, czyli jej zasada działania"
+          },
+          "params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Params",
+            "description": "Parametry"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols",
+            "description": "Rynki, na których ją zbadano"
+          },
+          "research": {
+            "$ref": "#/components/schemas/Score",
+            "description": "Wynik okresu badawczego, czyli danych, na których szukano strategii"
+          },
+          "holdout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Score"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Wynik okresu odłożonego na koniec; null, dopóki go nie otwarto"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "family",
+          "params",
+          "symbols",
+          "research",
+          "holdout"
+        ],
+        "title": "SideCheck",
+        "description": "The same configuration on a market kept aside. For information: nothing is chosen from it."
+      },
+      "Source": {
+        "type": "string",
+        "enum": [
+          "mt5",
+          "paper",
+          "replay"
+        ],
+        "description": "mt5: rachunek demo u brokera. paper: rachunek symulowany na bieżących notowaniach. replay: odtwarzanie historii. Tylko mt5 wolno pokazać jako rachunek brokera."
+      },
+      "Strategies": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin"
+          },
+          "experiments": {
+            "type": "boolean",
+            "title": "Experiments",
+            "description": "Czy strategie o statusie EXPERIMENT mogą handlować na rachunku demo; w trybie DRY_RUN mogą zawsze"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/Strategy"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "former": {
+            "items": {
+              "$ref": "#/components/schemas/FormerStrategy"
+            },
+            "type": "array",
+            "title": "Former",
+            "description": "Strategie spoza rejestru, które mają wyniki w tym trybie, a także pozycje znalezione u brokera, których system nie otwierał; zwykle pusta lista"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "origin",
+          "experiments",
+          "rows",
+          "former"
+        ],
+        "title": "Strategies"
+      },
+      "Strategy": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Nazwa, pod którą strategia występuje w transakcjach i w raporcie z badań"
+          },
+          "family": {
+            "type": "string",
+            "title": "Family",
+            "description": "Rodzina strategii, czyli jej zasada działania"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "Wersja tej zasady"
+          },
+          "params": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Params",
+            "description": "Parametry"
+          },
+          "fingerprint": {
+            "type": "string",
+            "title": "Fingerprint",
+            "description": "Odcisk kodu, który zbadano"
+          },
+          "current": {
+            "type": "boolean",
+            "title": "Current",
+            "description": "Czy program ma nadal dokładnie ten kod, który zbadano; wynik badania dotyczy tylko jego"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols",
+            "description": "Rynki, na których strategia może handlować"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StrategyStatus"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "Dlaczego ma taki status"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "REJECTED",
+                  "EXPERIMENT",
+                  "APPROVED"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict",
+            "description": "Na co pozwoliło badanie; do tego statusu strategia wraca po wstrzymaniu. Null, gdy rejestr tego nie mówi."
+          },
+          "updated": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated",
+            "description": "Ostatnia zmiana statusu (UTC)"
+          },
+          "live": {
+            "$ref": "#/components/schemas/Figures",
+            "description": "Wyniki w tym systemie, od początku do teraz"
+          },
+          "last_trade": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Trade",
+            "description": "Ostatnia zamknięta transakcja; null, gdy nie było żadnej"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "family",
+          "version",
+          "params",
+          "fingerprint",
+          "current",
+          "symbols",
+          "status",
+          "reason",
+          "verdict",
+          "updated",
+          "live",
+          "last_trade"
+        ],
+        "title": "Strategy"
+      },
+      "StrategyStatus": {
+        "type": "string",
+        "enum": [
+          "RESEARCH",
+          "EXPERIMENT",
+          "APPROVED",
+          "SUSPENDED",
+          "RETIRED"
+        ],
+        "description": "RESEARCH: tylko w badaniach. EXPERIMENT: bez dowodu skuteczności, handluje na próbę. APPROVED: przeszła wszystkie testy. SUSPENDED: wstrzymana. RETIRED: wycofana."
+      },
+      "Terminal": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "Chwila, którą opisują te dane (UTC)"
+          },
+          "age_seconds": {
+            "type": "number",
+            "title": "Age Seconds",
+            "description": "Wiek danych w sekundach"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "description": "Dane są starsze, niż powinny być: pokaż je jako nieaktualne"
+          },
+          "connected": {
+            "type": "boolean",
+            "title": "Connected",
+            "description": "MetaTrader ma połączenie z serwerem brokera"
+          },
+          "trade_allowed": {
+            "type": "boolean",
+            "title": "Trade Allowed",
+            "description": "W MetaTraderze włączony jest handel automatyczny"
+          },
+          "build": {
+            "type": "integer",
+            "title": "Build",
+            "description": "Numer wersji MetaTradera"
+          },
+          "ping_ms": {
+            "type": "number",
+            "title": "Ping Ms",
+            "description": "Czas odpowiedzi serwera brokera w milisekundach"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "as_of",
+          "age_seconds",
+          "stale",
+          "connected",
+          "trade_allowed",
+          "build",
+          "ping_ms"
+        ],
+        "title": "Terminal"
+      },
+      "Today": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day",
+            "description": "Dzień handlowy; zaczyna się poprzedniego dnia o 17:00 w Nowym Jorku"
+          },
+          "session": {
+            "type": "boolean",
+            "title": "Session",
+            "description": "Czy to dzień sesyjny, a nie weekend albo święto"
+          },
+          "market_open": {
+            "type": "boolean",
+            "title": "Market Open",
+            "description": "Czy rynek złota jest teraz otwarty według zwykłych godzin"
+          },
+          "flat_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flat By",
+            "description": "O tej porze (UTC) system ma już zamknięte wszystkie pozycje; null poza dniem sesyjnym"
+          },
+          "net": {
+            "type": "number",
+            "title": "Net",
+            "description": "Wynik netto transakcji zamkniętych dzisiaj"
+          },
+          "trades": {
+            "type": "integer",
+            "title": "Trades",
+            "description": "Liczba transakcji zamkniętych dzisiaj"
+          },
+          "open_profit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Profit",
+            "description": "Bieżący wynik otwartych pozycji; null, gdy program handlowy go nie podał albo podał zbyt dawno"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "day",
+          "session",
+          "market_open",
+          "flat_by",
+          "net",
+          "trades",
+          "open_profit"
+        ],
+        "title": "Today"
+      },
+      "Trade": {
+        "properties": {
+          "intent_id": {
+            "type": "string",
+            "title": "Intent Id",
+            "description": "Identyfikator transakcji"
+          },
+          "strategy_id": {
+            "type": "string",
+            "title": "Strategy Id",
+            "description": "Strategia; to samo co id w /api/strategies"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market",
+            "description": "Nazwa rynku w systemie; null, gdy nierozpoznana"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol",
+            "description": "Nazwa instrumentu u brokera"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "volume": {
+            "type": "number",
+            "title": "Volume",
+            "description": "Wielkość w lotach"
+          },
+          "opened": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opened",
+            "description": "Czas otwarcia (UTC)"
+          },
+          "closed": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Closed",
+            "description": "Czas zamknięcia (UTC)"
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry",
+            "description": "Cena otwarcia"
+          },
+          "exit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit",
+            "description": "Cena zamknięcia"
+          },
+          "sl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sl",
+            "description": "Stop loss"
+          },
+          "tp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tp",
+            "description": "Cel zysku; null, gdy strategia go nie używa"
+          },
+          "exit_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExitReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Powód zamknięcia; null, gdy nieznany"
+          },
+          "risk": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk",
+            "description": "Kwota ryzykowana na tej transakcji, czyli 1 R; null, gdy nieznana"
+          },
+          "slippage": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slippage",
+            "description": "Poślizg otwarcia w jednostkach ceny; dodatni: cena gorsza niż w chwili decyzji"
+          },
+          "gross": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross",
+            "description": "Wynik przed prowizją, swapem i opłatami"
+          },
+          "costs": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costs",
+            "description": "Prowizja, swap i opłaty; ujemne, gdy zapłacone"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net",
+            "description": "Wynik netto"
+          },
+          "r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "R",
+            "description": "Wynik netto w R; null, gdy ryzyko jest nieznane"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "intent_id",
+          "strategy_id",
+          "market",
+          "symbol",
+          "side",
+          "volume",
+          "opened",
+          "closed",
+          "entry",
+          "exit",
+          "sl",
+          "tp",
+          "exit_reason",
+          "risk",
+          "slippage",
+          "gross",
+          "costs",
+          "net",
+          "r"
+        ],
+        "title": "Trade"
+      },
+      "TradeGate": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "Chwila, którą opisują te dane (UTC)"
+          },
+          "age_seconds": {
+            "type": "number",
+            "title": "Age Seconds",
+            "description": "Wiek danych w sekundach"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "description": "Dane są starsze, niż powinny być: pokaż je jako nieaktualne"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/Mode",
+            "description": "Tryb, w którym program handlowy naprawdę teraz pracuje"
+          },
+          "open": {
+            "type": "boolean",
+            "title": "Open",
+            "description": "Czy nowe pozycje są w tej chwili dozwolone"
+          },
+          "blocked_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Blocked By",
+            "description": "Powody blokady; pusta lista, gdy bramka jest otwarta"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "as_of",
+          "age_seconds",
+          "stale",
+          "mode",
+          "open",
+          "blocked_by"
+        ],
+        "title": "TradeGate",
+        "description": "Conditions that hold for every order, whatever the signal."
+      },
+      "Trades": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/Trade"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "Zamknięte transakcje, od najnowszej"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next",
+            "description": "Wartość before dla starszej strony; null, gdy to już wszystkie"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "origin",
+          "rows",
+          "next"
+        ],
+        "title": "Trades"
+      },
+      "Trial": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Identyfikator, ten sam co w rejestrze strategii"
+          },
+          "family": {
+            "type": "string",
+            "title": "Family",
+            "description": "Rodzina strategii, czyli jej zasada działania"
+          },
+          "params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Params",
+            "description": "Parametry"
+          },
+          "group": {
+            "type": "string",
+            "title": "Group",
+            "description": "Grupa rynków, które oceniano razem"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols",
+            "description": "Rynki, na których ją zbadano"
+          },
+          "research": {
+            "$ref": "#/components/schemas/Score",
+            "description": "Wynik okresu badawczego, czyli danych, na których szukano strategii"
+          },
+          "stressed_mean_r": {
+            "type": "number",
+            "title": "Stressed Mean R",
+            "description": "Średni wynik transakcji w R, gdyby spread i poślizg były o połowę większe"
+          },
+          "deflated": {
+            "type": "number",
+            "title": "Deflated",
+            "description": "Szansa na prawdziwą przewagę po poprawce na liczbę prób, od 0 do 1"
+          },
+          "holdout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Score"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Wynik okresu odłożonego na koniec; null, dopóki go nie otwarto"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "REJECTED",
+              "EXPERIMENT",
+              "APPROVED"
+            ],
+            "title": "Verdict",
+            "description": "REJECTED: odrzucona. EXPERIMENT: może handlować na próbę. APPROVED: przeszła testy."
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons",
+            "description": "Dlaczego taki werdykt"
+          },
+          "adjusted_p": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adjusted P",
+            "description": "Szansa na tak dobry wynik bez przewagi, po poprawce na pozostałe próby, od 0 do 1"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "family",
+          "params",
+          "group",
+          "symbols",
+          "research",
+          "stressed_mean_r",
+          "deflated",
+          "holdout",
+          "verdict",
+          "reasons",
+          "adjusted_p"
+        ],
+        "title": "Trial",
+        "description": "One configuration on one group of markets: the unit that counts in the correction for luck."
+      },
+      "Unsettled": {
+        "properties": {
+          "intent_id": {
+            "type": "string",
+            "title": "Intent Id",
+            "description": "Identyfikator transakcji"
+          },
+          "strategy_id": {
+            "type": "string",
+            "title": "Strategy Id",
+            "description": "Strategia; to samo co id w /api/strategies"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market",
+            "description": "Nazwa rynku w systemie; null, gdy nierozpoznana"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol",
+            "description": "Nazwa instrumentu u brokera"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "volume": {
+            "type": "number",
+            "title": "Volume",
+            "description": "Wielkość w lotach"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/Mode",
+            "description": "Tryb, w którym powstało zlecenie; bywa inny niż obecny"
+          },
+          "state": {
+            "$ref": "#/components/schemas/IntentState"
+          },
+          "updated": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated",
+            "description": "Ostatnia zmiana stanu (UTC)"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message",
+            "description": "Ostatnia odpowiedź brokera"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "intent_id",
+          "strategy_id",
+          "market",
+          "symbol",
+          "side",
+          "volume",
+          "mode",
+          "state",
+          "updated",
+          "message"
+        ],
+        "title": "Unsettled",
+        "description": "An order on its way: not a position yet, or not closed yet."
+      },
+      "Weight": {
+        "type": "string",
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "description": "low: drobiazg. medium: coś stale kosztuje pieniądze albo transakcje. high: zlecenia, pozycje albo zapisy mogą być błędne, warto sprawdzić dzisiaj."
+      }
+    }
+  }
+}

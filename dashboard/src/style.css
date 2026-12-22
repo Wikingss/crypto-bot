@@ -1,0 +1,1044 @@
+/* One surface, thin lines, no decoration. Red is kept for what needs a person: a loss is orange and has
+   a minus, because losing trades are a normal part of trading. */
+
+:root {
+  color-scheme: light dark;
+  --page: #ffffff;
+  --panel: #f7f7f6;
+  --ink: #191919;
+  --ink-2: #5e5e5e;
+  --line: #e7e7e7;
+  --edge: #c2c2c2;
+  --gain: #257de0;
+  --loss: #f47230;
+  --gain-ink: #1757ac;
+  --loss-ink: #b4460f;
+  --good: #1a7f2e;
+  --warn: #7a5200;
+  --warn-fill: #fdf0cf;
+  --bad: #c42b2c;
+  --bad-fill: #c42b2c;
+  --on-bad: #ffffff;
+  --average: #8c8c8c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #191919;
+    --panel: #222222;
+    --ink: #efefef;
+    --ink-2: #a3a3a3;
+    --line: #303030;
+    --edge: #4d4d4d;
+    --gain: #338ced;
+    --loss: #e76624;
+    --gain-ink: #84b9f3;
+    --loss-ink: #f39b6b;
+    --good: #53c556;
+    --warn: #fbb315;
+    --warn-fill: #3a2f12;
+    --bad: #f07f80;
+    --bad-fill: #b92a2b;
+    --on-bad: #ffffff;
+    --average: #7d7d7d;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* a jump to a place on the page must not end under the fixed top */
+  scroll-padding-top: 6rem;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* columns are as wide as their longest word; only running text may be broken anywhere */
+th,
+td {
+  overflow-wrap: break-word;
+}
+
+td .note,
+td .clamp {
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2,
+h3,
+p,
+dl,
+dd,
+ul,
+figure,
+blockquote {
+  margin: 0;
+  padding: 0;
+}
+
+h1 {
+  font-size: 1.35rem;
+  line-height: 1.25;
+}
+
+h2 {
+  font-size: 1rem;
+  line-height: 1.3;
+}
+
+h3 {
+  font-size: 0.9rem;
+  margin: 1rem 0 0.25rem;
+}
+
+ul {
+  list-style: none;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.2em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--gain);
+  outline-offset: 2px;
+}
+
+.note {
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+}
+
+.num,
+.figure {
+  white-space: nowrap;
+}
+
+.gain {
+  color: var(--gain-ink);
+}
+
+.loss {
+  color: var(--loss-ink);
+}
+
+/* a command that breaks at a hyphen would be typed with a space there, so it moves to the next line whole */
+code {
+  display: inline-block;
+  font: 0.9em ui-monospace, "Cascadia Mono", Consolas, monospace;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 0.05em 0.3em;
+  border-radius: 3px;
+}
+
+pre {
+  margin: 0.5rem 0 0;
+  padding: 0.6rem;
+  max-height: 24rem;
+  overflow: auto;
+  background: var(--page);
+  border: 1px solid var(--line);
+  font: 0.75rem/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  white-space: pre-wrap;
+}
+
+/* -- buttons -- */
+
+button {
+  font: inherit;
+  color: inherit;
+  min-height: 2.5rem;
+  padding: 0.4rem 0.9rem;
+  background: var(--page);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.stop {
+  color: var(--bad);
+  border-color: currentColor;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.danger {
+  background: var(--bad-fill);
+  border-color: var(--bad-fill);
+  color: var(--on-bad);
+  font-weight: 600;
+}
+
+/* -- states: always a shape and a word, the colour only repeats them -- */
+
+.mark {
+  flex: none;
+  vertical-align: -0.17em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mark.good {
+  color: var(--good);
+}
+
+.mark.idle {
+  color: var(--ink-2);
+}
+
+.mark.warn {
+  color: var(--warn);
+}
+
+.mark.bad {
+  color: var(--bad);
+}
+
+.tag {
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  column-gap: 0.3rem;
+  align-items: baseline;
+}
+
+.tag .mark {
+  align-self: start;
+  margin-top: 0.18em;
+}
+
+.tag > .note {
+  grid-column: 2;
+}
+
+.warning,
+.failure {
+  margin-block: 0.6rem;
+  padding: 0.6rem 0.75rem;
+  background: var(--warn-fill);
+  border-left: 3px solid var(--warn);
+}
+
+.empty {
+  color: var(--ink-2);
+  padding: 0.25rem 0 0.5rem;
+}
+
+/* old numbers stay readable, but nobody can take them for new ones */
+.old,
+.lost > :not(.state):not(h1) {
+  filter: grayscale(1);
+  opacity: 0.5;
+}
+
+.lost .old {
+  opacity: 1;
+}
+
+/* -- the frame -- */
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--page);
+  border-bottom: 1px solid var(--line);
+}
+
+.banner,
+nav,
+main,
+footer {
+  max-width: 72rem;
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+
+.banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  padding-block: 0.4rem 0.1rem;
+  font-size: 0.8125rem;
+}
+
+.banner strong {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.account > span {
+  margin-left: 0.6rem;
+}
+
+.pulse {
+  text-decoration: none;
+  text-align: right;
+}
+
+.pulse .mark {
+  margin-right: 0.3rem;
+}
+
+.top.bad {
+  background: var(--bad-fill);
+  color: var(--on-bad);
+}
+
+.top.bad .mark {
+  color: inherit;
+}
+
+.top.warn .pulse {
+  font-weight: 600;
+}
+
+nav {
+  display: flex;
+  gap: 1.4rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+nav a {
+  padding: 0.5rem 0;
+  text-decoration: none;
+  border-bottom: 3px solid transparent;
+  white-space: nowrap;
+}
+
+nav a[aria-current] {
+  font-weight: 600;
+  border-color: currentColor;
+}
+
+main {
+  padding-block: 1rem 2rem;
+}
+
+.lead {
+  margin-top: 0.35rem;
+  color: var(--ink-2);
+  max-width: 46rem;
+}
+
+section {
+  margin-top: 1.75rem;
+}
+
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  padding-bottom: 0.3rem;
+  margin-bottom: 0.4rem;
+  border-bottom: 1px solid var(--edge);
+}
+
+.aside {
+  font-size: 0.8125rem;
+  text-align: right;
+}
+
+.origin {
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+  margin-bottom: 0.4rem;
+}
+
+footer {
+  display: grid;
+  gap: 0.6rem;
+  padding-block: 1rem 2.5rem;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+}
+
+footer b {
+  color: var(--ink);
+}
+
+/* -- the first page -- */
+
+.state {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.2rem 0.6rem;
+  align-items: start;
+}
+
+.state > .mark {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-top: 0.1rem;
+}
+
+.state p {
+  margin-top: 0.2rem;
+  -webkit-line-clamp: 5;
+}
+
+.state .stop {
+  grid-column: 2;
+  justify-self: start;
+  margin-top: 0.5rem;
+}
+
+.state.warn {
+  padding: 0.75rem;
+  background: var(--warn-fill);
+}
+
+.state.bad {
+  padding: 0.75rem;
+  background: var(--bad-fill);
+  color: var(--on-bad);
+}
+
+.state.bad .mark {
+  color: inherit;
+}
+
+.state.bad code {
+  background: rgb(0 0 0 / 0.22);
+  color: inherit;
+}
+
+.headline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-top: 1.25rem;
+}
+
+/* side by side, unless a very large number needs the whole width */
+.headline > div {
+  flex: 1 1 calc(50% - 0.5rem);
+}
+
+.headline h2 {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.hero {
+  font-size: clamp(1.5rem, 7vw, 2.5rem);
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.columns {
+  display: grid;
+  column-gap: 2.5rem;
+}
+
+/* -- lists -- */
+
+.log li,
+.checks li {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  column-gap: 0.6rem;
+  align-items: baseline;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.log li:last-child,
+.checks li:last-child {
+  border-bottom: 0;
+}
+
+.checks li {
+  grid-template-columns: auto 1fr;
+}
+
+.log .note,
+.checks .note {
+  display: block;
+}
+
+.notes li {
+  margin: 0.4rem 0 0.4rem 1.1rem;
+  list-style: disc;
+}
+
+.clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.facts {
+  margin-bottom: 0.75rem;
+}
+
+.facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.facts dt {
+  color: var(--ink-2);
+  overflow-wrap: break-word;
+}
+
+/* the name gives way, a number is never broken */
+.facts dd {
+  flex: none;
+  max-width: 65%;
+  text-align: right;
+}
+
+.facts > .long {
+  display: block;
+}
+
+.long dd {
+  max-width: none;
+  text-align: left;
+}
+
+.meter {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  padding: 0.4rem 0;
+}
+
+.track {
+  flex: 1 0 100%;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.track > div {
+  height: 100%;
+  background: var(--ink-2);
+}
+
+.meter.warn .track > div {
+  background: var(--warn);
+}
+
+.meter.bad .track > div {
+  background: var(--bad);
+}
+
+/* -- tables -- */
+
+.scroll {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+th,
+td {
+  padding: 0.45rem 0.5rem;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+
+th:first-child,
+td:first-child {
+  padding-left: 0;
+}
+
+th:last-child,
+td:last-child {
+  padding-right: 0;
+}
+
+thead th {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--ink-2);
+  vertical-align: bottom;
+}
+
+.figure {
+  text-align: right;
+}
+
+thead .figure {
+  white-space: normal;
+}
+
+.group th {
+  padding-top: 0.9rem;
+  font-size: 0.8125rem;
+}
+
+.unfolds tbody tr:not(.group):not(.details) {
+  cursor: pointer;
+}
+
+.unfold {
+  position: relative;
+  min-height: 0;
+  padding: 0 0 0 0.95rem;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.unfold::before {
+  content: "";
+  position: absolute;
+  top: 0.55em;
+  left: 0;
+  width: 0.4em;
+  height: 0.4em;
+  border: solid var(--ink-2);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+
+.unfold[aria-expanded="true"]::before {
+  transform: rotate(45deg);
+}
+
+.open > td {
+  border-bottom: 0;
+}
+
+.details > td {
+  overflow-wrap: anywhere;
+  padding: 0.5rem 0.75rem 0.75rem;
+  background: var(--panel);
+}
+
+.details p {
+  margin-bottom: 0.5rem;
+}
+
+details {
+  margin-top: 0.5rem;
+}
+
+/* the numbers behind a chart: hundreds of rows, so they scroll in a window of their own */
+details .scroll {
+  max-height: 28rem;
+  overflow: auto;
+}
+
+details thead th {
+  position: sticky;
+  top: 0;
+  background: var(--page);
+  box-shadow: inset 0 -1px var(--line);
+}
+
+.scroll + .note {
+  margin-top: 0.4rem;
+}
+
+summary {
+  padding: 0.4rem 0;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+/* -- choices -- */
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.25rem;
+  margin-top: 0.75rem;
+}
+
+.choice {
+  display: flex;
+}
+
+.choice button {
+  padding-inline: 0.65rem;
+  font-size: 0.875rem;
+  white-space: nowrap;
+  border-radius: 0;
+  margin-left: -1px;
+}
+
+.choice button:first-child {
+  border-radius: 6px 0 0 6px;
+  margin-left: 0;
+}
+
+.choice button:last-child {
+  border-radius: 0 6px 6px 0;
+}
+
+[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--page);
+}
+
+/* -- texts of the agents -- */
+
+article > * + *,
+article + article,
+.finding {
+  margin-top: 0.6rem;
+}
+
+article > p {
+  max-width: 46rem;
+}
+
+blockquote {
+  margin: 0.2rem 0;
+  padding-left: 0.6rem;
+  border-left: 2px solid var(--edge);
+  color: var(--ink-2);
+  font-size: 0.875rem;
+}
+
+/* -- charts -- */
+
+.plot {
+  position: relative;
+  touch-action: pan-y;
+}
+
+.plot svg {
+  display: block;
+  overflow: visible;
+}
+
+.grid,
+.zero {
+  stroke: var(--line);
+}
+
+.zero {
+  stroke: var(--edge);
+}
+
+.tick {
+  fill: var(--ink-2);
+  font-size: 11px;
+}
+
+svg path.gain {
+  fill: var(--gain);
+}
+
+svg path.loss {
+  fill: var(--loss);
+}
+
+.running {
+  fill-opacity: 0.45;
+}
+
+.line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.line.mean_20 {
+  stroke: var(--ink);
+}
+
+.line.mean_60 {
+  stroke: var(--average);
+}
+
+.line.equity {
+  stroke: var(--gain);
+}
+
+.band {
+  fill: var(--gain);
+  fill-opacity: 0.16;
+}
+
+.end {
+  fill: var(--gain);
+  stroke: var(--page);
+  stroke-width: 2;
+}
+
+line.start {
+  stroke: var(--ink-2);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.sealed {
+  fill: var(--panel);
+}
+
+.cross {
+  stroke: var(--ink-2);
+}
+
+.tip {
+  position: absolute;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  max-width: 14rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--page);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  font-size: 0.8125rem;
+  pointer-events: none;
+}
+
+.tip b {
+  font-size: 0.9375rem;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 1rem;
+  margin-bottom: 0.4rem;
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+}
+
+.legend li::before {
+  content: "";
+  display: inline-block;
+  width: 0.65rem;
+  height: 0.65rem;
+  margin-right: 0.35rem;
+  border-radius: 2px;
+}
+
+.legend .gain,
+.legend .loss {
+  color: inherit;
+}
+
+.legend .gain::before {
+  background: var(--gain);
+}
+
+.legend .loss::before {
+  background: var(--loss);
+}
+
+.legend .mean_20::before,
+.legend .mean_60::before,
+.legend .equity::before,
+.legend .start::before {
+  width: 1rem;
+  height: 2px;
+  vertical-align: 0.25em;
+  background: var(--ink);
+}
+
+.legend .mean_60::before {
+  background: var(--average);
+}
+
+.legend .equity::before {
+  background: var(--gain);
+}
+
+.legend .start::before {
+  background: repeating-linear-gradient(90deg, var(--ink-2) 0 5px, transparent 5px 8px);
+}
+
+.curves {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+  gap: 1.25rem 2rem;
+  margin-top: 0.5rem;
+}
+
+figcaption {
+  display: flex;
+  justify-content: space-between;
+}
+
+/* -- the kill switch -- */
+
+dialog {
+  width: min(30rem, calc(100vw - 2rem));
+  padding: 1.25rem;
+  color: var(--ink);
+  background: var(--page);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.55);
+}
+
+dialog p,
+dialog label {
+  margin-top: 0.6rem;
+}
+
+dialog h2:focus {
+  outline: 0;
+}
+
+dialog label {
+  display: block;
+}
+
+.reasons {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.75rem;
+}
+
+.reasons button {
+  text-align: left;
+}
+
+input {
+  display: block;
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.55rem 0.6rem;
+  /* below 16 pixels an iPhone zooms the page in when the field is touched */
+  font: 1rem/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: inherit;
+  background: var(--page);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+
+.quote {
+  padding-left: 0.6rem;
+  border-left: 2px solid var(--edge);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-top: 1.1rem;
+}
+
+/* -- narrow and wide screens -- */
+
+@media (max-width: 699px) {
+  .wide,
+  .account > span {
+    display: none;
+  }
+
+  .below {
+    display: block;
+  }
+
+  table {
+    font-size: 0.875rem;
+  }
+
+  th,
+  td {
+    padding-inline: 0.375rem;
+  }
+
+  /* the last one that is not hidden */
+  tr:not(.details) > :nth-last-child(1 of :not(.wide)) {
+    padding-right: 0;
+  }
+
+  nav {
+    justify-content: space-between;
+    gap: 0.75rem;
+    font-size: 0.875rem;
+  }
+}
+
+@media (min-width: 700px) {
+  .state {
+    grid-template-columns: auto 1fr auto;
+  }
+
+  .state .stop {
+    grid-column: 3;
+    grid-row: 1;
+    margin-top: 0;
+  }
+
+  .details .facts {
+    columns: 2;
+    column-gap: 2.5rem;
+  }
+
+  .details .facts > div {
+    break-inside: avoid;
+  }
+}
+
+@media (min-width: 1000px) {
+  .columns {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .old {
+    transition: opacity 0.2s;
+  }
+}
