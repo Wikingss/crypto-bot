@@ -96,6 +96,32 @@ def test_failed_transaction_leaves_nothing_behind(db: Database):
     assert db.control("a") is None
 
 
+def test_a_stop_signal_while_a_change_begins_leaves_no_transaction_open(db: Database, monkeypatch):
+    """Python delivers a signal when the statement is done, and by then the change has begun."""
+
+    class Interrupted:
+        def __init__(self, con: sqlite3.Connection) -> None:
+            self.con = con
+
+        def execute(self, sql: str, *args: object) -> sqlite3.Cursor:
+            answer = self.con.execute(sql, *args)
+            if sql == "BEGIN IMMEDIATE":
+                raise KeyboardInterrupt
+            return answer
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(self.con, name)
+
+    con = db._connection()
+    monkeypatch.setattr(db._local, "con", Interrupted(con))
+    with pytest.raises(KeyboardInterrupt):
+        db.set_control("a", "1", actor="x", now=T0)
+    assert not con.in_transaction
+    monkeypatch.setattr(db._local, "con", con)
+    db.set_control("a", "2", actor="x", now=T0)
+    assert db.control("a").value == "2"
+
+
 def test_controls_remember_who_set_them(db: Database):
     db.set_control("kill", "on", actor="operator", now=T0)
     db.set_control("kill", "off", actor="cli", now=T0)

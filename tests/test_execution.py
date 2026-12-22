@@ -16,7 +16,7 @@ from desk.domain import Check, ExitReason, Mode, OrderRequest, Side, Signal
 from desk.execution import Executor
 from desk.gate import Verdict
 from desk.risk import RiskLimits
-from desk.riskbook import RiskBook
+from desk.riskbook import RiskBook, resume
 from desk.store.db import Database, parse
 from tests.broker.fake_mt5 import FakeMt5, ManualClock
 
@@ -139,6 +139,42 @@ def test_a_refused_signal_never_reaches_the_broker(one):
     assert one.db.query("SELECT * FROM intents") == []
 
 
+def test_an_order_that_broke_off_before_it_left_can_be_tried_again(one, monkeypatch):
+    """Another process holds the database at the very moment when the desk notes that the order leaves."""
+    note, failed = Executor._set, []
+
+    def locked(self, name, **values):
+        if values.get("state") == "SENT" and not failed:
+            failed.append(name)
+            raise sqlite3.OperationalError("database is locked")
+        note(self, name, **values)
+
+    monkeypatch.setattr(Executor, "_set", locked)
+    with pytest.raises(sqlite3.OperationalError):
+        one.open()
+    assert (one.intent["state"], one.api.sent) == ("PENDING", [])
+    one.open()
+    assert one.intent["state"] == "OPEN"
+    assert len(one.api.sent) == 1
+
+
+def test_an_order_does_not_leave_long_after_its_signal(one):
+    """The terminal has thought about the question before the order while the price ran away."""
+    check = one.api.order_check
+
+    def slow(request):
+        one.clock.advance(seconds=61)
+        return check(request)
+
+    one.api.order_check = slow
+    one.open()
+    assert one.api.sent == []
+    assert one.intent["state"] == "REJECTED"
+    assert "61 s" in one.intent["message"]
+    assert one.desk.doubts == ()
+    assert not one.halted
+
+
 def test_the_intent_is_on_disk_before_the_broker_hears_of_it(one, monkeypatch):
     seen, send = [], one.api.order_send
 
@@ -183,6 +219,20 @@ def test_a_partial_fill_counts_with_the_volume_that_was_filled(rig):
     assert exposure.bet == "metale w gore"
 
 
+def test_an_order_that_is_filled_in_two_parts_counts_as_a_whole(one):
+    """The answer is lost, and the first look finds only a part of the order at the broker."""
+    one.api.script(retcode=10012, volume=0.01, fills_after=0)
+    one.open(volume=0.03, risk=30.0)
+    assert (one.intent["fill_volume"], one.intent["risk_money"]) == (0.01, pytest.approx(10.0))
+    one.api._open[0].volume = 0.03
+    one.wait(1)
+    assert (one.intent["fill_volume"], one.intent["risk_money"]) == (0.03, pytest.approx(30.0))
+    assert one.desk.doubts == ()
+    one.api._open[0].volume = 0.04  # more than the desk has ordered
+    one.wait(1)
+    assert "wieksza" in one.desk.doubts[0]
+
+
 def test_the_risk_follows_from_the_real_entry_and_the_real_stop(one):
     one.api.price("XAUUSD", 3601.0)  # the price moved between the decision and the order
     one.open()
@@ -201,6 +251,20 @@ def test_an_order_filled_without_an_answer_is_found(rig, answer):
     assert rig.intent["state"] == "OPEN"
     assert rig.intent["fill_price"] == 3600.18
     assert rig.desk.holdings[0].position is not None
+    assert rig.desk.doubts == ()
+    assert not rig.halted
+    assert len(rig.api.sent) == 1
+
+
+@pytest.mark.parametrize("retcode", [10009, 10010])
+def test_an_answer_without_the_number_of_the_order_is_looked_up(rig, retcode):
+    send = rig.api.order_send
+    rig.api.order_send = lambda request: send(request)._replace(order=0)
+    rig.api.script(retcode=retcode, volume=0.01)
+    rig.open()
+    [position] = rig.api.positions_get()
+    assert (rig.intent["state"], rig.intent["position_ticket"]) == ("OPEN", position.identifier)
+    rig.wait(5)
     assert rig.desk.doubts == ()
     assert not rig.halted
     assert len(rig.api.sent) == 1
@@ -230,6 +294,18 @@ def test_an_order_without_a_trace_is_given_up_after_an_hour_and_never_repeated(o
     assert one.desk.holdings == []
     assert not one.halted
     assert len(one.api.sent) == 1
+
+
+def test_an_order_is_not_given_up_while_the_history_does_not_answer(one):
+    one.api.script(error=-10002)
+    one.api.broken["history_deals_get"] = -1
+    one.open()
+    one.wait(3 * 3600, every=7)
+    assert one.intent["state"] == "UNKNOWN"
+    assert one.desk.doubts
+    del one.api.broken["history_deals_get"]
+    one.wait(11)
+    assert one.intent["state"] == "ABANDONED"
 
 
 def test_an_order_in_doubt_that_was_filled_and_stopped_out_is_settled(rig):
@@ -273,6 +349,37 @@ def test_a_fill_that_comes_much_too_late_is_closed_and_stops_the_desk(rig):
     assert other["net"] == pytest.approx(rig.broker.account().balance - 1000)
 
 
+def test_a_late_fill_that_was_stopped_out_before_anybody_saw_it_is_in_the_books(rig):
+    rig.api.script(retcode=10012, fills_after=600)
+    rig.open(volume=0.02, risk=20.0)
+    rig.wait(590, every=5)
+    rig.clock.advance(seconds=11)
+    rig.api._settle()  # filled now, and the price falls through the stop at once
+    rig.api.price("XAUUSD", 3580.0)
+    rig.wait(5)
+    late, booked = rig.db.query("SELECT * FROM intents ORDER BY state")
+    assert (late["state"], late["net"]) == ("ABANDONED", None)
+    assert (booked["state"], booked["strategy_id"], booked["exit_reason"]) == ("CLOSED", "nieznana", "STOP")
+    entry, _ = rig.broker.deals(parse(late["created"]), rig.clock.now())
+    assert (booked["volume"], booked["fill_volume"], parse(booked["fill_time"])) == (0.02, 0.02, entry.time)
+    assert booked["net"] == pytest.approx(rig.broker.account().balance - 1000)
+    assert booked["r_multiple"] == pytest.approx(booked["net"] / 20, rel=0.01)
+    assert "spozni" in rig.halted
+
+
+def test_a_late_fill_that_only_the_history_shows_stops_the_desk_too(one):
+    one.api.script(retcode=10012, fills_after=600)
+    one.open()
+    shown, one.api.positions_get = one.api.positions_get, lambda **_: ()
+    one.wait(610, every=5)
+    assert "spozni" in one.halted
+    one.api.positions_get = shown
+    one.wait(5)
+    assert one.api.positions_get() == ()
+    rows = {r["strategy_id"]: r["state"] for r in one.db.query("SELECT * FROM intents")}
+    assert rows == {"trend-1": "ABANDONED", "nieznana": "CLOSED"}
+
+
 @pytest.mark.parametrize("script", [{"retcode": 10999}, {"raises": OSError("pipe")}])
 def test_an_answer_that_nobody_knows_stops_the_desk(one, script):
     one.api.script(**script)
@@ -305,6 +412,16 @@ def test_a_position_of_the_desk_that_the_books_do_not_know_is_closed(rig):
     assert row["net"] == pytest.approx(rig.broker.account().balance - 1000)
 
 
+def test_an_unknown_position_goes_also_when_its_risk_cannot_be_told(rig):
+    """The stop is so near that the loss is less than half a cent, and the terminal rounds it to nothing."""
+    rig.api.symbols["XAUUSD"]["trade_contract_size"] = 1.0
+    rig.foreign(magic=MAGIC, comment="old", sl=3599.9)
+    rig.api._open[0].volume = 0.01
+    rig.wait(3)
+    assert rig.api.positions_get() == ()
+    assert rig.halted
+
+
 def test_a_position_of_somebody_else_blocks_new_orders_and_is_never_touched(one):
     one.foreign()
     one.wait(5)
@@ -331,6 +448,49 @@ def test_a_missing_position_blocks_new_orders_until_it_is_explained(one):
     one.api._open = kept
     one.wait(1)
     assert one.desk.doubts == ()
+
+
+def test_a_history_that_does_not_answer_keeps_nobody_from_closing_the_rest(rig):
+    rig.open()
+    rig.foreign(magic=MAGIC, comment="old", symbol="EURUSD", sl=1.0)
+    rig.api.broken["history_deals_get"] = -1  # Terminal: Call failed
+    rig.api.price("XAUUSD", 3590.0)  # the stop at the broker ends the gold trade
+    rig.wait(5)
+    assert rig.api.positions_get() == ()
+    assert any("XAUUSD zniknela" in doubt for doubt in rig.desk.doubts)
+    del rig.api.broken["history_deals_get"]
+    rig.wait(15)
+    assert rig.desk.doubts == ()
+    assert {r["state"] for r in rig.db.query("SELECT state FROM intents")} == {"CLOSED"}
+
+
+def test_what_the_broker_never_explains_ends_after_an_hour_with_a_halt(one):
+    """The demo account has run out, and the owner has made a new one."""
+    one.open()
+    one.api._open.clear()
+    one.api._deals.clear()
+    one.wait(3590, every=10)
+    assert one.desk.doubts
+    assert not one.halted
+    one.wait(30, every=10)
+    assert one.desk.doubts == ()
+    assert one.desk.holdings == []
+    assert one.intent["state"] == "ABANDONED"
+    assert "zamkniecia" in one.intent["message"]
+    assert "XAUUSD zniknela" in one.halted  # so that `desk resume` can end it
+    resume(one.db, Mode.DEMO, actor="test", now=one.clock.now(), reason="nowe konto")
+    one.wait(3600, every=10)
+    assert not one.halted
+
+
+def test_what_the_history_has_not_been_asked_about_stays_in_doubt(one):
+    one.open()
+    one.api._open.clear()
+    one.api.broken["history_deals_get"] = -1
+    one.wait(3 * 3600, every=10)
+    assert one.desk.doubts
+    assert not one.halted
+    assert one.intent["state"] == "OPEN"
 
 
 # -- endings -----------------------------------------------------------------------------------------
@@ -406,6 +566,26 @@ def test_closing_is_repeated_with_growing_pauses_until_it_works(rig):
     rig.wait(120)
     assert (rig.intent["state"], rig.intent["exit_reason"]) == ("CLOSED", "END_OF_DAY")
     assert len(rig.api.sent) == 6
+
+
+def test_closing_waits_for_nothing_when_the_obstacle_is_gone(one):
+    """The button Algo Trading was off for half an hour."""
+    one.open()
+    one.api.terminal["trade_allowed"] = False
+    one.desk.close(one.desk.holdings[0], ExitReason.END_OF_DAY)
+    one.wait(1800)
+    one.api.terminal["trade_allowed"] = True
+    one.wait(61)
+    assert one.api.positions_get() == ()
+
+
+def test_closing_goes_on_when_the_clock_is_set_back(rig):
+    rig.open()
+    rig.api.script(retcode=10021)
+    rig.desk.close(rig.desk.holdings[0], ExitReason.END_OF_DAY)
+    rig.clock.advance(minutes=-30)
+    rig.wait(3)
+    assert rig.api.positions_get() == ()
 
 
 def test_a_position_that_cannot_be_closed_rings_the_phone_and_blocks_new_orders(one):

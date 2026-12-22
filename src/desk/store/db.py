@@ -123,8 +123,8 @@ class Database:
     def write(self) -> Iterator[sqlite3.Connection]:
         """One atomic change. The write lock is taken up front, so there is no upgrade deadlock."""
         con = self._connection()
-        con.execute("BEGIN IMMEDIATE")
         try:
+            con.execute("BEGIN IMMEDIATE")  # inside, because a stop signal is delivered right after it
             yield con
             con.execute("COMMIT")
         except BaseException:

@@ -23,7 +23,8 @@ from desk.broker.choose import choose
 from desk.broker.mt5 import Mt5Broker
 from desk.broker.paper import PaperBroker
 from desk.broker.replay import ReplayClock, ReplayMarket
-from desk.clock import flat_deadline, is_market_open, is_session, trading_day
+from desk.clock import Clock, flat_deadline, is_market_open, is_session, trading_day
+from desk.config import Settings
 from desk.context import Context
 from desk.data.barstore import BarStore
 from desk.domain import Check, ExitReason, Mode, Quote, Terminal
@@ -53,7 +54,7 @@ _NO_TERMINAL = -10000
 #: The database may be out of reach this long before the positions are closed without it.
 _OUTAGE = timedelta(minutes=2)
 #: Whoever stops the desk waits fifteen seconds for it.
-_FAREWELL = timedelta(seconds=10)
+_FAREWELL = timedelta(seconds=12)
 #: Enough for the usual spread and the hours of a market, whatever its strategies need.
 _LEAST_DAYS = 40
 #: What did not work is tried again after this long, so that it does not hold up everything else.
@@ -65,6 +66,8 @@ _CALENDARS = ("forexfactory", "fed")
 #: Trades that are not finished, whether or not anybody knows their fate.
 _UNFINISHED = ("SENT", "UNKNOWN", "OPEN", "CLOSING")
 _MODE_CHANGE = "zmiana trybu pracy"
+#: How closing without the books has ended, and what it may have left open when nobody can tell.
+_FLAT, _UNKNOWN = "nic nie jest otwarte", "nie wiadomo jakich"
 
 
 @dataclass(frozen=True)
@@ -147,8 +150,7 @@ class Trader:
             if now < self._again:
                 return self._trouble
             self._busy("laczenie z terminalem")
-            self._market.connect()
-            self._reached, self._used, self._mute = True, True, None
+            self._reach()
         books = self._account_side()
         if not self._market.terminal().connected:
             return "terminal nie ma polaczenia z serwerem brokera"
@@ -169,6 +171,11 @@ class Trader:
         self._post(books, entries)
         self._failures = 0
         return ""
+
+    def _reach(self) -> None:
+        if not self._reached:
+            self._market.connect()
+            self._reached, self._used, self._mute = True, True, None
 
     # -- the two sides ---------------------------------------------------------------------------
 
@@ -334,8 +341,11 @@ class Trader:
         if any((h.strategy_id, h.market) == (entry.id, wish.market) for h in executor.holdings):
             return not young  # as in the lab, it counts if the trade before ends within the minute
         name = intent_id(books.mode, signal)
-        if self._db.events(kind="gate", ref=name, limit=1):
-            return True  # decided before the program was started again
+        for decision in self._db.events(kind="gate", ref=name, limit=1):
+            sent = self._db.one("SELECT 1 FROM intents WHERE id = ? AND state <> 'PENDING'", (name,))
+            if sent or not decision.payload["ok"]:
+                return True  # decided before the program was started again
+            # allowed, but the database was busy before the order could leave
         desk = self._read(books)
         try:
             spec, quote = self._market.spec(signal.symbol), self._market.quote(signal.symbol)
@@ -474,53 +484,46 @@ class Trader:
             self._say("error", "polaczenie z brokerem wrocilo", ref="phone:link")
 
     def leave(self) -> None:
-        """Close everything, because nobody will be watching from now on."""
-        books, end, trouble = self._books, self._clock.now() + _FAREWELL, ""
-        try:
-            while books is not None:
-                books.executor.reconcile()
-                for holding in books.executor.holdings:
-                    books.executor.close(holding, ExitReason.KILL)
-                if not books.executor.holdings or self._clock.now() >= end:
-                    break
-                self._clock.sleep(PAUSE / 2)
-        except (BrokerError, sqlite3.Error) as exc:
-            trouble = f" ({exc})"
-        with suppress(sqlite3.Error):
-            if left := self._unfinished(books.mode if books else Mode.DEMO):
-                text = f"trader zatrzymany, a pozycje zostaly otwarte: {', '.join(left)}{trouble}"
-                self._say("error", text, severity="critical")
-            else:
-                self._say("system", "trader zatrzymany, nic nie jest otwarte")
+        """Close everything, because nobody will be watching from now on.
+
+        Without the database this raises, and `abandon` closes the positions without it.
+        """
+        end, over, trouble = self._clock.now() + _FAREWELL, False, ""
+        while (left := self._unfinished(self._books.mode if self._books else Mode.DEMO)) and not over:
+            over = self._clock.now() >= end
+            try:
+                self._reach()
+                executor = self._account_side().executor
+                executor.reconcile()
+                for holding in executor.holdings:
+                    executor.close(holding, ExitReason.KILL)
+                trouble = ""
+            except BrokerError as exc:  # asked again at once, and after the second time connected anew
+                self._reached, trouble = self._reached and not trouble, f" ({exc})"
+            self._clock.sleep(PAUSE / 2)
+        if left:
+            text = f"trader zatrzymany, a pozycje zostaly otwarte: {', '.join(left)}{trouble}"
+            self._say("error", text, severity="critical")
+        else:
+            self._say("system", "trader zatrzymany, nic nie jest otwarte")
 
     def abandon(self, exc: Exception) -> None:
         """The program cannot go on. Nothing stays open, and what happened is written down if possible."""
-        left = self._flatten()
-        state = f"NIE UDALO SIE zamknac pozycji: {left}" if left else "nic nie jest otwarte"
         payload = {
-            "message": f"trader zatrzymany przez blad {type(exc).__name__}: {exc}; {state}",
+            "message": f"trader zatrzymany przez blad {type(exc).__name__}: {exc}; {self._flatten()}",
             "traceback": "".join(traceback.format_exception(exc))[-6000:],
         }
         with suppress(sqlite3.Error):
             self._db.log("trader", "error", payload, now=self._clock.now(), severity="critical")
 
     def _flatten(self) -> str:
-        """Close what the broker holds for the desk, without the books. Returns what stayed open."""
-        books, names = self._books, ""
+        """Close what the broker holds for the desk, without the books. Says how that has ended."""
+        names = _UNKNOWN
         with suppress(sqlite3.Error):
-            names = ", ".join(self._unfinished(Mode.DEMO))
-        if isinstance(self._market, ReplayMarket) or (books.mode is not Mode.DEMO if books else not names):
-            return ""
-        left = ""
-        for _ in range(3):
-            try:
-                left = "; ".join(flatten(self._market, self._settings.broker.magic))
-            except BrokerError as exc:
-                left = f"{names or 'nie wiadomo jakich'} ({exc})"
-            if not left:
-                break
-            self._clock.sleep(PAUSE)
-        return left
+            names = ", ".join(self._unfinished(Mode.DEMO))  # an order is written down before it leaves
+        if not names or isinstance(self._market, ReplayMarket):
+            return _FLAT
+        return _close_all(self._market, self._settings.broker.magic, self._clock, names)
 
     # -- what others can see ---------------------------------------------------------------------
 
@@ -685,10 +688,35 @@ def learn(db: Database, home: Path, now: datetime) -> None:
 # -- the process ---------------------------------------------------------------------------------------
 
 
+def _terminal(settings: Settings, clock: Clock) -> Mt5Broker:
+    return Mt5Broker(settings.broker, clock, gold=settings.symbols.get("XAUUSD", ""))
+
+
+def _close_all(market: Broker, magic: int, clock: Clock, names: str = _UNKNOWN) -> str:
+    """Close every position of the desk without its books. `names`: what to call them if nobody answers."""
+    left = ""
+    for _ in range(4):
+        try:
+            left = "; ".join(flatten(market, magic))
+        except BrokerError as exc:  # perhaps it was never connected, or is not any more
+            left = f"{names} ({exc})"
+            with suppress(BrokerError):
+                market.connect()
+        if not left:
+            return _FLAT
+        clock.sleep(PAUSE)
+    return f"NIE UDALO SIE zamknac pozycji: {left}"
+
+
+def rescue(settings: Settings, clock: Clock) -> str:
+    """For a desk whose database cannot be opened: nothing stays open. Says how that has ended."""
+    with closing(_terminal(settings, clock)) as market:
+        return _close_all(market, settings.broker.magic, clock)
+
+
 def run(ctx: Context, market: Broker | None = None) -> None:
     """Trade until interrupted."""
-    settings = ctx.settings
-    market = market or Mt5Broker(settings.broker, ctx.clock, gold=settings.symbols.get("XAUUSD", ""))
+    market = market or _terminal(ctx.settings, ctx.clock)
     with closing(market):
         desk = Trader(ctx, market)
         try:

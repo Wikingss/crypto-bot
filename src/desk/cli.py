@@ -21,7 +21,7 @@ import traceback
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import partial
 from importlib import import_module
 from pathlib import Path
@@ -46,6 +46,9 @@ PROCESSES = {
     "serve": ("api", "desk.api.app"),
 }
 
+#: A desk that cannot open its database tries this often and this long before it closes everything.
+_TRIES, _PATIENCE = 9, timedelta(minutes=2)
+
 _BY_HAND = "Handel zatrzymasz tez recznie: w terminalu MetaTrader 5 wylacz przycisk Algo Trading"
 _CLOSING = (
     "Otwarte pozycje zamyka proces handlu, sprawdz to: desk status\n"
@@ -57,6 +60,10 @@ _PROPOSAL = {"NEW": "nowa", "ACCEPTED": "przyjeta", "REJECTED": "odrzucona"}
 
 class _Refused(Exception):
     """The command does not do it, or could not; the message tells the owner why."""
+
+
+class _NoDatabase(_Refused):
+    """The database cannot be opened."""
 
 
 def main(argv: Sequence[str] | None = None, clock: Clock | None = None) -> int:
@@ -123,11 +130,13 @@ def _desk(args: argparse.Namespace) -> Iterator[Context]:
         try:
             ctx = stack.enter_context(open_context(config, state=args.state, clock=args.clock))
         except sqlite3.Error as exc:
-            raise _Refused(_no_database(args.state or state_of(config), exc)) from exc
+            raise _NoDatabase(_no_database(args.state or state_of(config), exc)) from exc
         except UnicodeDecodeError as exc:  # the one in the settings file is a `RuntimeError` by now
             raise _Refused(f"plik .env nie jest zapisany w UTF-8, zapisz go jeszcze raz ({exc})") from exc
-        except (RuntimeError, OSError) as exc:  # wrong settings, a database of a newer version, no access
+        except RuntimeError as exc:  # wrong settings, a database of a newer version
             raise _Refused(str(exc)) from exc
+        except OSError as exc:  # no access, no such drive
+            raise _NoDatabase(str(exc)) from exc
         try:
             yield ctx
         except _Refused:
@@ -530,29 +539,78 @@ def _played(ctx: Context) -> datetime | None:
 def _up(args: argparse.Namespace) -> None:
     from desk import supervisor
 
-    with _desk(args) as ctx, _until_stopped():
-        panel = f"http://localhost:{ctx.settings.api.port}"
-        print(f"Uruchamiam. Panel: {panel}, zatrzymanie: Ctrl+C", flush=True)
+    with _until_stopped():
+        _demand_database(args)
+        with _desk(args) as ctx:
+            panel = f"http://localhost:{ctx.settings.api.port}"
+            print(f"Uruchamiam. Panel: {panel}, zatrzymanie: Ctrl+C", flush=True)
+            try:
+                supervisor.run(ctx, _config(args.config))
+            except supervisor.AlreadyRunning as exc:
+                raise _Refused(f"{exc}. Jego stan pokazuje: desk status") from exc
+
+
+def _demand_database(args: argparse.Namespace) -> None:
+    """Without its database the desk cannot look after a position, and an earlier start may have left one.
+
+    What cannot be opened for two minutes closes them all, as it does while the desk is running.
+    """
+    from desk.clock import SystemClock
+    from desk.config import load
+
+    config, clock = _config(args.config), args.clock or SystemClock()
+    try:
+        settings = load(config)
+    except (RuntimeError, OSError) as exc:
+        raise _Refused(str(exc)) from exc
+    began, trouble = clock.now(), ""
+    for _ in range(_TRIES):
         try:
-            supervisor.run(ctx, _config(args.config))
-        except supervisor.AlreadyRunning as exc:
-            raise _Refused(f"{exc}. Jego stan pokazuje: desk status") from exc
+            with _desk(args):
+                return
+        except _NoDatabase as exc:
+            if not trouble:
+                print(f"{exc}; probuje dalej przez dwie minuty", file=sys.stderr, flush=True)
+            trouble = str(exc)
+        if clock.now() - began >= _PATIENCE:
+            break
+        try:
+            clock.sleep(_PATIENCE.total_seconds() / (_TRIES - 1))
+        except KeyboardInterrupt:  # asked to stop: then at once
+            break
+
+    from desk.supervisor import AlreadyRunning, exclusive
+    from desk.trader import rescue
+
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(
+                exclusive((args.state or state_of(config)) / "trader.lock", clock, patience=10)
+            )
+        except AlreadyRunning as exc:  # it does the same by itself
+            raise _Refused(f"{trouble}; {exc}") from exc
+        except OSError:  # where nobody can write, no other desk works either
+            pass
+        raise _Refused(f"{trouble}; pozycje na rachunku: {rescue(settings, clock)}")
 
 
 def _work(args: argparse.Namespace) -> None:
     from desk.supervisor import AlreadyRunning, exclusive
 
     process, module = PROCESSES[args.process]
-    with _desk(args) as ctx, _until_stopped():
-        if port := getattr(args, "port", None):
-            panel = ctx.settings.api.model_copy(update={"port": port})
-            ctx = replace(ctx, settings=ctx.settings.model_copy(update={"api": panel}))
-        try:
-            # a predecessor that is just being stopped needs a moment
-            with exclusive(ctx.state_dir / f"{process}.lock", ctx.clock, patience=10):
-                import_module(module).run(ctx)
-        except AlreadyRunning as exc:
-            raise _Refused(str(exc)) from exc
+    with _until_stopped():
+        if process == "trader":
+            _demand_database(args)
+        with _desk(args) as ctx:
+            if port := getattr(args, "port", None):
+                panel = ctx.settings.api.model_copy(update={"port": port})
+                ctx = replace(ctx, settings=ctx.settings.model_copy(update={"api": panel}))
+            try:
+                # a predecessor that is just being stopped needs a moment
+                with exclusive(ctx.state_dir / f"{process}.lock", ctx.clock, patience=10):
+                    import_module(module).run(ctx)
+            except AlreadyRunning as exc:
+                raise _Refused(str(exc)) from exc
 
 
 @contextmanager

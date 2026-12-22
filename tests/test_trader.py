@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 import polars as pl
 import pytest
 
-from desk import board, calendar_feed, registry, riskbook, switches, trader
+from desk import board, calendar_feed, execution, registry, riskbook, switches, trader
 from desk.broker import paper
 from desk.broker.base import BrokerError
 from desk.broker.mt5 import Mt5Broker
@@ -305,6 +305,64 @@ def test_after_a_restart_a_used_signal_is_not_used_again(rig):
     assert len(rig.decisions()) == 1
 
 
+@pytest.mark.parametrize("by", ["the broker", "the gate"])
+def test_after_a_restart_a_refused_signal_is_not_tried_again(rig, by):
+    if by == "the broker":
+        rig.api.script(retcode=10004)
+    else:
+        switches.kill(rig.db, rig.ctx.state_dir, actor="panel", now=rig.clock.now(), reason="stop")
+    rig.until(T + timedelta(seconds=3), every=1)
+    assert len(rig.decisions()) == 1
+    switches.release(rig.db, rig.ctx.state_dir, actor="cli", now=rig.clock.now(), reason="dalej")
+    rig.start()
+    rig.wait(90)
+    assert rig.held() == []
+    assert len(rig.api.sent) == (by == "the broker")
+    assert len(rig.decisions()) == 1
+
+
+@pytest.mark.parametrize("write", ["the intent", "that the order leaves"])
+def test_one_failed_note_does_not_cost_the_trade(rig, monkeypatch, write):
+    """Another process holds the database just then. The signal is a second old and nothing was sent."""
+    real, note, failed = execution.insert, Executor._set, []
+
+    def fail() -> None:
+        failed.append(rig.clock.now())
+        raise sqlite3.OperationalError("database is locked")
+
+    def insert(con, table, row):
+        return fail() if table == "intents" and not failed else real(con, table, row)
+
+    def set_(self, name, **values):
+        return fail() if values.get("state") == "SENT" and not failed else note(self, name, **values)
+
+    if write == "the intent":
+        monkeypatch.setattr(execution, "insert", insert)
+    else:
+        monkeypatch.setattr(Executor, "_set", set_)
+    rig.until(T + timedelta(minutes=2), every=1)
+    assert failed
+    assert rig.held() == ["XAUUSD"]
+    assert len(rig.api.sent) == 1
+    assert [d["ok"] for d in rig.decisions()] == [True, True]
+    assert rig.trade["state"] == "OPEN"
+
+
+def test_a_note_that_fails_until_the_signal_is_old_ends_it(rig, monkeypatch):
+    note = Executor._set
+
+    def locked(self, name, **values):
+        if values.get("state") == "SENT" and rig.clock.now() < T + timedelta(minutes=2):
+            raise sqlite3.OperationalError("database is locked")
+        note(self, name, **values)
+
+    monkeypatch.setattr(Executor, "_set", locked)
+    rig.until(T + timedelta(minutes=3), every=1)
+    assert rig.api.sent == []
+    assert reasons(rig.decisions()[-1]) == ["signal"]  # so the journal explains why it came to nothing
+    assert rig.beat.status == "ok"
+
+
 def test_a_strategy_that_left_the_study_while_its_signal_waited_does_not_trade(rig):
     rig.until(T)
     rig.api.price("XAUUSD", 3600.0, 3605.0)
@@ -485,6 +543,39 @@ def test_the_kill_switch_closes_everything_and_keeps_it_closed(make):
     switches.release(rig.db, rig.ctx.state_dir, actor="wlasciciel", now=rig.clock.now(), reason="juz nie")
     rig.until(T + timedelta(minutes=61))
     assert rig.held() == ["XAUUSD"]
+
+
+@pytest.fixture
+def two(make) -> Rig:
+    """Gold and euro are open at the broker until the end of the day."""
+    made: Rig = make()
+    made.study(
+        trial(Wish(at="10:00", hold="17:30"), name="a"),
+        trial(Wish(at="10:00", stop=0.002, hold="17:30"), name="b", market="EURUSD"),
+    )
+    made.demo()
+    made.start()
+    made.until(T + timedelta(minutes=1), every=1)
+    assert sorted(made.held()) == ["EURUSD", "XAUUSD"]
+    return made
+
+
+def test_the_kill_switch_works_while_the_history_of_deals_is_silent(two):
+    two.api.broken["history_deals_get"] = -1  # Terminal: Call failed
+    two.api.price("XAUUSD", 3590.0)  # the stop at the broker ends the gold trade
+    two.wait(5)
+    assert two.held() == ["EURUSD"]
+    switches.kill(two.db, two.ctx.state_dir, actor="panel", now=two.clock.now(), reason="stop")
+    two.wait(2)
+    assert two.held() == []
+
+
+def test_the_day_ends_while_the_history_of_deals_is_silent(two):
+    two.until(at("16:40"), every=600)
+    two.api.broken["history_deals_get"] = -1
+    two.api.price("XAUUSD", 3590.0)
+    two.until(at("16:45"), every=15)
+    assert two.held() == []
 
 
 def test_the_kill_file_alone_is_enough(rig):
@@ -1077,6 +1168,119 @@ def test_a_stop_that_comes_in_the_middle_of_an_order_leaves_nothing_behind(make,
     assert rig.trade["state"] == "CLOSED"
 
 
+@pytest.mark.parametrize("function", ["positions_get", "history_deals_get", "account_info", "order_send"])
+def test_a_terminal_that_stumbles_while_the_desk_is_stopped_is_asked_again(make, function):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+
+    def stop() -> None:
+        real = getattr(rig.api, function)
+
+        def once(*args, **kwargs):
+            setattr(rig.api, function, real)
+            rig.api._fail(-10002)
+
+        setattr(rig.api, function, once)
+        interrupt()
+
+    alarm_clock(rig, T + timedelta(minutes=2), stop)
+    trader.run(rig.ctx, rig.market())
+    assert rig.held() == []
+    assert rig.trade["state"] == "CLOSED"
+    assert rig.alarms() == []
+
+
+def test_one_missing_answer_is_no_reason_to_connect_anew(rig):
+    """That needs a price that moves, and in a quiet market none does for a while."""
+    rig.until(T + timedelta(minutes=2))
+    positions = rig.api.positions_get
+
+    def once(**_):
+        rig.api.positions_get = positions
+        rig.api._fail(-1)
+
+    rig.api.freeze()
+    rig.api.positions_get = once
+    began = rig.clock.now()
+    rig.trader.leave()
+    assert rig.held() == []
+    assert rig.alarms() == []
+    assert rig.clock.now() - began < timedelta(seconds=5)
+
+
+def test_the_owner_reads_only_of_trouble_that_lasts(rig):
+    rig.until(T + timedelta(minutes=2))
+    rig.api.broken["positions_get"] = -1
+    alarm_clock(rig, rig.clock.now() + timedelta(seconds=2), rig.api.broken.clear)
+    rig.trader = Trader(rig.ctx, rig.market())
+    for _ in range(20):
+        rig.api.script(retcode=10018)
+    rig.trader.leave()
+    assert rig.alarms()[-1] == "trader zatrzymany, a pozycje zostaly otwarte: XAUUSD"
+
+
+def test_a_position_that_is_closed_in_the_last_moment_is_not_called_open(make):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+
+    def stop() -> None:
+        rig.api.broken["positions_get"] = -1
+        rig.clock.moment, rig.clock.act = rig.clock.time + timedelta(seconds=12), rig.api.broken.clear
+        interrupt()
+
+    alarm_clock(rig, T + timedelta(minutes=2), stop)
+    trader.run(rig.ctx, rig.market())
+    assert rig.held() == []
+    assert rig.alarms() == []
+    assert rig.clock.now() - T < timedelta(minutes=2, seconds=15)
+
+
+def test_a_terminal_that_is_back_is_asked_before_the_desk_leaves(rig):
+    """The desk waits up to a minute before it connects again, and just then it is stopped."""
+    rig.until(T + timedelta(minutes=2))
+    rig.api.kill()
+    rig.api.start_error = -10003
+    rig.wait(50)
+    rig.api.start_error = None
+    alarm_clock(rig, rig.clock.now(), interrupt)
+    rig.trader.leave()
+    assert rig.held() == []
+    assert rig.trade["state"] == "CLOSED"
+
+
+def test_a_desk_that_holds_nothing_does_not_wait_for_a_silent_terminal(rig):
+    rig.wait(5)
+    rig.api.kill()
+    rig.api.start_error = -10003
+    alarm_clock(rig, rig.clock.now() + timedelta(seconds=5), interrupt)
+    stopped = rig.clock.now() + timedelta(seconds=5)
+    trader.run(rig.ctx, rig.market())
+    assert rig.clock.now() - stopped < timedelta(seconds=2)
+    assert not any("zostaly otwarte" in text for text in rig.alarms())
+
+
+def test_a_locked_database_does_not_keep_the_positions_open_when_the_desk_stops(make, monkeypatch):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    works = rig.db._connection
+
+    def locked():
+        raise sqlite3.OperationalError("database is locked")
+
+    def stop() -> None:
+        monkeypatch.setattr(rig.db, "_connection", locked)
+        interrupt()
+
+    alarm_clock(rig, T + timedelta(minutes=2), stop)
+    with pytest.raises(sqlite3.OperationalError):  # the log and the supervisor learn of it
+        trader.run(rig.ctx, rig.market())
+    monkeypatch.setattr(rig.db, "_connection", works)
+    assert rig.held() == []
+
+
 def test_a_mistake_in_the_program_closes_the_positions_and_is_written_down(make, monkeypatch):
     rig = make()
     rig.study(trial(Wish(at="10:00")))
@@ -1113,8 +1317,10 @@ def test_stopped_without_a_connection_the_desk_names_what_stays_open(rig):
     rig.until(T + timedelta(minutes=5))
     rig.api.kill()
     rig.api.start_error = -10003
-    alarm_clock(rig, rig.clock.now() + timedelta(minutes=1), interrupt)
+    stopped = rig.clock.now() + timedelta(minutes=1)
+    alarm_clock(rig, stopped, interrupt)
     trader.run(rig.ctx, rig.market())
+    assert rig.clock.now() - stopped < timedelta(seconds=15)  # then the supervisor ends it by force
     assert rig.held() == ["XAUUSD"]
     assert "XAUUSD" in rig.alarms()[-1]
     assert "zostaly otwarte" in rig.alarms()[-1]
@@ -1131,6 +1337,13 @@ def test_a_mistake_without_a_connection_names_what_stays_open(rig, monkeypatch):
     assert "NIE UDALO SIE" in rig.alarms()[-1]
 
 
+def test_after_a_mistake_the_owner_is_not_frightened_when_nothing_was_open(rig):
+    rig.api.kill()
+    rig.api.start_error = -10003
+    rig.trader.abandon(ZeroDivisionError("blad"))
+    assert rig.alarms()[-1].endswith("; nic nie jest otwarte")
+
+
 def test_when_the_books_cannot_be_written_the_positions_are_closed_without_them(make, monkeypatch):
     rig = make()
     rig.study(trial(Wish(at="10:00")))
@@ -1145,6 +1358,21 @@ def test_when_the_books_cannot_be_written_the_positions_are_closed_without_them(
         trader.run(rig.ctx, rig.market())
     assert rig.held() == []
     assert timedelta(seconds=115) <= rig.clock.now() - broken <= timedelta(seconds=140)
+
+
+def test_after_a_restart_with_a_full_disk_the_position_is_closed_too(rig, monkeypatch):
+    """The new process can write nothing, so it has never asked the terminal when it gives up."""
+    rig.until(T + timedelta(minutes=2))
+
+    def full():
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(rig.db, "write", full)
+    began = rig.clock.now()
+    with pytest.raises(sqlite3.OperationalError):
+        trader.run(rig.ctx, rig.market())
+    assert rig.held() == []
+    assert rig.clock.now() - began <= timedelta(seconds=140)
 
 
 def test_the_kill_switch_does_not_wait_for_the_database(make, monkeypatch):

@@ -10,14 +10,16 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 
 from desk.broker.base import Broker, BrokerError
 from desk.clock import Clock
 from desk.domain import Deal, ExitReason, Mode, OrderRequest, OrderResult, Outcome, Position, Side, Signal
-from desk.gate import Verdict
+from desk.gate import SIGNAL_AGE, Verdict
 from desk.markets import MARKETS, bet, match
 from desk.risk import Exposure
 from desk.riskbook import RiskBook
@@ -26,10 +28,12 @@ from desk.store.db import Database, dumps, insert, iso, parse
 #: Stands in the books for a strategy when a position carries our stamp but belongs to no decision.
 NO_STRATEGY = "nieznana"
 
-#: An order in doubt is looked for this long: fills half an hour after a "timeout" have been reported.
+#: What became of an order or a position is asked this long: fills half an hour after a "timeout" have
+#: been reported.
 GIVE_UP = timedelta(minutes=60)
 #: A fill later than this has nothing to do with the signal any more.
 LATE = timedelta(minutes=5)
+_TOO_LATE = "zrealizowane za pozno, by mialo sens"
 #: Disagreement between the broker's clock and ours that is still normal.
 SKEW = timedelta(minutes=2)
 
@@ -39,7 +43,7 @@ _WAITING = {10008, 10011, 10012, 10028, 10031}
 _MARKET = {10004, 10006, 10018, 10020, 10021, 10024, 10029}
 _POSITION_CLOSED = 10036
 #: Seconds between attempts to close a position; the last one repeats.
-_PAUSES = (2, 5, 10, 30, 60, 120, 300)
+_PAUSES = (2, 5, 10, 30, 60)
 _PAUSE_IN_DOUBT = 10
 #: Slippage, in points, that is accepted when a position has to go.
 _ANY_PRICE = 10_000
@@ -90,7 +94,12 @@ class _Trouble:
 @dataclass(frozen=True, slots=True)
 class _Attempts:
     count: int
-    next: datetime
+    last: datetime
+    pause: timedelta
+
+    def due(self, now: datetime) -> bool:
+        """Is it time for the next one? A clock that was set back must not turn a minute into an hour."""
+        return not timedelta() <= now - self.last < self.pause
 
 
 def intent_id(mode: Mode, signal: Signal) -> str:
@@ -145,6 +154,8 @@ class Executor:
             raise ValueError("zlecenie bez zgody bramki")
         name, now = intent_id(self._mode, signal), iso(self._clock.now())
         with self._db.write() as con:
+            # what is still PENDING broke off before anything was sent
+            con.execute("DELETE FROM intents WHERE id = ? AND state = 'PENDING'", (name,))
             if con.execute("SELECT 1 FROM intents WHERE id = ?", (name,)).fetchone():
                 return
             insert(con, "intents", _row(name, now, self._mode, signal, market, verdict))
@@ -161,11 +172,11 @@ class Executor:
         answer = self._ask(self._broker.check, request)
         if answer.outcome is Outcome.FILLED:
             self._set(name, state="SENT")
-            answer = self._ask(self._broker.send, request)
+            answer = self._ask(partial(self._send, signal), request)
         said = {"code": answer.code, "message": answer.message, "broker_order": answer.order or None}
         if answer.outcome is Outcome.REJECTED:
             self._set(name, state="REJECTED", **said)
-        elif answer.outcome is Outcome.UNKNOWN:
+        elif answer.outcome is Outcome.UNKNOWN or not answer.order:  # without its number it has to be found
             self._set(name, state="UNKNOWN", **said)
         else:
             self._set(name, **said)
@@ -174,6 +185,14 @@ class Executor:
         self._note("open", request, answer)
         if answer.outcome is not Outcome.REJECTED:
             self._look_for(name)
+
+    def _send(self, signal: Signal, request: OrderRequest) -> OrderResult:
+        """The question before the order and the notes about it can take minutes, and prices move on."""
+        age = self._clock.now() - signal.bar_close
+        if age > SIGNAL_AGE:
+            text = f"nie wyslano, bo sygnal ma juz {age.total_seconds():.0f} s"
+            return OrderResult(Outcome.REJECTED, 0, text)
+        return self._broker.send(request)
 
     def close(self, holding: Holding, reason: ExitReason) -> None:
         """Close a position. When that does not work at once, `reconcile` keeps trying."""
@@ -188,7 +207,7 @@ class Executor:
         pause = _PAUSES[min(count, len(_PAUSES) - 1)]
         if answer.outcome is Outcome.UNKNOWN:  # the last order may still be on its way
             pause = max(pause, _PAUSE_IN_DOUBT)
-        self._attempts[name] = _Attempts(count + 1, self._clock.now() + timedelta(seconds=pause))
+        self._attempts[name] = _Attempts(count + 1, self._clock.now(), timedelta(seconds=pause))
         self._note("close", request, answer)
 
     def _look_for(self, name: str) -> None:
@@ -231,7 +250,11 @@ class Executor:
     # -- books against broker --------------------------------------------------------------------
 
     def reconcile(self) -> None:
-        """Compare the books with the broker, settle what has ended, go on with unfinished closings."""
+        """Compare the books with the broker, settle what has ended, go on with unfinished closings.
+
+        Only a list of positions is needed for it. Whatever else gets no answer concerns one trade, stays
+        in doubt and keeps nobody from closing the others.
+        """
         now, self._present = self._clock.now(), {}
         shown = {p.identifier: p for p in self._broker.positions()}
         for row in self._rows("SENT", "UNKNOWN"):
@@ -257,17 +280,24 @@ class Executor:
             if p.identifier in taken or not self._is(row, p.magic, p.comment, p.symbol, p.side, p.time_open):
                 continue
             if p.time_open - made > LATE:  # `_meet` deals with the position
-                self._set(row["id"], state="ABANDONED", message="zrealizowane za pozno, by mialo sens")
+                self._set(row["id"], state="ABANDONED", message=_TOO_LATE)
             else:
                 self._found(row, p.identifier, p.price_open, p.volume, p.time_open)
             return
-        for d in self._history(row, now):
-            entry = d.is_entry and d.position_id not in taken
-            if entry and self._is(row, d.magic, d.comment, d.symbol, d.side, d.time):
-                self._found(row, d.position_id, d.price, d.volume, d.time)
-                return
         waited, name = now - made, f"zlecenie {row['id']} ({row['symbol']})"
-        if waited < GIVE_UP:
+        deals = self._history(row, now)
+        for d in deals or ():
+            entry = d.is_entry and d.position_id not in taken
+            if not entry or not self._is(row, d.magic, d.comment, d.symbol, d.side, d.time):
+                continue
+            if d.time - made > LATE:  # not shown, or gone already: into the books as `_meet` would do it
+                self._halt(f"spozniona realizacja, {name}")
+                self._adopt(f"p{d.position_id}", _opened_by(d, row["sl"], row["tp"]), now)
+                self._set(row["id"], state="ABANDONED", message=_TOO_LATE)
+            else:
+                self._found(row, d.position_id, d.price, d.volume, d.time)
+            return
+        if waited < GIVE_UP or deals is None:
             text = f"{name} bez odpowiedzi brokera od {waited.total_seconds():.0f} s"
             self._doubt(row["id"], text, now, alarm=timedelta(minutes=2))
             return
@@ -299,11 +329,14 @@ class Executor:
         name, size = row["id"], f"{position.symbol} {position.volume:g}"
         if position.price_open != row["fill_price"] or (position.sl and position.sl != row["sl"]):
             self._set(name, fill_price=position.price_open, sl=position.sl or row["sl"])
-        if position.volume > row["fill_volume"] + _EPS:
+        if position.volume > row["volume"] + _EPS:
             self._doubt(name + "v", f"pozycja {size} jest wieksza niz w zapisach", now)
+        elif position.volume > row["fill_volume"] + _EPS:  # the rest of an order that was filled in parts
+            risk = row["risk_money"] * position.volume / row["fill_volume"]
+            self._set(name, fill_volume=position.volume, risk_money=risk)
         if row["state"] == "CLOSING":
             self._doubt(name, f"pozycja {size} nie jest jeszcze zamknieta", now, alarm=timedelta(minutes=1))
-            if name not in self._attempts or now >= self._attempts[name].next:
+            if name not in self._attempts or self._attempts[name].due(now):
                 self._leave(name, position)
         elif not position.sl:
             self._halt(f"pozycja {size} nie ma stop lossa u brokera, zamykam ja")
@@ -337,9 +370,10 @@ class Executor:
         """Take a position into the books, so that its result is counted, and mark it for closing."""
         risk = 0.0
         if (position.price_open - position.sl) * position.side > 0 and position.sl:
-            risk = self._broker.loss(
-                position.symbol, position.side, position.volume, position.price_open, position.sl
-            )
+            with suppress(BrokerError):  # it has to go, whatever it may lose
+                risk = self._broker.loss(
+                    position.symbol, position.side, position.volume, position.price_open, position.sl
+                )
         with self._db.write() as con:
             insert(
                 con,
@@ -372,12 +406,18 @@ class Executor:
 
     def _settle(self, row: sqlite3.Row, now: datetime) -> None:
         """The position is gone. Its result comes from the deals; without them it stays in doubt."""
-        deals = [d for d in self._history(row, now) if d.position_id == row["position_ticket"]]
+        shown, trouble = self._history(row, now), self._troubles.get(row["id"])
+        deals = [d for d in shown or () if d.position_id == row["position_ticket"]]
         entries, exits = [d for d in deals if d.is_entry], [d for d in deals if not d.is_entry]
         entered = sum(d.volume for d in entries) or row["fill_volume"]
         if not exits or sum(d.volume for d in exits) < entered - _EPS:
             text = f"pozycja {row['symbol']} zniknela, a broker nie pokazuje jej zamkniecia"
-            self._doubt(row["id"], text, now, alarm=timedelta(seconds=30))
+            if shown is None or trouble is None or now - trouble.since < GIVE_UP:
+                self._doubt(row["id"], text, now, alarm=timedelta(seconds=30))
+                return
+            # no question will answer this any more, and a halt is something that a person can lift
+            self._halt(f"{text} od godziny; wyniku tej transakcji nie ma w zapisach, sprawdz go w terminalu")
+            self._set(row["id"], state="ABANDONED", message="broker nie pokazal zamkniecia przez godzine")
             return
         last = exits[-1]
         reason = _EXITS.get(last.reason, ExitReason.BROKER)
@@ -415,16 +455,22 @@ class Executor:
 
     # -- small helpers ---------------------------------------------------------------------------
 
-    def _history(self, row: sqlite3.Row, now: datetime) -> list[Deal]:
-        """Deals since the order was made. A question that stays open is asked less often after a while."""
+    def _history(self, row: sqlite3.Row, now: datetime) -> list[Deal] | None:
+        """Deals since the order was made, or None when there is no answer now.
+
+        A question that stays open is asked less often after a while.
+        """
         trouble = self._troubles.get(row["id"])
         if trouble is not None:
             tired = now - trouble.since > timedelta(minutes=2)
             if tired and trouble.asked and now - trouble.asked < timedelta(seconds=10):
-                return []
+                return None
             trouble.asked = now
         margin = timedelta(hours=1)
-        return self._broker.deals(parse(row["created"]) - margin, now + margin)
+        try:
+            return self._broker.deals(parse(row["created"]) - margin, now + margin)
+        except BrokerError:
+            return None
 
     def _doubt(self, key: str, text: str, now: datetime, *, alarm: timedelta | None = None) -> None:
         trouble = self._troubles.get(key)
@@ -485,6 +531,23 @@ def flatten(broker: Broker, magic: int) -> list[str]:
             if answer.outcome is not Outcome.FILLED:
                 left.append(f"{position.symbol} {position.volume:g}: {answer.message}")
     return left
+
+
+def _opened_by(deal: Deal, sl: float, tp: float) -> Position:
+    """The position that this deal has opened, with the stops of its order."""
+    return Position(
+        ticket=deal.position_id,
+        identifier=deal.position_id,
+        symbol=deal.symbol,
+        side=deal.side,
+        volume=deal.volume,
+        price_open=deal.price,
+        sl=sl,
+        tp=tp,
+        time_open=deal.time,
+        magic=deal.magic,
+        comment=deal.comment,
+    )
 
 
 def _closing(name: str, position: Position, magic: int) -> OrderRequest:

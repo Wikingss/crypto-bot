@@ -26,7 +26,7 @@ import pytest
 
 from desk import board, cli, context, doctor, registry, supervisor, switches, tryout
 from desk.clock import Clock
-from desk.config import load
+from desk.config import BrokerSettings, load
 from desk.domain import Check, Mode
 from desk.lab.universe import trials
 from desk.store.db import Database, iso
@@ -1077,6 +1077,122 @@ def test_a_second_up_is_refused_with_a_hint(desk, home):
     assert answer.code == 1
     assert "juz dziala" in answer.err
     assert "desk status" in answer.err
+
+
+# -- a desk whose database cannot be opened --------------------------------------------------------
+
+
+@pytest.fixture
+def orphan(terminal: FakeMt5) -> FakeMt5:
+    """The trader has died and left a position at the broker. Beside it lies one of the owner."""
+    assert terminal.initialize()
+    order = {"action": 1, "symbol": "XAUUSD", "type": 0, "volume": 0.01, "type_filling": 0}
+    for magic in (BrokerSettings().magic, 0):
+        assert terminal.order_send(order | {"magic": magic, "comment": "", "sl": 3590.0}).retcode == 10009
+    terminal.sent.clear()
+    terminal.shutdown()
+    return terminal
+
+
+def spoil(monkeypatch: pytest.MonkeyPatch, trouble: str, clock: ManualClock, heals: int = 99) -> list[Any]:
+    """The database cannot be opened, at least not the first times. Lists the attempts."""
+    opened, tried = Database.__init__, []
+
+    def broken(self: Database, *args: Any, **options: Any) -> None:
+        tried.append(args)
+        if len(tried) > heals:
+            opened(self, *args, **options)
+        elif trouble == "damaged":
+            raise sqlite3.DatabaseError("file is not a database")
+        elif trouble == "no drive":
+            raise FileNotFoundError("D:")
+        else:
+            clock.advance(seconds=15)  # so long it waits for the other one
+            raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(Database, "__init__", broken)
+    return tried
+
+
+@pytest.mark.parametrize("trouble", ["damaged", "locked", "no drive"])
+@pytest.mark.parametrize("command", ["up", "run"])  # Windows starts the first, the supervisor the second
+def test_without_a_database_nothing_stays_open(desk, home, orphan, monkeypatch, command, trouble):
+    if trouble == "no drive":
+        (home / "var").write_text("not even a lock can be made here", encoding="utf-8")
+    spoil(monkeypatch, trouble, orphan.clock)
+    monkeypatch.setattr(supervisor, "run", lambda *_: pytest.fail("the supervisor has started"))
+    answer = desk(command, clock=orphan.clock)
+    assert answer.code == 1
+    first, last = answer.err.splitlines()
+    assert "dwie minuty" in first
+    assert {"damaged": "kopie", "locked": "locked", "no drive": "D:"}[trouble] in last
+    assert "nic nie jest otwarte" in last
+    assert orphan.positions_get() is None  # the terminal has been let go
+    assert [p.magic for p in left_open(orphan)] == [0]
+    # the supervisor would replace a process that says nothing for five minutes
+    assert timedelta(minutes=2) <= orphan.clock.now() - NOW <= timedelta(minutes=3)
+
+
+def test_a_database_that_comes_back_in_time_costs_no_position(desk, orphan, monkeypatch):
+    spoil(monkeypatch, "locked", orphan.clock, heals=3)
+    ran: list[Any] = []
+    monkeypatch.setattr("desk.trader.run", ran.append)
+    assert desk("run", clock=orphan.clock).code == 0
+    assert len(ran) == 1
+    assert len(left_open(orphan)) == 2
+
+
+def test_closing_without_a_database_is_tried_again(desk, orphan, monkeypatch):
+    spoil(monkeypatch, "damaged", orphan.clock)
+    for _ in range(2):
+        orphan.script(retcode=10021)
+    assert "nic nie jest otwarte" in desk("up", clock=orphan.clock).err
+    assert [p.magic for p in left_open(orphan)] == [0]
+
+
+def test_a_position_that_cannot_be_closed_without_a_database_is_told(desk, orphan, monkeypatch):
+    spoil(monkeypatch, "damaged", orphan.clock)
+    orphan.terminal["trade_allowed"] = False
+    answer = desk("up", clock=orphan.clock)
+    assert answer.code == 1
+    assert "NIE UDALO SIE" in answer.err
+    assert "XAUUSD" in answer.err
+    orphan.start_error = -10003
+    answer = desk("up", clock=orphan.clock)
+    assert "nie wiadomo jakich" in answer.err
+    assert LOGIN not in answer.text
+
+
+def test_a_trader_that_works_keeps_its_positions(desk, home, orphan, monkeypatch):
+    """It has its own patience with the database, and two may never close the same thing."""
+    spoil(monkeypatch, "locked", orphan.clock)
+    with exclusive(home / "var" / "trader.lock", FakeClock(NOW)):
+        answer = desk("up", clock=orphan.clock)
+    assert answer.code == 1
+    assert "juz dziala" in answer.err
+    assert len(left_open(orphan)) == 2
+
+
+def test_whoever_stops_a_desk_that_waits_for_its_database_leaves_nothing_open(desk, orphan, monkeypatch):
+    spoil(monkeypatch, "damaged", orphan.clock)
+    sleep = orphan.clock.sleep
+
+    def asked(seconds: float) -> None:
+        sleep(seconds)
+        signal.raise_signal(signal.SIGTERM)
+
+    monkeypatch.setattr(orphan.clock, "sleep", asked)
+    desk("run", clock=orphan.clock)
+    assert orphan.clock.now() - NOW < timedelta(seconds=30)
+    assert [p.magic for p in left_open(orphan)] == [0]
+
+
+@pytest.mark.parametrize("command", ["collect", "agents", "serve"])
+def test_who_holds_nothing_does_not_touch_the_terminal(desk, orphan, monkeypatch, command):
+    tried = spoil(monkeypatch, "damaged", orphan.clock)
+    assert desk(command, clock=orphan.clock).code == 1
+    assert len(tried) == 1
+    assert len(left_open(orphan)) == 2
 
 
 # -- the whole thing, with real processes ----------------------------------------------------------
