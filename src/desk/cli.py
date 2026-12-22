@@ -397,7 +397,7 @@ def _strategies(args: argparse.Namespace) -> None:
         if not entries:
             print("Brak strategii. Wczytuje je z badania proces handlu, gdy pierwszy raz sie polaczy.")
         for entry in entries:
-            changed = "" if entry.current else "; kod zmienil sie od badan, wiec nie handluje"
+            changed = "" if entry.current else "; kod albo rynki zmienily sie od badan, wiec nie handluje"
             _say(ctx, f"{_STRATEGY[entry.status]:<12} {entry.id:<28} {entry.reason}{changed}")
 
 

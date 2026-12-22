@@ -742,7 +742,7 @@ def test_a_strategy_is_listed_suspended_and_brought_back(desk, db):
     assert name in listed
     assert "dopuszczona" in listed
     assert "przeszla badania" in listed
-    assert "kod zmienil sie od badan" in listed
+    assert "zmienily sie od badan" in listed
     answer = desk("strategy", "suspend", name, "--reason", "slabe", "wyniki")
     assert (answer.code, answer.out) == (0, f"{name}: wstrzymana\n")
     assert "wstrzymana" in desk("strategy", "list").out

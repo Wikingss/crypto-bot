@@ -20,7 +20,7 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
-from desk import board, calendar_feed, performance, releases, scanner, switches
+from desk import board, calendar_feed, performance, registry, releases, scanner, switches
 from desk.ai.budget import RESERVED, Budget
 from desk.api import models
 from desk.clock import flat_deadline, is_market_open, is_session, trading_day
@@ -421,6 +421,7 @@ def strategies(ctx: Context, mode: models.Mode | None) -> models.Strategies:
 
     listed = ctx.db.query("SELECT * FROM strategies ORDER BY id")
     known = {r["id"] for r in listed}
+    current = {e.id: e.current for e in registry.entries(ctx.db)}
     return models.Strategies(
         now=now,
         origin=origin,
@@ -432,7 +433,7 @@ def strategies(ctx: Context, mode: models.Mode | None) -> models.Strategies:
                 version=r["version"],
                 params=_object(r["params"]),
                 fingerprint=r["fingerprint"],
-                current=r["fingerprint"] == code_fingerprint(),
+                current=current.get(r["id"], r["fingerprint"] == code_fingerprint()),
                 symbols=_names(r["symbols"]),
                 status=r["status"],
                 reason=r["reason"],

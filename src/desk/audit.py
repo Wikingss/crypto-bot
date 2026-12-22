@@ -79,9 +79,11 @@ def enforce(db: Database, mode: Mode, now: datetime) -> None:
 
 
 def _promise(db: Database, name: str) -> Score | None:
-    """The latest period of the lab: the sealed years, where they have been opened."""
+    """The latest period of the study in force: the sealed years, where they have been opened."""
     row = db.one(
-        "SELECT metrics FROM trials WHERE json_extract(metrics, '$.id') = ? ORDER BY created DESC", (name,)
+        "SELECT t.metrics FROM strategies s JOIN trials t ON t.run_id = json_extract(s.evidence, '$.run')"
+        " WHERE s.id = ? AND json_extract(t.metrics, '$.id') = s.id",
+        (name,),
     )
     if row is None:
         return None

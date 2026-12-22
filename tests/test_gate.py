@@ -73,7 +73,7 @@ def signal(**changes) -> Signal:
 
 
 def entry(status="APPROVED", fingerprint=None) -> Entry:
-    return Entry(TRIAL, status, fingerprint or code_fingerprint(), "")
+    return Entry(TRIAL, status, fingerprint or code_fingerprint(), ("XAUUSD",), "")
 
 
 def examine(d=None, p=None, s=None, e=None, broker=None):

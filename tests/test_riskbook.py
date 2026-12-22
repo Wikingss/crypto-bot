@@ -370,6 +370,7 @@ def test_another_account_counts_from_its_own_money(db):
     assert b.state(()).over
     b.halt("nieznany blad brokera", now=NOW)
     settled(b, 900.0, NOW + timedelta(minutes=1), account="2@B")
+    settled(b, 900.0, NOW + timedelta(minutes=2), account="2@B")
     state = b.state(())
     assert (state.day_start, state.peak) == (900.0, 900.0)
     assert "dzienny limit" in state.over  # changing the account is no way to go on after a lost day

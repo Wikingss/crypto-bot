@@ -61,6 +61,18 @@ def test_a_strategy_far_below_its_promise_is_stopped_and_the_owner_hears_why(db)
         assert part in event.payload["message"]
 
 
+def test_the_study_in_force_makes_the_promise_and_not_the_newest_one(db, tmp_path):
+    old = load(tmp_path / "research" / "results.json")
+    better = old.trials[0].holdout.model_copy(update={"mean_r": 0.5})
+    trials = [old.trials[0].model_copy(update={"holdout": better})]
+    newer = {"created": old.created + timedelta(days=90), "trials": trials, "data": {"XAUUSD": "b" * 16}}
+    trades(db, *[0.0] * 20)
+    registry.sync(db, old.model_copy(update=newer), now=NOW - timedelta(days=50))
+    assert check(db).expected_r == pytest.approx(10.0)
+    registry.sync(db, old, now=NOW - timedelta(days=40))
+    assert check(db).expected_r == pytest.approx(1.0)
+
+
 def test_a_few_trades_prove_nothing(db):
     trades(db, *[-1.0] * 19)
     assert not check(db).failed

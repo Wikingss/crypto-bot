@@ -1,12 +1,13 @@
 """Which strategies may trade: the lab gives, a person or the auditor can only take away."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
 
 from desk import registry
 from desk.lab.report import LabReport, Score, Trial
-from desk.lab.universe import trials
+from desk.lab.universe import Unit, trials
 from desk.store.db import Database
 
 NOW = datetime(2027, 1, 4, 12, tzinfo=UTC)
@@ -65,12 +66,19 @@ def test_a_rejected_trial_never_enters(db):
 
 
 def test_syncing_twice_changes_nothing(db):
-    registry.sync(db, report(gold="APPROVED"), now=NOW)
-    before = db.events()
-    registry.sync(db, report(gold="APPROVED"), now=NOW)
-    assert db.events() == before
-    assert db.one("SELECT count(*) AS n FROM lab_runs")["n"] == 1
-    assert db.one("SELECT count(*) AS n FROM trials")["n"] == 1
+    registry.sync(db, report(gold="APPROVED", index="APPROVED"), now=NOW)
+    new = report(NOW.replace(month=4), gold="APPROVED", index="REJECTED")
+    registry.sync(db, new, now=NOW)
+
+    def everything() -> list[list[tuple]]:
+        return [
+            [tuple(r) for r in db.query(f"SELECT * FROM {t}")] for t in ("events", "strategies", "lab_runs")
+        ]
+
+    before = everything()
+    registry.sync(db, new, now=NOW.replace(month=5))
+    assert everything() == before
+    assert db.one("SELECT count(*) AS n FROM trials")["n"] == 2
 
 
 def test_a_strategy_that_the_next_run_does_not_choose_is_retired(db):
@@ -88,6 +96,48 @@ def test_a_suspension_survives_a_new_report_until_a_person_lifts_it(db):
     assert status(db) == {GOLD.id: "SUSPENDED"}
     registry.resume(db, GOLD.id, actor="wlasciciel", now=NOW, reason="sprawdzone")
     assert status(db) == {GOLD.id: "APPROVED"}
+
+
+def test_a_suspension_outlives_a_study_that_does_not_choose_the_strategy(db):
+    registry.sync(db, report(gold="EXPERIMENT", index="EXPERIMENT"), now=NOW)
+    registry.suspend(db, GOLD.id, actor="audytor", now=NOW, reason="wyniki ponizej oczekiwan")
+    registry.sync(db, report(NOW.replace(month=4), gold="REJECTED", index="EXPERIMENT"), now=NOW)
+    with pytest.raises(registry.RegistryError, match="ostatnie badanie jej nie wybralo"):
+        registry.resume(db, GOLD.id, actor="wlasciciel", now=NOW, reason="chce")
+    registry.sync(db, report(NOW.replace(month=7), gold="EXPERIMENT", index="EXPERIMENT"), now=NOW)
+    assert status(db) == {GOLD.id: "SUSPENDED", INDEX.id: "EXPERIMENT"}
+    registry.resume(db, GOLD.id, actor="wlasciciel", now=NOW, reason="wybrana na nowo")
+    assert status(db)[GOLD.id] == "EXPERIMENT"
+
+
+def test_an_older_study_that_is_put_back_is_in_force_again(db):
+    first = report(gold="EXPERIMENT", index="REJECTED")
+    second = report(NOW.replace(month=4), gold="REJECTED", index="EXPERIMENT")
+    for published in (first, second, first, first):
+        registry.sync(db, published, now=NOW)
+    assert status(db) == {GOLD.id: "EXPERIMENT"}
+    assert db.one("SELECT count(*) AS n FROM lab_runs")["n"] == 2
+
+
+def test_an_older_version_of_the_program_that_is_put_back_trades_again(db):
+    old, new = report(gold="EXPERIMENT"), report(NOW.replace(month=4), code="b" * 16, gold="EXPERIMENT")
+    for published in (old, new, old):
+        registry.sync(db, published, now=NOW)
+    [entry] = registry.entries(db)
+    assert entry.current
+
+
+def test_a_market_that_nobody_has_studied_is_not_traded(db, monkeypatch):
+    registry.sync(db, report(index="APPROVED"), now=NOW)
+    wider = replace(INDEX, units=(*INDEX.units, Unit("XAUUSD", INDEX.units[0].strategy)))
+    monkeypatch.setattr(registry, "trials", lambda: (wider,))
+    [entry] = registry.entries(db)
+    assert not entry.current
+    again = report(NOW.replace(month=4), index="APPROVED")
+    studied = again.trials[0].model_copy(update={"symbols": [u.symbol for u in wider.units]})
+    registry.sync(db, again.model_copy(update={"trials": [studied]}), now=NOW)
+    [entry] = registry.entries(db)
+    assert entry.current
 
 
 def test_lifting_a_suspension_cannot_promote(db):

@@ -102,7 +102,7 @@ def trial(*strategies: Strategy, name: str = "wish", market: str = "XAUUSD") -> 
 def entry(
     *strategies: Strategy, status: str = "APPROVED", name: str = "wish", market: str = "XAUUSD"
 ) -> Entry:
-    return Entry(trial(*strategies, name=name, market=market), status, code_fingerprint(), "")
+    return Entry(trial(*strategies, name=name, market=market), status, code_fingerprint(), (market,), "")
 
 
 def published(verdicts: Mapping[Trial, str], home: Path, *, quarter: date = date(2027, 1, 1)) -> None:

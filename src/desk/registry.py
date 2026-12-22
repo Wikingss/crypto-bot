@@ -9,6 +9,7 @@ of tested trials, so nothing untested can run, whatever the database says.
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -37,6 +38,8 @@ class Entry:
     """APPROVED, EXPERIMENT or SUSPENDED."""
     fingerprint: str
     """Code with which the lab produced the results."""
+    studied: tuple[str, ...]
+    """Markets in which the lab has tested it."""
     reason: str
 
     @property
@@ -45,8 +48,9 @@ class Entry:
 
     @property
     def current(self) -> bool:
-        """Is this still the code that was tested?"""
-        return self.fingerprint == code_fingerprint()
+        """Are this still the code and the markets that were tested?"""
+        same_markets = set(self.studied) == {u.symbol for u in self.trial.units}
+        return same_markets and self.fingerprint == code_fingerprint()
 
 
 def entries(db: Database) -> list[Entry]:
@@ -57,26 +61,27 @@ def entries(db: Database) -> list[Entry]:
         " ORDER BY status != 'APPROVED', id"
     )
     return [
-        Entry(known[r["id"]], r["status"], r["fingerprint"], r["reason"]) for r in rows if r["id"] in known
+        Entry(known[r["id"]], r["status"], r["fingerprint"], tuple(json.loads(r["symbols"])), r["reason"])
+        for r in rows
+        if r["id"] in known
     ]
 
 
 def sync(db: Database, report: LabReport, *, now: datetime) -> None:
-    """Take over a published report: keep its results and update what may run."""
+    """Take over a published report: keep its results and update what may run.
+
+    An older report that has been put back, alone or with its version of the program, is in force again.
+    """
     known = {t.id: t for t in trials()}
     if strange := [t.id for t in report.trials if t.id not in known]:
         raise RegistryError(f"raport zawiera strategie spoza listy: {', '.join(strange)}")
     text = report.model_dump_json()
     run_id = hashlib.sha256(text.encode()).hexdigest()[:16]
     with db.write() as con:
-        if con.execute("SELECT 1 FROM lab_runs WHERE id = ?", (run_id,)).fetchone():
-            return
-        kind = "holdout" if any(t.holdout for t in report.trials) else "research"
-        insert(
-            con,
-            "lab_runs",
-            {"id": run_id, "created": iso(report.created), "kind": kind, "config": "{}", "report": text},
-        )
+        if not con.execute("SELECT 1 FROM lab_runs WHERE id = ?", (run_id,)).fetchone():
+            kind = "holdout" if any(t.holdout for t in report.trials) else "research"
+            row = {"id": run_id, "created": iso(report.created), "kind": kind, "config": "{}", "report": text}
+            insert(con, "lab_runs", row)
         data = hashlib.sha256(dumps(report.data).encode()).hexdigest()[:16]
         wanted = {}
         for trial in report.trials:
@@ -99,7 +104,15 @@ def sync(db: Database, report: LabReport, *, now: datetime) -> None:
                 wanted[trial.id] = trial
         old = {r["id"]: r for r in con.execute("SELECT * FROM strategies").fetchall()}
         for name, row in old.items():
-            if name not in wanted and row["status"] != "RETIRED":
+            if name in wanted or row["status"] == "RETIRED":
+                continue
+            if row["status"] == "SUSPENDED":  # else a later study could bring it back without a person
+                con.execute(
+                    "UPDATE strategies SET evidence = json_set(evidence, '$.verdict', 'RETIRED')"
+                    " WHERE id = ?",
+                    (name,),
+                )
+            else:
                 _set(con, name, "RETIRED", "nowe badanie jej nie wybralo", "rejestr", now)
         for name, trial in wanted.items():
             held = name in old and old[name]["status"] == "SUSPENDED"
@@ -107,8 +120,8 @@ def sync(db: Database, report: LabReport, *, now: datetime) -> None:
                 "INSERT INTO strategies"
                 "(id, family, version, params, fingerprint, symbols, status, reason, evidence, updated)"
                 " VALUES (?, ?, ?, ?, ?, ?, 'RESEARCH', '', ?, ?)"
-                " ON CONFLICT DO UPDATE SET fingerprint = excluded.fingerprint,"
-                " evidence = excluded.evidence, updated = excluded.updated",
+                " ON CONFLICT DO UPDATE SET fingerprint = excluded.fingerprint, symbols = excluded.symbols,"
+                " evidence = excluded.evidence",
                 (
                     name,
                     trial.family,
@@ -142,6 +155,8 @@ def resume(db: Database, strategy_id: str, *, actor: str, now: datetime, reason:
         verdict = con.execute(
             "SELECT json_extract(evidence, '$.verdict') FROM strategies WHERE id = ?", (strategy_id,)
         ).fetchone()[0]
+        if verdict == "RETIRED":
+            raise RegistryError(f"{strategy_id} nie wroci, bo ostatnie badanie jej nie wybralo")
         _set(con, strategy_id, verdict, reason, actor, now, severity="warning")
 
 

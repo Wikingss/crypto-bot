@@ -202,7 +202,7 @@ def _market(desk: Desk, place: Place, signal: Signal, entry: Entry) -> list[Chec
 def admitted(desk: Desk, entry: Entry) -> Check:
     """May this strategy trade at all, whatever it wants?"""
     if not entry.current:
-        return Check("strategy", False, "kod strategii zmienil sie od badania")
+        return Check("strategy", False, "kod strategii albo lista jej rynkow zmienily sie od badania")
     if entry.status == "APPROVED":
         return Check("strategy", True, "strategia zatwierdzona w badaniu")
     if entry.status != "EXPERIMENT":

@@ -396,6 +396,13 @@ def test_a_strategy_whose_code_changed_after_the_research_is_marked(ctx: Context
     assert client.get("/api/strategies").json()["rows"][0]["current"] is False
 
 
+def test_a_strategy_with_a_market_that_was_not_studied_is_marked(ctx: Context, client: TestClient):
+    registry.sync(ctx.db, lab_report(trials()[0].id, verdict="EXPERIMENT", code=code_fingerprint()), now=NOW)
+    with ctx.db.write() as con:
+        con.execute("UPDATE strategies SET symbols = '[]'")
+    assert client.get("/api/strategies").json()["rows"][0]["current"] is False
+
+
 def test_the_experiment_switch_is_shown(ctx: Context, client: TestClient):
     switches.set_experiments(ctx.db, True, actor="cli", now=NOW)
     assert client.get("/api/strategies").json()["experiments"] is True
