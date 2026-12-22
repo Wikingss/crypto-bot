@@ -36,6 +36,23 @@ def test_events_can_be_filtered(db: Database):
     assert [e.ref for e in db.events(ref="b")] == ["b"]
 
 
+@pytest.mark.parametrize(
+    ("chosen", "index"),
+    [
+        ({"kind": "signal"}, "events_kind"),
+        ({"ref": "a"}, "events_ref"),
+        ({"kind": "signal", "ref": "a", "min_severity": "warning", "before_id": 9}, "events_ref"),
+    ],
+)
+def test_a_search_does_not_read_the_whole_journal(db: Database, monkeypatch, chosen, index):
+    asked, query = [], db.query
+    monkeypatch.setattr(db, "query", lambda sql, args: asked.append((sql, args)) or query(sql, args))
+    db.events(**chosen)
+    [(sql, args)] = asked
+    plan = " ".join(r["detail"] for r in query(f"EXPLAIN QUERY PLAN {sql}", args))
+    assert f"SEARCH events USING INDEX {index}" in plan
+
+
 def test_history_cannot_be_edited_or_deleted_through_sql(db: Database):
     db.log("trader", "signal", {}, now=T0)
     for statement in ("UPDATE events SET actor = 'x'", "DELETE FROM events"):

@@ -181,11 +181,14 @@ class Database:
     ) -> list[Event]:
         """Newest first."""
         allowed = SEVERITIES[SEVERITIES.index(min_severity) :]
+        # few entries share a reference, so its index is the better one: the plus rules out the other
+        by_kind = "kind = ?" if ref is None else "+kind = ?"
+        wanted = {by_kind: kind, "ref = ?": ref, "id < ?": before_id}
+        given = {condition: value for condition, value in wanted.items() if value is not None}
+        conditions = " AND ".join([*given, f"severity IN ({', '.join('?' * len(allowed))})"])
         rows = self.query(
-            "SELECT * FROM events WHERE (:kind IS NULL OR kind = :kind) AND (:ref IS NULL OR ref = :ref)"
-            " AND (:before IS NULL OR id < :before)"
-            " AND severity IN (SELECT value FROM json_each(:allowed)) ORDER BY id DESC LIMIT :limit",
-            {"kind": kind, "ref": ref, "before": before_id, "allowed": json.dumps(allowed), "limit": limit},
+            f"SELECT * FROM events WHERE {conditions} ORDER BY id DESC LIMIT ?",  # noqa: S608
+            (*given.values(), *allowed, limit),
         )
         return [
             Event(
