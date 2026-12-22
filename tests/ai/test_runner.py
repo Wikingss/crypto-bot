@@ -545,6 +545,13 @@ def test_an_audit_is_not_put_off_to_a_time_that_belongs_to_the_next_one(office, 
     assert desk.step().detail == "auditor: brak polaczenia z dostawca modelu: ConnectError"
 
 
+def test_the_promise_names_an_hour_also_when_it_falls_on_the_next_day(office, db):
+    """The panel writes numbers with a comma, and a date such as 06.01 would become 06,01 there."""
+    desk = office(*NO_ROUTE, now=EVENING + timedelta(minutes=50))
+    db.log("trader", "error", {"message": "blad"}, now=NOW, severity="warning")
+    assert desk.step().detail.endswith("ConnectError, sprobuje ponownie o 00:05")
+
+
 def test_a_lost_answer_leaves_no_money_for_a_second_question_on_the_same_day(office, db):
     """It is booked in full, because it may have to be paid. The limit wins over the promise, and who has
     read the promise has to read that too."""

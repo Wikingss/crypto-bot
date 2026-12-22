@@ -30,7 +30,7 @@ from desk.ai.client import PASSING, AiUnavailable, ClaudeModel, Model, RoleConte
 from desk.ai.sources import clean, plain
 from desk.clock import NEW_YORK, flat_deadline, is_session
 from desk.context import Context
-from desk.reports import discreet, local, private
+from desk.reports import WARSAW, discreet, private
 from desk.store.db import iso, parse
 
 PROCESS = "agents"
@@ -162,7 +162,7 @@ class Runner:
         again, waited = None, self._waited(role, due)
         if reason in PASSING and waited < _TRIES and role.due(now + _WAIT) == due:
             again = now + _WAIT
-            text += f", sprobuje ponownie o {local(again, now)}"
+            text += f", sprobuje ponownie o {again.astimezone(WARSAW):%H:%M}"
         # Of a trouble that lasts, the owner hears when it begins and when nobody tries any more. A limit
         # that was reached is no trouble by itself, and it would be told again every day.
         quiet = not reason or (again if waited else reason == "budget")
