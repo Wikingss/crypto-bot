@@ -1,0 +1,42 @@
+# Ustawienia systemu. Każda wartość poniżej jest też wartością domyślną.
+#
+# Trybu wysyłania zleceń celowo tu NIE MA. System startuje w DRY_RUN (niczego nie wysyła),
+# a przejście na konto demo to świadome polecenie na serwerze: desk mode demo
+# Tryb dla prawdziwych pieniędzy nie istnieje.
+
+[paths]
+data = "data"        # historia notowań (Parquet)
+state = "var"        # baza, logi, kopie zapasowe
+
+[broker]
+terminal = "C:/MT5/terminal64.exe"
+login = 0            # numer rachunku DEMO; 0 = jeszcze nie wybrany
+server = ""          # dokładna nazwa serwera demo, np. "Broker-Demo"
+magic = 26122200     # znacznik wszystkich zleceń systemu
+# Hasła tu nie wpisuj: terminal pamięta je po pierwszym ręcznym logowaniu.
+
+[paper]
+balance = 1000.0     # wirtualne saldo w trybie DRY_RUN
+
+[risk]               # ułamki kapitału; górne granice są w kodzie i plik ich nie podniesie
+per_trade = 0.0025   # najwyżej 0.01
+open_total = 0.005   # najwyżej 0.02
+daily_loss = 0.01    # najwyżej 0.03
+drawdown = 0.05      # najwyżej 0.10; po przekroczeniu stop do ręcznej decyzji
+positions = 4
+trades_per_day = 12
+
+[ai]                 # klucz API wpisz do pliku .env, nigdy tutaj
+enabled = true
+daily_usd = 0.50     # twardy limit: po jego wyczerpaniu system działa dalej bez AI
+monthly_usd = 5.0
+researcher = "claude-opus-5-6"
+scientist = "claude-opus-5-6"
+auditor = "claude-opus-5-6"
+
+[api]
+host = "127.0.0.1"
+port = 8000
+
+[symbols]            # tylko gdy broker używa nazwy, której system sam nie rozpozna
+# XAUUSD = "GOLD.x"

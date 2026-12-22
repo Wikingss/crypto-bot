@@ -50,6 +50,7 @@ ignore = ["RUF001", "RUF002", "RUF003", "S101", "SIM108"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
+plugins = ["pydantic.mypy"]
 files = ["src/desk"]
 
 [[tool.mypy.overrides]]

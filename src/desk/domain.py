@@ -25,6 +25,15 @@ class Side(IntEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class Check:
+    """One condition that was examined, with the numbers behind the answer."""
+
+    name: str
+    ok: bool
+    detail: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class SymbolSpec:
     """Contract terms exactly as the broker reports them. Nothing here is assumed from memory."""
 
@@ -44,6 +53,9 @@ class SymbolSpec:
     trade_mode: int
     execution_mode: int
     currency_profit: str
+    currency_base: str = ""
+    path: str = ""
+    description: str = ""
 
     def loss_per_lot(self, stop_distance: float) -> float:
         if not math.isfinite(stop_distance) or stop_distance <= 0:
@@ -105,8 +117,23 @@ class Account:
 
 
 @dataclass(frozen=True, slots=True)
+class Terminal:
+    """State of the trading program itself, as opposed to the account."""
+
+    connected: bool
+    """The program has a working link to the broker's server."""
+    trade_allowed: bool
+    """Automatic trading is switched on, in the program and for its Python interface."""
+    build: int
+    ping_ms: float
+
+
+@dataclass(frozen=True, slots=True)
 class Position:
     ticket: int
+    """Number needed to close the position. A broker may change it."""
+    identifier: int
+    """Number that never changes; every deal of the position carries it."""
     symbol: str
     side: Side
     volume: float

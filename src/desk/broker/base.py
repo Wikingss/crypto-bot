@@ -1,0 +1,69 @@
+"""The only door to a broker. The rest of the desk never imports a broker library.
+
+Every call either returns a complete, validated answer or raises `BrokerError`. All times are UTC.
+Sending is the exception to raising: once an order may have left, the answer is an `OrderResult`,
+and doubt is expressed as `Outcome.UNKNOWN`, never as an exception that could be read as failure.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Protocol
+
+import polars as pl
+
+from desk.domain import Account, Deal, OrderRequest, OrderResult, Position, Quote, Side, SymbolSpec, Terminal
+
+
+class BrokerError(RuntimeError):
+    """No usable answer: not connected, unknown symbol, missing or inconsistent data."""
+
+    def __init__(self, message: str, code: int = 0) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class Market(Protocol):
+    """Read-only side: prices and contract terms."""
+
+    def terminal(self) -> Terminal: ...
+
+    def symbols(self) -> Sequence[str]:
+        """Every symbol the broker offers, whether or not it is shown in the terminal."""
+
+    def spec(self, symbol: str) -> SymbolSpec: ...
+
+    def quote(self, symbol: str) -> Quote:
+        """Latest quote with the time it was made. Old quotes are returned too; the caller checks age."""
+
+    def minutes(self, symbol: str, start: datetime, end: datetime) -> pl.DataFrame:
+        """Minute bars with start <= t < end in `BAR_SCHEMA`, oldest first, possibly empty."""
+
+    def loss(self, symbol: str, side: Side, volume: float, entry: float, stop: float) -> float:
+        """The broker's own figure for the money lost between two prices, positive, in account currency."""
+
+    def margin(self, symbol: str, side: Side, volume: float, price: float) -> float:
+        """Margin that the broker would block for this position."""
+
+
+class Broker(Market, Protocol):
+    """The full interface, including the account."""
+
+    def connect(self) -> None: ...
+
+    def close(self) -> None: ...
+
+    def account(self) -> Account: ...
+
+    def positions(self) -> list[Position]:
+        """All open positions of the account, also those the desk did not open."""
+
+    def deals(self, start: datetime, end: datetime) -> list[Deal]:
+        """Executed deals with start <= time < end, oldest first."""
+
+    def check(self, request: OrderRequest) -> OrderResult:
+        """Ask the broker whether it would take the order, without sending it. FILLED means yes."""
+
+    def send(self, request: OrderRequest) -> OrderResult:
+        """Send a market order once. Never raises after the order may have left, never retries."""

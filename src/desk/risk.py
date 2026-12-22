@@ -1,0 +1,117 @@
+"""Risk manager. Every limit is applied to the worst case: all open stops are hit, the new one too."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from desk.domain import Check, Side, SymbolSpec
+
+_ROUNDING = 1 + 1e-9
+
+
+class RiskLimits(BaseModel):
+    """Shares of capital. The upper bounds are hard: no configuration file can go beyond them."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+    per_trade: float = Field(0.0025, gt=0, le=0.01)
+    open_total: float = Field(0.005, gt=0, le=0.02)
+    daily_loss: float = Field(0.01, gt=0, le=0.03)
+    drawdown: float = Field(0.05, gt=0, le=0.10)
+    """Fall from the highest equity that stops trading until a person has looked at it."""
+    positions: int = Field(4, ge=1, le=8)
+    trades_per_day: int = Field(12, ge=1, le=40)
+
+    @model_validator(mode="after")
+    def _nested(self) -> RiskLimits:
+        if not self.per_trade <= self.open_total <= self.daily_loss <= self.drawdown:
+            raise ValueError("limity musza spelniac: per_trade <= open_total <= daily_loss <= drawdown")
+        return self
+
+
+@dataclass(frozen=True, slots=True)
+class Exposure:
+    """An open position as risk: what is lost, counted from its entry, if its stop is hit."""
+
+    symbol: str
+    side: Side
+    risk: float
+    strategy_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class RiskState:
+    balance: float
+    equity: float
+    day_start: float
+    """Equity at the start of the trading day."""
+    peak: float
+    """Highest equity ever seen."""
+    halted: str
+    """Reason of a stop that only a person can lift; empty when there is none."""
+    exposures: tuple[Exposure, ...]
+    trades_today: int
+
+
+@dataclass(frozen=True, slots=True)
+class Assessment:
+    volume: float
+    risk: float
+    checks: tuple[Check, ...]
+
+    @property
+    def ok(self) -> bool:
+        return all(c.ok for c in self.checks)
+
+
+def assess(state: RiskState, limits: RiskLimits, spec: SymbolSpec, stop_distance: float) -> Assessment:
+    """Size a new position and check it against every limit. The size is never rounded up."""
+    numbers = (state.balance, state.equity, state.day_start, state.peak, stop_distance)
+    if not all(math.isfinite(x) and x > 0 for x in numbers):
+        return Assessment(0.0, 0.0, (Check("numbers", False, "niepoprawny stan rachunku albo stop loss"),))
+
+    capital = min(state.balance, state.equity)
+    budget = limits.per_trade * capital
+    volume = spec.volume_for(budget, stop_distance)
+    risk = volume * spec.loss_per_lot(stop_distance)
+    open_risk = sum(max(e.risk, 0.0) for e in state.exposures)
+    worst = state.balance - open_risk - risk
+
+    def within(name: str, amount: float, limit: float, what: str) -> Check:
+        return Check(name, amount <= limit * _ROUNDING, f"{what} {amount:.2f}, limit {limit:.2f}")
+
+    minimum = spec.min_risk(stop_distance)
+    checks = (
+        Check("halt", not state.halted, state.halted or "brak blokady"),
+        Check(
+            "volume",
+            volume > 0,
+            f"wielkosc {volume:g} lota"
+            if volume > 0
+            else f"najmniejsza pozycja ryzykuje {minimum:.2f}, dozwolone {budget:.2f}",
+        ),
+        within("open_risk", open_risk + risk, limits.open_total * capital, "laczne otwarte ryzyko"),
+        within(
+            "daily_loss", state.day_start - worst, limits.daily_loss * state.day_start, "najgorszy wynik dnia"
+        ),
+        within("drawdown", state.peak - worst, limits.drawdown * state.peak, "najgorsze obsuniecie"),
+        Check(
+            "symbol_free",
+            all(e.symbol != spec.name for e in state.exposures),
+            "jedna pozycja na instrument, bez usredniania",
+        ),
+        Check(
+            "positions",
+            len(state.exposures) < limits.positions,
+            f"otwarte pozycje: {len(state.exposures)} z {limits.positions}",
+        ),
+        Check(
+            "trades_today",
+            state.trades_today < limits.trades_per_day,
+            f"transakcje dzisiaj: {state.trades_today} z {limits.trades_per_day}",
+        ),
+    )
+    return Assessment(volume, risk, checks)
