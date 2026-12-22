@@ -1,6 +1,7 @@
 """The simulated account of DRY_RUN and the market made of recorded prices that feeds it in a replay."""
 
 from collections import deque
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import polars as pl
@@ -286,6 +287,26 @@ def test_a_level_reached_while_the_position_is_being_closed(world):
     assert (result.outcome, result.code) == (Outcome.REJECTED, 10036)
     [_, deal] = w.broker.deals(T0, w.clock.now())
     assert deal.reason == "SL"
+
+
+def test_a_symbol_without_a_price_keeps_its_last_value_and_holds_up_nothing_else(world, monkeypatch):
+    """The broker's own account does the same."""
+    w = world([FLAT, *[(4004.0, 4004.0, 4004.0, 4004.0)] * 20], kind=Live)
+    w.api.add("EURUSD", 1.08, spread=8, digits=5, contract=100_000.0)
+    w.broker.send(w.order())
+    w.broker.send(replace(w.order(sl=1.0, intent="other"), symbol="EURUSD", volume=0.01))
+    w.api.price("XAUUSD", 4004.0)
+    w.wait(2)
+    before, account = w.broker.positions(), w.broker.account()
+    assert before[0].profit > 0
+    w.api.price("XAUUSD", 0.0, 0.0)
+    monkeypatch.setitem(w.api.broken, "copy_rates_range", -1)
+    assert w.broker.positions() == before
+    assert w.broker.account() == account
+    assert w.broker.send(w.order(Side.SHORT, ticket=1)).outcome is Outcome.REJECTED
+    order = replace(w.order(Side.SHORT, ticket=2, intent="other"), symbol="EURUSD", volume=0.01)
+    assert w.broker.send(order).outcome is Outcome.FILLED
+    assert [p.symbol for p in w.broker.positions()] == ["XAUUSD"]
 
 
 def test_a_position_is_closed_by_its_ticket(world):

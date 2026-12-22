@@ -122,7 +122,10 @@ class Executor:
         magic: int,
         busy: Callable[[str], None] = lambda _: None,
     ) -> None:
-        """`busy` is called before every order, because the answer can take minutes."""
+        """`busy` is called before every order, because the answer can take minutes.
+
+        It may fail, so nothing is noted as sent before it.
+        """
         self._db, self._broker, self._book, self._clock = db, broker, book, clock
         self._mode, self._magic, self._busy = mode, magic, busy
         self.holdings: list[Holding] = []
@@ -169,6 +172,7 @@ class Executor:
             max_deviation_points=verdict.deviation,
             magic=self._magic,
         )
+        self._busy(f"zlecenie {request.symbol}")
         answer = self._ask(self._broker.check, request)
         if answer.outcome is Outcome.FILLED:
             self._set(name, state="SENT")
@@ -202,6 +206,7 @@ class Executor:
 
     def _leave(self, name: str, position: Position) -> None:
         request = _closing(name, position, self._magic)
+        self._busy(f"zlecenie {request.symbol}")
         answer = self._ask(self._broker.send, request)
         count = self._attempts[name].count if name in self._attempts else 0
         pause = _PAUSES[min(count, len(_PAUSES) - 1)]
@@ -219,7 +224,6 @@ class Executor:
             self._clock.sleep(_LOOK_PAUSE)
 
     def _ask(self, call: Callable[[OrderRequest], OrderResult], request: OrderRequest) -> OrderResult:
-        self._busy(f"zlecenie {request.symbol}")
         try:
             return call(request)
         except BrokerError as exc:  # by contract only for a senseless request, which has not left

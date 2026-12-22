@@ -11,8 +11,10 @@ account: it knows nothing of the results of the first one and gets only what is 
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from datetime import datetime, timedelta
+from functools import partial
 
 import polars as pl
 
@@ -57,6 +59,8 @@ class PaperBroker:
         self._start, self._currency, self._commission = start, currency, commission_bp
         self._name = f"symulacja {start:.2f} {currency}"
         self._fills = FillModel()
+        self._last: dict[tuple[str, int], float] = {}
+        """Profit and margin of a position while its symbol had a price."""
 
     # -- prices come from the market itself ----------------------------------------------------
 
@@ -95,7 +99,12 @@ class PaperBroker:
         [booked] = self._db.query(sql, (self._name,))
         balance = self._start + booked["net"]
         equity = balance + sum(p.profit for p in held)
-        blocked = sum(self.margin(p.symbol, p.side, p.volume, p.price_open) for p in held)
+        blocked = sum(
+            self._latest(
+                "margin", p.identifier, partial(self.margin, p.symbol, p.side, p.volume, p.price_open)
+            )
+            for p in held
+        )
         return Account(
             login=0,
             server=self._name,
@@ -122,10 +131,19 @@ class PaperBroker:
                 time_open=parse(r["time_open"]),
                 magic=r["magic"],
                 comment=r["comment"],
-                profit=self._result(r, self.quote(r["symbol"]).exit_price(Side(r["side"]))),
+                profit=self._latest("profit", r["identifier"], partial(self._worth, r)),
             )
             for r in self._open()
         ]
+
+    def _worth(self, row: sqlite3.Row) -> float:
+        return self._result(row, self.quote(row["symbol"]).exit_price(Side(row["side"])))
+
+    def _latest(self, what: str, position: int, ask: Callable[[], float]) -> float:
+        """A symbol without a price keeps its last value, as in a terminal, and holds up nothing else."""
+        with suppress(BrokerError):
+            self._last[what, position] = ask()
+        return self._last.get((what, position), 0.0)
 
     def deals(self, start: datetime, end: datetime) -> list[Deal]:
         self._open()
@@ -261,8 +279,14 @@ class PaperBroker:
         Every one at each look: after a break the terminal can have the latest minutes before the missing.
         """
         now = self._clock.now()
-        rows = self._db.query("SELECT * FROM paper WHERE time_close IS NULL ORDER BY identifier")
-        return [r for r in rows if not self._hit(r, now)]
+        rows, still = self._db.query("SELECT * FROM paper WHERE time_close IS NULL ORDER BY identifier"), []
+        for row in rows:
+            ended = False
+            with suppress(BrokerError):  # asked again with the next look, and the others do not wait for it
+                ended = self._hit(row, now)
+            if not ended:
+                still.append(row)
+        return still
 
     def _hit(self, row: sqlite3.Row, now: datetime) -> bool:
         """Close the position in the first minute that touches a level. The stop comes first."""

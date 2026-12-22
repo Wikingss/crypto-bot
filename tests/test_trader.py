@@ -2,14 +2,14 @@
 
 import sqlite3
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import polars as pl
 import pytest
 
-from desk import board, calendar_feed, execution, registry, riskbook, switches, trader
+from desk import board, calendar_feed, registry, riskbook, switches, trader
 from desk.broker import paper
 from desk.broker.base import BrokerError
 from desk.broker.mt5 import Mt5Broker
@@ -381,31 +381,44 @@ def test_after_a_restart_a_refused_signal_is_not_tried_again(rig, by):
     assert len(rig.decisions()) == 1
 
 
-@pytest.mark.parametrize("write", ["the intent", "that the order leaves"])
-def test_one_failed_note_does_not_cost_the_trade(rig, monkeypatch, write):
-    """Another process holds the database just then. The signal is a second old and nothing was sent."""
-    real, note, failed = execution.insert, Executor._set, []
+@pytest.mark.parametrize("nth", range(12))
+def test_one_failed_write_neither_costs_the_trade_nor_doubles_it(rig, monkeypatch, nth):
+    """Another process holds the database, at any moment between the signal and the finished books."""
+    rig.until(T - timedelta(seconds=1))
+    write, counted = Database.write, []
 
-    def fail() -> None:
-        failed.append(rig.clock.now())
-        raise sqlite3.OperationalError("database is locked")
+    @contextmanager
+    def failing(db):
+        counted.append(rig.clock.now())
+        if len(counted) == nth + 1:
+            raise sqlite3.OperationalError("database is locked")
+        with write(db) as con:
+            yield con
 
-    def insert(con, table, row):
-        return fail() if table == "intents" and not failed else real(con, table, row)
-
-    def set_(self, name, **values):
-        return fail() if values.get("state") == "SENT" and not failed else note(self, name, **values)
-
-    if write == "the intent":
-        monkeypatch.setattr(execution, "insert", insert)
-    else:
-        monkeypatch.setattr(Executor, "_set", set_)
-    rig.until(T + timedelta(minutes=2), every=1)
-    assert failed
+    monkeypatch.setattr(Database, "write", failing)
+    rig.until(T + timedelta(minutes=3), every=1)
     assert rig.held() == ["XAUUSD"]
     assert len(rig.api.sent) == 1
-    assert [d["ok"] for d in rig.decisions()] == [True, True]
     assert rig.trade["state"] == "OPEN"
+    assert rig.alarms() == []
+
+
+def test_while_the_broker_thinks_everybody_can_see_what_the_desk_waits_for(rig, monkeypatch):
+    """The answer can take minutes, and the supervisor takes a silent process for a dead one."""
+    seen = []
+
+    def watched(ask):
+        def asked(request):
+            seen.append(rig.beat)
+            return ask(request)
+
+        return asked
+
+    for name in ("order_check", "order_send"):
+        monkeypatch.setattr(rig.api, name, watched(getattr(rig.api, name)))
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert len(seen) >= 2
+    assert {(b.status, b.detail) for b in seen} == {("busy", "zlecenie XAUUSD")}
 
 
 def test_a_note_that_fails_until_the_signal_is_old_ends_it(rig, monkeypatch):
@@ -797,6 +810,30 @@ def test_a_mode_changed_while_the_desk_was_off_is_cleaned_up_first(rig):
 # -- restarts and history --------------------------------------------------------------------------
 
 
+def test_in_a_dry_run_the_owner_hears_of_positions_that_nobody_looks_after(rig, tmp_path):
+    """The books were replaced by a copy that is older than the change to DEMO."""
+    rig.until(T + timedelta(minutes=5))
+    rig.db.close()
+    (tmp_path / "var" / "desk.db").rename(tmp_path / "var" / "lost.db")
+    rig.db = Database(tmp_path / "var" / "desk.db")
+    rig.ctx = replace(rig.ctx, db=rig.db)
+    rig.start()
+    [alarm] = rig.alarms()
+    assert "XAUUSD 0.5" in alarm
+    rig.until(T + timedelta(hours=2), every=120)
+    assert (len(rig.alarms()), len(rig.api.sent)) == (1, 1)  # told once, and in a dry run nothing is sent
+
+
+def test_a_position_of_somebody_else_does_not_matter_in_a_dry_run(make):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.market().connect()
+    order = {"action": 1, "symbol": "XAUUSD", "type": 0, "volume": 0.02, "type_filling": 0, "sl": 0.0}
+    assert rig.api.order_send(order | {"magic": 7, "comment": ""}).retcode == 10009
+    rig.start()
+    assert (rig.held(), rig.alarms()) == (["XAUUSD"], [])
+
+
 def test_a_restart_finds_its_position_again(make):
     rig = make()
     rig.study(trial(Wish()))
@@ -926,10 +963,84 @@ def test_the_desk_starts_without_a_terminal_and_waits_for_it(make):
     assert rig.held() == ["XAUUSD"]
 
 
+@pytest.fixture
+def fast(make) -> Rig:
+    """A position is open, and the computer starts again with a clock that is four hours fast."""
+    rig: Rig = make()
+    rig.study(trial(Wish(at="10:00", hold="16:55")))
+    rig.demo()
+    rig.start()
+    rig.until(at("14:00"), every=600)
+    rig.clock.time += timedelta(hours=4)
+    rig.api.skew = -timedelta(hours=4)
+    rig.trader = Trader(rig.ctx, rig.market())
+    return rig
+
+
+def right(rig: Rig) -> None:
+    """The time service has set the clock."""
+    rig.clock.time -= timedelta(hours=4)
+    rig.api.skew = timedelta(0)
+
+
+def test_a_clock_that_was_fast_does_not_stretch_the_pause_before_the_next_attempt(fast):
+    fast.wait(60)
+    assert "zegar" in fast.beat.detail
+    right(fast)
+    fast.wait(10)
+    assert fast.beat.status == "ok"
+    fast.until(at("16:46"), every=60)
+    assert fast.held() == []
+    assert fast.trade["exit_reason"] == "END_OF_DAY"
+
+
+@pytest.mark.parametrize("wrong", [1, 4])
+def test_a_clock_that_was_fast_does_not_silence_the_alarms(fast, wrong):
+    """The terminal has been out of reach since the start, and the clock was wrong for the first minutes."""
+    collected(fast)
+    fast.api.start_error = -10005
+    fast.wait(60 * wrong, every=5)
+    right(fast)
+    fast.wait(3 * 60 + 10, every=5)
+    assert len(requests(fast)) == 1
+    [alarm] = fast.alarms()
+    assert "XAUUSD" in alarm
+    fast.wait(3600 + 60, every=20)
+    assert len(requests(fast)) == 2
+
+
+def test_a_clock_that_was_fast_does_not_put_off_a_market(make):
+    rig = make()
+    rig.study(trial(Wish(at="14:30")), trial(Wish(at="14:30", stop=20.0), market="GRXEUR", name="a"))
+    rig.start()
+    rig.until(at("11:00"), every=300)
+    rig.clock.time += timedelta(hours=4)
+    rig.wait(15 * 60, every=30)
+    right(rig)
+    rig.api.add("GER40", 24000.0, spread=10, digits=1, contract=0.1)
+    rig.wait(10)
+    assert "rynek GRXEUR ma juz instrument: GER40" in rig.said("info")
+
+
+def test_a_clock_that_was_fast_does_not_stretch_an_outage_of_the_database(fast, monkeypatch):
+    fast.api.start_error = -10005
+    broken = sqlite3.OperationalError("unable to open database file")
+    monkeypatch.setattr(fast.db, "_connection", lambda: (_ for _ in ()).throw(broken))
+    fast.wait(60)
+    right(fast)
+    with pytest.raises(sqlite3.OperationalError):
+        fast.wait(130)
+
+
 def mute(rig, code=-10005) -> None:
     """The program runs and nobody gets an answer from it."""
     rig.api.kill()
     rig.api.start_error = code
+
+
+def collected(rig) -> None:
+    """The terminal has worked before: the collector has written down what the broker offers."""
+    rig.db.insert("instruments", {"symbol": "GOLD", "hash": "1", "ts": "", "spec": "{}"})
 
 
 def requests(rig) -> list[str]:
@@ -977,8 +1088,7 @@ def test_a_terminal_that_was_never_reached_is_left_to_its_owner(make, used):
     rig = make()
     rig.api.start_error = -10005
     if used:
-        with rig.db.write() as con:
-            con.execute("INSERT INTO instruments(symbol, hash, ts, spec) VALUES ('GOLD', '1', '', '{}')")
+        collected(rig)
     rig.start()
     rig.wait(30 * 60, every=10)
     assert len(requests(rig)) == used

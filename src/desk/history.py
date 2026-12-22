@@ -12,8 +12,9 @@ from desk.clock import NEW_YORK, flat_deadline, is_session, short_days
 from desk.data.schema import BAR_SCHEMA
 from desk.quant.bars import Bars, resample
 
-#: Read again with every look, because the last minute was not over the time before.
-_OVERLAP = timedelta(minutes=5)
+#: Read again with every look: the last minute was not over the time before, and after a break of the
+#: connection the terminal can have the latest minutes before the missing ones.
+_OVERLAP = timedelta(hours=26)
 #: A history may begin this much later than asked for: a weekend, or a holiday next to one.
 _EDGE = timedelta(days=4)
 #: The terminal downloads what it lacks, which can take a minute for each such piece.
@@ -58,14 +59,14 @@ class Tape:
 
     def refresh(self, now: datetime) -> None:
         """Read what has happened since the last look, and forget what is too old."""
-        known = self.minutes
-        start = known["t"][-1] - _OVERLAP if known.height else now - self._days
+        known, oldest = self.minutes, now - self._days
+        start = known["t"][-1] - _OVERLAP if known.height else oldest
         fresh = self._broker.minutes(self.symbol, start, now + timedelta(minutes=1))
-        kept = known.filter(pl.col("t") < start, pl.col("t") >= now - self._days - timedelta(days=1))
+        kept = known.filter(pl.col("t") >= oldest - timedelta(days=1)).join(fresh, on="t", how="anti")
         self._keep(kept, fresh)
 
     def _keep(self, *parts: pl.DataFrame) -> None:
-        self.minutes = pl.concat(parts, rechunk=True)
+        self.minutes = pl.concat(parts, rechunk=True).sort("t")
         self._bars.clear()
         self._spreads.clear()
         self._closes.clear()
@@ -116,7 +117,11 @@ class Tape:
         return self._closes[day]
 
     def _ends(self, day: date) -> list[tuple[date, datetime]]:
-        """The end of each of the last ordinary days before `day`."""
+        """The end of each of the last ordinary days before `day`.
+
+        A market can end its week earlier than its days. So the Fridays of the last weeks are always among
+        them, even when the latest were holidays.
+        """
         here = pl.col("t").dt.convert_time_zone(NEW_YORK.key).dt.replace_time_zone(None)
         of = here.dt.offset_by("7h").dt.date()  # the trading day begins at 17:00
         last = (
@@ -125,11 +130,12 @@ class Tape:
             .agg(pl.col("t").max())
             .sort("day")
         )
-        return [
+        ends = [
             (d, t + timedelta(minutes=1))
             for d, t in last.iter_rows()
             if is_session(d) and d not in short_days(d.year)
-        ][-_DAYS:]
+        ]
+        return [e for i, e in enumerate(ends, _DAYS - len(ends)) if i >= 0 or e[0].weekday() == 4]
 
 
 def _disorder(hours: list[timedelta]) -> timedelta:

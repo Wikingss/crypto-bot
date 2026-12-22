@@ -71,7 +71,32 @@ def tape(bars: pl.DataFrame, now: datetime = NOW, days: int = 45) -> Tape:
 # -- minutes ---------------------------------------------------------------------------------------
 
 
-def test_after_the_first_look_only_the_last_minutes_are_asked_for(market):
+@pytest.mark.parametrize("away", [timedelta(minutes=40), timedelta(hours=20)])
+def test_minutes_that_arrive_after_newer_ones_find_their_place(market, away):
+    """After a break of the connection the terminal can have the latest minutes before the missing ones."""
+    feed = Feed(market)
+    feed.now = NOW - away
+    made = Tape(feed, "GOLD.x", "XAUUSD", days=30)  # type: ignore[arg-type]
+    made.refresh(feed.now)
+    known, feed.now = made.minutes.height, NOW
+    feed.bars = market.filter(pl.col("t") >= NOW - timedelta(minutes=2))
+    made.refresh(NOW)
+    assert made.minutes.height == known + 3  # nothing is forgotten because it is not shown for a moment
+    feed.bars, feed.now = market, NOW + timedelta(minutes=15)
+    made.refresh(feed.now)
+    there = market.filter(pl.col("t") >= NOW - timedelta(days=2), pl.col("t") <= feed.now)
+    assert made.minutes.filter(pl.col("t") >= NOW - timedelta(days=2))["t"].to_list() == there["t"].to_list()
+
+
+def test_nothing_is_forgotten_because_the_terminal_shows_less_for_a_moment(market):
+    made = tape(market)
+    before = made.minutes
+    made._broker.bars = market.filter(pl.col("t") < NOW - timedelta(hours=1))
+    made.refresh(NOW)
+    assert made.minutes.equals(before)
+
+
+def test_after_the_first_look_only_the_last_day_is_asked_for(market):
     feed = Feed(market)
     feed.now = NOW - timedelta(minutes=90, seconds=-20)
     made = Tape(feed, "GOLD.x", "XAUUSD", days=30)  # type: ignore[arg-type]
@@ -79,7 +104,7 @@ def test_after_the_first_look_only_the_last_minutes_are_asked_for(market):
     assert feed.asked == [feed.now - timedelta(days=30)]
     feed.now = NOW + timedelta(seconds=2)
     made.refresh(feed.now)
-    assert timedelta(minutes=90) <= feed.now - feed.asked[1] <= timedelta(minutes=100)
+    assert timedelta(days=1) <= feed.now - feed.asked[1] <= timedelta(days=1, hours=4)
     # the minute that was still running at the first look has its final price now
     finished = made.minutes.filter(pl.col("t") < NOW)
     whole = market.filter(pl.col("t") >= finished["t"][0], pl.col("t") < NOW)
@@ -234,6 +259,17 @@ def test_one_broken_day_does_not_move_the_end():
         ~pl.col("t").is_between(datetime(2026, 10, 14, 9, tzinfo=UTC), datetime(2026, 10, 14, 23, tzinfo=UTC))
     )
     assert tape(torn).closes(date(2026, 10, 21)) == tape(dax).closes(date(2026, 10, 21))
+
+
+@pytest.mark.parametrize("day", [date(2026, 12, 18), date(2027, 1, 8), date(2027, 1, 15)], ids=str)
+def test_a_market_that_ends_its_week_early_is_left_in_time_after_the_holidays(day):
+    """The DAX ends a quarter of an hour earlier on Fridays, and this winter two Fridays are holidays."""
+    local = pl.col("t").dt.convert_time_zone(BERLIN.key)
+    weekend = (local.dt.weekday() == 5) & (local.dt.hour() >= 22)
+    holiday = local.dt.date().is_in([date(2026, 12, 25), date(2027, 1, 1)])
+    dax = opened(date(2026, 11, 25), date(2027, 1, 29), BERLIN, "01:15", "22:15").filter(~weekend, ~holiday)
+    closes = tape(dax, datetime(day.year, day.month, day.day, 12, tzinfo=UTC)).closes(day)
+    assert closes.astimezone(BERLIN).strftime("%H:%M") == "21:55"
 
 
 def test_a_half_day_is_no_example_for_the_other_days():

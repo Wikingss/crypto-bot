@@ -68,6 +68,8 @@ _UNFINISHED = ("SENT", "UNKNOWN", "OPEN", "CLOSING")
 _MODE_CHANGE = "zmiana trybu pracy"
 #: What a replay begins with unless the settings say something else.
 _REPLAY_BALANCE = 1000.0
+#: Small corrections of the clock are no news.
+_SET_BACK = timedelta(minutes=1)
 #: How closing without the books has ended, and what it may have left open when nobody can tell.
 _FLAT, _UNKNOWN = "nic nie jest otwarte", "nie wiadomo jakich"
 
@@ -127,9 +129,14 @@ class Trader:
         self._lost_told = False
         self._outage: datetime | None = None
         self._posted: datetime | None = None
+        self._seen = datetime.min.replace(tzinfo=UTC)
+        """The time of the last look."""
 
     def step(self) -> None:
         now = self._clock.now()
+        if self._seen - now > _SET_BACK:
+            self._forget_the_clock(now)
+        self._seen = now
         try:
             try:
                 trouble = self._look(now)
@@ -147,6 +154,14 @@ class Trader:
                 raise
         else:
             self._outage = None
+
+    def _forget_the_clock(self, now: datetime) -> None:
+        """It was fast, perhaps by hours, and has been set right. Whatever was noted by it begins now."""
+        self._again = self._day_again = now
+        self._lost, self._outage = self._lost and now, self._outage and now
+        self._mute, self._asked = self._mute and now, self._asked and now
+        if self._day is not None:
+            self._day.again.update(dict.fromkeys(self._day.again, now))
 
     def _look(self, now: datetime) -> str:
         """Do everything that is due. Returns why nothing can be done, or an empty text."""
@@ -198,10 +213,19 @@ class Trader:
         book = RiskBook(self._db, self._settings.risk, mode)
         magic = self._settings.broker.magic
         executor = Executor(self._db, broker, book, self._clock, mode=mode, magic=magic, busy=self._busy)
+        if mode is Mode.DRY_RUN and not isinstance(self._market, ReplayMarket):
+            self._look_for_forgotten(self._market, magic)
         self._books, self._posted = _Books(mode, broker, book, executor), None
         if self._day is not None:
             self._day.wishes.clear()
         return self._books
+
+    def _look_for_forgotten(self, market: Broker, magic: int) -> None:
+        """The simulation does not look at the broker's account, and books from a copy know nothing of it."""
+        if left := [f"{p.symbol} {p.volume:g}" for p in market.positions() if p.magic == magic]:
+            text = f"na rachunku u brokera sa otwarte pozycje systemu: {', '.join(left)}"
+            text += ". W trybie DRY_RUN nikt ich nie pilnuje, zamknij je w terminalu"
+            self._say("risk", text, severity="critical")
 
     def _broker(self, mode: Mode) -> Broker:
         market, start, currency = self._market, self._settings.paper.balance, "USD"
