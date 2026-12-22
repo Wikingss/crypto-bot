@@ -22,7 +22,7 @@ export const EXIT: Words<Schemas["ExitReason"]> = {
   TIME: "minął czas",
   END_OF_DAY: "koniec dnia",
   SIGNAL: "sygnał odwołany",
-  KILL: "zamknięte awaryjnie",
+  KILL: "zatrzymanie handlu",
   BROKER: "zamknięte poza systemem",
 };
 

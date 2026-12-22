@@ -36,7 +36,7 @@ WINDOWS_AHEAD = timedelta(days=60)
 NOTICE = timedelta(days=30)
 
 MOST_BYTES = 2 * 1024 * 1024
-#: Limit of a single wait for the server, and the age at which a download is given up. Together 20 s.
+#: Limit of a single wait for the server, and the age at which a download that still goes on is given up.
 WAIT, MOST_SECONDS = 5.0, 15.0
 #: Longest pause that a server can ask for.
 LONGEST_PAUSE = timedelta(days=7)

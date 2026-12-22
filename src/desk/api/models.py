@@ -33,7 +33,8 @@ type ExitReason = Annotated[
     Field(
         description="STOP: stop loss. TARGET: cel zysku. TIME: minął czas trzymania. "
         "END_OF_DAY: koniec dnia handlowego. SIGNAL: strategia odwołała sygnał. "
-        "KILL: wyłącznik awaryjny. BROKER: zamknięcie poza systemem (broker albo ręcznie w terminalu)."
+        "KILL: zatrzymanie handlu, czyli wyłącznik awaryjny, limit straty, blokada, zmiana trybu albo "
+        "wyłączenie programu. BROKER: zamknięcie poza systemem (broker albo ręcznie w terminalu)."
     ),
 ]
 type Outcome = Annotated[

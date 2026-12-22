@@ -876,7 +876,7 @@ def test_contract_terms_are_taken_over_as_the_broker_reports_them(api):
         "point",
     ],
 )
-@pytest.mark.parametrize("value", [0.0, None, float("nan"), -1.0])
+@pytest.mark.parametrize("value", [0.0, None, float("nan"), -1.0, 5e-324])
 def test_a_missing_or_zero_term_is_an_error_that_names_it(api, field, value):
     broker = connected(api)
     api.symbols["XAUUSD"][field] = value

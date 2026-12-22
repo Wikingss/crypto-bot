@@ -169,6 +169,8 @@ _FIRST_QUOTE_SECONDS = 5
 _LIST_DELAY = timedelta(minutes=1)
 #: Largest disagreement at which the broker's own tick value is still believed.
 _TICK_VALUE_TOLERANCE = 0.05
+#: No price, step or value of a real contract is smaller. A division by such a number has no end.
+_TINY = 1e-12
 
 
 class Mt5Broker:
@@ -814,6 +816,6 @@ def _complete(answer: Any, what: str, *, whole: str = "", real: str = "", text: 
 
 def _positive(source: Any, field: str, what: str) -> float:
     value = float(getattr(_complete(source, what, real=field), field))
-    if value <= 0:
+    if value < _TINY:
         raise BrokerError(f"{what}: pole {field} musi byc dodatnie, jest {value:g}")
     return value

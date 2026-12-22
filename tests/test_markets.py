@@ -11,12 +11,22 @@ from desk.markets import MARKETS, Group, bet, match
     [
         (
             "XAUUSD",
-            ["XAUUSD", "GOLD", "XAUUSD.m", "XAUUSDm", "XAUUSD.raw", "#XAUUSD", "GOLDmicro", "xauusd_i"],
+            [
+                "XAUUSD",
+                "GOLD",
+                "XAUUSD.m",
+                "XAUUSDm",
+                "XAUUSD.raw",
+                "#XAUUSD",
+                "GOLDmicro",
+                "xauusd_i",
+                "GOLD#",
+            ],
         ),
         ("NSXUSD", ["US100", "NAS100", "USTEC", "US100.cash", "USTECm", "NAS100.i", "US100Cash"]),
         ("SPXUSD", ["US500", "SPX500", "US500.cash", "US500Cash"]),
         ("GRXEUR", ["DE40", "GER40", "DAX40", "DE40.cash", "GER40Cash"]),
-        ("EURUSD", ["EURUSD", "EURUSD.r", "EURUSDm", "EURUSD+", "EURUSD-ECN"]),
+        ("EURUSD", ["EURUSD", "EURUSD.r", "EURUSDm", "EURUSD+", "EURUSD-ECN", "EURUSDm#"]),
     ],
 )
 def test_known_spellings_are_recognised(market, names):

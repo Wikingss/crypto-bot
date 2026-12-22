@@ -192,6 +192,7 @@ class ExitReason(StrEnum):
     END_OF_DAY = "END_OF_DAY"
     SIGNAL = "SIGNAL"
     KILL = "KILL"
+    """The desk stopped trading: kill switch, a limit, a halt, another mode or the end of the program."""
     BROKER = "BROKER"
     """Closed outside the desk: stop-out, manual action in the terminal, broker intervention."""
 
