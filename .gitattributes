@@ -2,3 +2,6 @@
 *.png binary
 *.ico binary
 *.woff2 binary
+# answers of outside services, kept byte for byte
+tests/samples/** -text
+tests/ai/samples/** -text
