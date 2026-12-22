@@ -20,7 +20,9 @@ from desk.domain import Mode
 from desk.lab.report import LabReport
 from desk.lab.universe import trials
 from desk.quant.strategy import code_fingerprint
-from desk.store.db import insert, iso
+from desk.risk import RiskLimits
+from desk.riskbook import RiskBook
+from desk.store.db import dumps, insert, iso
 from tests.api.conftest import NOW, lab_report, publish
 from tests.factories import equity, intent
 
@@ -341,6 +343,53 @@ def test_months_follow_the_trading_day(ctx: Context, client: TestClient):
     assert (december["start_equity"], december["growth"]) == (1010, pytest.approx(0.02))
     # nobody measured the equity in January yet
     assert (january["start_equity"], january["growth"], january["win_rate"]) == (None, None, None)
+
+
+def paid(ctx: Context, closed: datetime, spread: float, **more: Any) -> None:
+    """A trade in gold whose study had reckoned with a spread of 0.20; 1 USD of the price is 0.25 USD."""
+    context = dumps({"quote_spread": spread, "study_spread": 0.20})
+    intent(ctx.db, closed, context=context, **more)
+
+
+def test_the_panel_lays_the_costs_of_the_broker_beside_those_of_the_study(ctx: Context, client: TestClient):
+    equity(ctx.db, NOW - timedelta(days=60), 1000.0)
+    paid(ctx, NOW - timedelta(days=50), 9.0)  # more than 20 sessions ago
+    for hours in range(1, 6):
+        paid(ctx, NOW - timedelta(hours=hours), 0.40, fill_price=3600.04)
+    paid(ctx, NOW - timedelta(hours=1), 0.20, mode="DEMO", fill_price=3600.0)
+    data = client.get("/api/costs").json()
+    assert data["origin"]["mode"] == "DRY_RUN"
+    assert data["costs"] == {
+        "trades": 5, "spread": pytest.approx(0.10), "rest": pytest.approx(0.01),
+        "studied_spread": pytest.approx(0.05), "studied_rest": pytest.approx(0.0125), "dear": True,
+    }  # fmt: skip
+    data = client.get("/api/costs?mode=DEMO").json()
+    assert (data["costs"]["trades"], data["costs"]["dear"]) == (1, False)
+
+
+def test_without_trades_there_are_no_costs(ctx: Context, client: TestClient):
+    assert client.get("/api/costs").json()["costs"] is None
+    intent(ctx.db, NOW - timedelta(hours=1))  # nobody knew then what the study had paid
+    assert client.get("/api/costs").json()["costs"] is None
+
+
+def test_a_month_with_two_amounts_has_no_growth(ctx: Context, client: TestClient):
+    """The desk begins with the whole account; later its owner lets it play with a part."""
+    looks = {
+        datetime(2026, 11, 16, 15, tzinfo=UTC): None,
+        datetime(2026, 12, 15, 15, tzinfo=UTC): None,
+        datetime(2026, 12, 16, 15, tzinfo=UTC): 1000.0,
+        datetime(2027, 1, 4, 15, tzinfo=UTC): 1000.0,
+    }
+    for when, capital in looks.items():
+        book = RiskBook(ctx.db, RiskLimits(capital=capital), Mode.DRY_RUN)
+        book.update(50_000, 50_000, when, account="konto")
+    rows = client.get("/api/monthly").json()["rows"]
+    assert [(r["month"], r["start_equity"], r["growth"]) for r in rows] == [
+        ("2026-11", 50_000, 0.0),
+        ("2026-12", 50_000, None),
+        ("2027-01", 1000, 0.0),
+    ]
 
 
 # -- strategies ----------------------------------------------------------------------------------

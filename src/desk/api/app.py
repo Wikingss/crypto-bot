@@ -312,6 +312,11 @@ def create_app(ctx: Context) -> FastAPI:
         """Result of every session with the running averages."""
         return await read(queries.daily, mode, sessions)
 
+    @app.get("/api/costs")
+    async def costs(mode: ModeOf = None) -> models.CostCheck:
+        """What trades have cost lately, beside what the study reckons with."""
+        return await read(queries.costs, mode)
+
     @app.get("/api/monthly")
     async def monthly(mode: ModeOf = None) -> models.Monthly:
         """Result of every month."""
@@ -455,7 +460,7 @@ def _kill(ctx: Context, reason: str) -> models.Killed:
             ctx.db.set_control("kill", "on", actor="panel", now=now, reason=reason)
         except sqlite3.Error as exc:
             # on a full disk the file is there but empty, and nobody looks into it
-            if not (ctx.state_dir / switches.KILL_FILE).exists():
+            if not switches.kill_files(ctx.state_dir):
                 raise NotStopped from exc
             journaled = False
     kill = models.Kill(engaged=True, reason=reason, since=now, actor="panel")

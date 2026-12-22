@@ -13,6 +13,7 @@ import {
   inR,
   lots,
   number,
+  plural,
   price,
   priceDigits,
   result,
@@ -82,6 +83,7 @@ export function ResultsPage() {
       <Daily sessions={Number(period)} filter={filter} />
       <EquityOverTime days={days} filter={filter} />
       {mode === current && data && <Summary overview={data} />}
+      <Costs filter={filter} />
       <Months filter={filter} />
       <Trades key={mode} filter={filter} />
     </>
@@ -259,6 +261,49 @@ function Summary({ overview }: { overview: Body<"/api/overview"> }) {
           { head: "Od początku", cell: ([, show]) => show(total), figure: true },
         ]}
       />
+    </Section>
+  );
+}
+
+/** The one question about the broker that a month on a demo account can answer. */
+function Costs({ filter }: { filter: Filter }) {
+  const answer = useAnswer("/api/costs", filter);
+  return (
+    <Section title="Koszty" aside={<span className="note">średnio na transakcję, 20 sesji</span>}>
+      <Loaded answer={answer}>
+        {({ costs, origin }) => {
+          if (!costs) return <Empty>{NOTHING}</Empty>;
+          const { trades, spread, rest, studied_spread, studied_rest, dear } = costs;
+          return (
+            <>
+              {dear && (
+                <p className="warning">
+                  Ponad półtora raza więcej niż w badaniu. Z takimi kosztami większość strategii tylko traci,
+                  więc poszukaj tańszego brokera.
+                </p>
+              )}
+              <p className="note">
+                Policzone z {plural(trades, "transakcji", "transakcji", "transakcji")}. Konta demo zwykle nie
+                mają poślizgu, a prawdziwe mają, dlatego porównuj przede wszystkim spread.
+              </p>
+              <Table
+                name="Koszty"
+                rows={[
+                  { name: "Spread", paid: spread, studied: studied_spread },
+                  { name: "Poślizg i prowizja", paid: rest, studied: studied_rest },
+                  { name: "Razem", paid: spread + rest, studied: studied_spread + studied_rest },
+                ]}
+                id={(r) => r.name}
+                columns={[
+                  { head: inCurrency("Kwoty", origin.currency), cell: (r) => r.name },
+                  { head: "Na rachunku", cell: (r) => number(r.paid, 3), figure: true },
+                  { head: "W badaniu", cell: (r) => number(r.studied, 3), figure: true },
+                ]}
+              />
+            </>
+          );
+        }}
+      </Loaded>
     </Section>
   );
 }

@@ -186,7 +186,7 @@ def _objections(
     elif m["spread"] - usual > max(usual, NOTICEABLE * stop):
         yield f"spread {m['spread']:.5g}, a zwykle o tej godzinie {usual:.5g}"
     if m.get("cost_r", 0.0) > MAX_COST:
-        yield f"koszt wejscia i wyjscia {m['cost_r']:.3f} R, dozwolone {MAX_COST:.3f} R"
+        yield f"koszt wejscia i wyjscia {m['cost_r']:.3f} R, tanio jest do {MAX_COST:.3f} R"
     if "budget" not in m:
         yield "nie wiadomo, ile wolno zaryzykowac"
     elif c.spec is not None and stop > 0 and c.spec.volume_for(c.budget, stop) == 0:
@@ -206,7 +206,7 @@ def store(db: Database, rows: Sequence[Row], now: datetime) -> None:
     chosen = sorted(r.market for r in rows if r.eligible)
     # the table has no column for the lab's name of a market, so the journal remembers it
     choice = {"eligible": chosen, "symbols": {r.symbol: r.market for r in rows}}
-    text = f"Rynki nadajace sie teraz do handlu: {', '.join(chosen) or 'zaden'}"
+    text = f"Rynki, ktore skaner ocenia teraz dobrze: {', '.join(chosen) or 'zaden'}"
     changed = choice != _last_choice(db)
     with db.write() as con:
         # a clock that was ahead has left scans of a time to come, and they would stay the newest

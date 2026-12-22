@@ -24,6 +24,9 @@ from desk.store.db import Database, iso, parse
 WINDOWS = (20, 60)
 #: What the study pays on top of the spread.
 _STUDY = FillModel()
+#: Costs so many times those of the study are worth a word, once a few trades have shown them. With the
+#: spreads of 2024-2026 no month came to that; with those costs most of the strategies only lose.
+_DEAR, _SOME = 1.5, 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +144,10 @@ class Costs:
         """
         everything = (self.spread + self.rest) / (self.studied_spread + self.studied_rest)
         return max(self.spread / self.studied_spread, everything)
+
+    @property
+    def dear(self) -> bool:
+        return self.trades >= _SOME and self.times > _DEAR
 
 
 def costs(db: Database, mode: Mode, last: date, count: int) -> Costs | None:

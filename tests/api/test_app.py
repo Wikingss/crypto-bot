@@ -424,7 +424,7 @@ def test_nothing_secret_leaves_the_server_wherever_it_was_written_down(entrusted
     pages = [path for path, methods in app.openapi()["paths"].items() if "get" in methods]
     answers = [client.get(path, params={"role": "auditor"}) for path in pages]
     answers.append(client.post("/api/kill", json={"reason": said}, headers=KILL))
-    assert len(answers) == 16
+    assert len(answers) == 17
     told = 0
     for answer in answers:
         assert answer.status_code == 200, answer.url
@@ -754,6 +754,21 @@ def test_a_file_without_the_reason_is_still_a_stop(
     assert answer.json()["journaled"] is False
 
 
+@pytest.mark.usefixtures("full_disk")
+def test_a_file_that_the_owner_has_made_with_another_ending_is_a_stop_as_well(
+    ctx: Context, client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    (ctx.state_dir / "KILL.txt").touch()
+
+    def fail(*_: object, **__: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", fail)
+    answer = client.post("/api/kill", json={"reason": "stop"}, headers=KILL)
+    assert switches.killed(ctx.db, ctx.state_dir)
+    assert answer.status_code == 200
+
+
 def test_many_fingers_on_the_kill_switch_at_once_do_no_harm(ctx: Context):
     with TestClient(api.create_app(ctx), base_url=HOME) as client, ThreadPoolExecutor(8) as crowd:
         pressed = [
@@ -770,7 +785,7 @@ def test_nothing_but_the_kill_switch_can_be_changed_from_the_panel(ctx: Context)
     paths = api.create_app(ctx).openapi()["paths"]
     changing = {(p, m) for p, methods in paths.items() for m in methods if m != "get"}
     assert changing == {("/api/kill", "post")}
-    assert len(paths) == 16
+    assert len(paths) == 17
 
 
 # -- the process ---------------------------------------------------------------------------------

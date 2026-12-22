@@ -124,6 +124,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/costs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Costs
+         * @description What trades have cost lately, beside what the study reckons with.
+         */
+        get: operations["costs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/monthly": {
         parameters: {
             query?: never;
@@ -978,6 +998,54 @@ export interface components {
              */
             problem: string | null;
         };
+        /** CostCheck */
+        CostCheck: {
+            /**
+             * Now
+             * Format: date-time
+             * @description Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło.
+             */
+            now: string;
+            origin: components["schemas"]["Origin"];
+            /** @description Średnio na transakcję, w walucie rachunku; null, gdy nie ma czego porównać */
+            costs: components["schemas"]["Costs"] | null;
+        };
+        /**
+         * Costs
+         * @description What an average trade has cost, and beside it what the study reckons with for the same trades.
+         */
+        Costs: {
+            /**
+             * Trades
+             * @description Ile zamkniętych transakcji z ostatnich 20 sesji porównano
+             */
+            trades: number;
+            /**
+             * Spread
+             * @description Spread brokera w chwili decyzji
+             */
+            spread: number;
+            /**
+             * Rest
+             * @description Poślizg na wejściu i na stop lossie razem z prowizją; ujemne, gdy ceny były lepsze niż zamówione. Na rachunku demo poślizgu zwykle nie ma, na prawdziwym jest.
+             */
+            rest: number;
+            /**
+             * Studied Spread
+             * @description Spread, który badanie płaciło na tym rynku o tej godzinie
+             */
+            studied_spread: number;
+            /**
+             * Studied Rest
+             * @description Poślizg i prowizja, które zakłada badanie
+             */
+            studied_rest: number;
+            /**
+             * Dear
+             * @description Czy to ponad półtora raza więcej niż w badaniu
+             */
+            dear: boolean;
+        };
         /**
          * Curve
          * @description Running sum of daily results at month ends.
@@ -1694,7 +1762,7 @@ export interface components {
             start_equity: number | null;
             /**
              * Growth
-             * @description Wynik netto jako część kapitału z początku miesiąca; 0.02 to 2%
+             * @description Wynik netto jako część kapitału z początku miesiąca; 0.02 to 2%. Null także w miesiącu, w którym zmienił się rachunek albo kwota dla systemu.
              */
             growth: number | null;
         };
@@ -3057,6 +3125,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Daily"];
+                };
+            };
+            /** @description Każda odmowa i każda awaria ma tę samą postać */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    costs: {
+        parameters: {
+            query?: {
+                /** @description Wyniki którego trybu; domyślnie tego, który jest włączony */
+                mode?: components["schemas"]["Mode"] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostCheck"];
                 };
             };
             /** @description Każda odmowa i każda awaria ma tę samą postać */

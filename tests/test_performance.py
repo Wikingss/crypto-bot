@@ -168,3 +168,17 @@ def test_nothing_is_said_about_costs_without_the_numbers_of_the_study(db):
 def test_how_many_times_dearer_than_the_study(db, paid, times):
     traded(db, at(5), **paid)
     assert costs(db, Mode.DRY_RUN, FRIDAY, 20).times == pytest.approx(times)
+
+
+@pytest.mark.parametrize(
+    ("trades", "spread", "dear"),
+    [
+        (5, 0.31, True),
+        (5, 0.29, False),  # up to 1.5 times the study: a month like that is nothing unusual
+        (4, 0.90, False),  # so few say nothing about a broker
+    ],
+)
+def test_only_a_clear_difference_of_several_trades_makes_a_broker_dear(db, trades, spread, dear):
+    for _ in range(trades):
+        traded(db, at(5), spread=spread, studied=0.20)
+    assert costs(db, Mode.DRY_RUN, FRIDAY, 20).dear is dear

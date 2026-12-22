@@ -38,7 +38,7 @@ def test_wrong_usage_is_explained(
 
 def test_every_answer_has_a_model_and_a_short_name(schema: dict[str, Any]):
     operations = [o for path in schema["paths"].values() for o in path.values()]
-    assert len(operations) == 16
+    assert len(operations) == 17
     for operation in operations:
         answer = operation["responses"]["200"]["content"]["application/json"]["schema"]
         assert answer["$ref"].startswith("#/components/schemas/")

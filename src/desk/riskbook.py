@@ -149,9 +149,8 @@ class RiskBook:
             return _Memory(look.account, beyond, look.day, equity, "", equity, look.paid_in, "", 0), news
         if old.account != look.account or gone:  # its own money counts, but what is stopped stays so
             old = replace(old, start=equity, high_water=equity, paid_in=look.paid_in)
-            news.append(
-                _News(f"inny rachunek albo inna jego czesc niz dotad, limity licza sie od {equity:.2f}")
-            )
+            text = f"inny rachunek albo inna jego czesc niz dotad, limity licza sie od {equity:.2f}"
+            news.append(_News(text, f"part:{self._mode.value}"))
 
         extra = look.paid_in - old.paid_in
         clear = look.certain and (extra > 0 or look.flat)

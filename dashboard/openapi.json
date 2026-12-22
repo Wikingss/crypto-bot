@@ -311,6 +311,55 @@
         }
       }
     },
+    "/api/costs": {
+      "get": {
+        "summary": "Costs",
+        "description": "What trades have cost lately, beside what the study reckons with.",
+        "operationId": "costs",
+        "parameters": [
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Mode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Wyniki którego trybu; domyślnie tego, który jest włączony",
+              "title": "Mode"
+            },
+            "description": "Wyniki którego trybu; domyślnie tego, który jest włączony"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostCheck"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/monthly": {
       "get": {
         "summary": "Monthly",
@@ -1810,6 +1859,84 @@
         "title": "CalendarSource",
         "description": "An outside list. It can only add windows and raise an alarm, never remove anything."
       },
+      "CostCheck": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin"
+          },
+          "costs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Costs"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Średnio na transakcję, w walucie rachunku; null, gdy nie ma czego porównać"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "origin",
+          "costs"
+        ],
+        "title": "CostCheck"
+      },
+      "Costs": {
+        "properties": {
+          "trades": {
+            "type": "integer",
+            "title": "Trades",
+            "description": "Ile zamkniętych transakcji z ostatnich 20 sesji porównano"
+          },
+          "spread": {
+            "type": "number",
+            "title": "Spread",
+            "description": "Spread brokera w chwili decyzji"
+          },
+          "rest": {
+            "type": "number",
+            "title": "Rest",
+            "description": "Poślizg na wejściu i na stop lossie razem z prowizją; ujemne, gdy ceny były lepsze niż zamówione. Na rachunku demo poślizgu zwykle nie ma, na prawdziwym jest."
+          },
+          "studied_spread": {
+            "type": "number",
+            "title": "Studied Spread",
+            "description": "Spread, który badanie płaciło na tym rynku o tej godzinie"
+          },
+          "studied_rest": {
+            "type": "number",
+            "title": "Studied Rest",
+            "description": "Poślizg i prowizja, które zakłada badanie"
+          },
+          "dear": {
+            "type": "boolean",
+            "title": "Dear",
+            "description": "Czy to ponad półtora raza więcej niż w badaniu"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "trades",
+          "spread",
+          "rest",
+          "studied_spread",
+          "studied_rest",
+          "dear"
+        ],
+        "title": "Costs",
+        "description": "What an average trade has cost, and beside it what the study reckons with for the same trades."
+      },
       "Curve": {
         "properties": {
           "name": {
@@ -3222,7 +3349,7 @@
               }
             ],
             "title": "Growth",
-            "description": "Wynik netto jako część kapitału z początku miesiąca; 0.02 to 2%"
+            "description": "Wynik netto jako część kapitału z początku miesiąca; 0.02 to 2%. Null także w miesiącu, w którym zmienił się rachunek albo kwota dla systemu."
           }
         },
         "additionalProperties": false,

@@ -39,7 +39,7 @@ from desk.lab import report
 from desk.performance import sessions
 from desk.quant.regime import Regime
 from desk.reports import discreet
-from desk.store.db import iso
+from desk.store.db import dumps, iso
 from tests.factories import intent
 
 ROOT = Path(__file__).parents[2]
@@ -140,6 +140,7 @@ def trade(
         signal_time=iso(opened - timedelta(seconds=2)), requested_price=round(price - side * slip, digits),
         fill_price=round(price, digits), fill_time=iso(opened), exit_reason=reason,
         close_price=round(price + side * stop * r, digits), gross=round(net - costs, 2), costs=costs,
+        context=dumps({"quote_spread": 0.02 * stop, "study_spread": 0.018 * stop}),
     )  # fmt: skip
     return name, net
 

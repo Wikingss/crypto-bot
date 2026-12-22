@@ -426,11 +426,33 @@ class Daily(Answer):
     rows: list[DayResult] = Field(description="Sesje od najstarszej, także te bez transakcji")
 
 
+class Costs(_Part):
+    """What an average trade has cost, and beside it what the study reckons with for the same trades."""
+
+    trades: int = Field(description="Ile zamkniętych transakcji z ostatnich 20 sesji porównano")
+    spread: float = Field(description="Spread brokera w chwili decyzji")
+    rest: float = Field(
+        description="Poślizg na wejściu i na stop lossie razem z prowizją; ujemne, gdy ceny były lepsze niż "
+        "zamówione. Na rachunku demo poślizgu zwykle nie ma, na prawdziwym jest."
+    )
+    studied_spread: float = Field(description="Spread, który badanie płaciło na tym rynku o tej godzinie")
+    studied_rest: float = Field(description="Poślizg i prowizja, które zakłada badanie")
+    dear: bool = Field(description="Czy to ponad półtora raza więcej niż w badaniu")
+
+
+class CostCheck(Answer):
+    origin: Origin
+    costs: Costs | None = Field(
+        description="Średnio na transakcję, w walucie rachunku; null, gdy nie ma czego porównać"
+    )
+
+
 class Month(Figures):
     month: str = Field(description="Miesiąc w postaci RRRR-MM")
     start_equity: float | None = Field(description="Pierwszy odczyt kapitału w tym miesiącu")
     growth: float | None = Field(
-        description="Wynik netto jako część kapitału z początku miesiąca; 0.02 to 2%"
+        description="Wynik netto jako część kapitału z początku miesiąca; 0.02 to 2%. "
+        "Null także w miesiącu, w którym zmienił się rachunek albo kwota dla systemu."
     )
 
 

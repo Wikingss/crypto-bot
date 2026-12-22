@@ -186,6 +186,7 @@ export const actor = named({
   supervisor: "nadzorca",
 });
 
+/** By the code of a switch and its value, or by the code alone where the value tells a person nothing. */
 const SWITCHES: Record<string, string> = {
   "kill on": "Handel zatrzymany wyłącznikiem",
   "kill off": "Wyłącznik zwolniony, handel dozwolony",
@@ -193,14 +194,18 @@ const SWITCHES: Record<string, string> = {
   "mode DRY_RUN": "Tryb zmieniony na symulację",
   "experiments on": "Strategie na próbę włączone na rachunku demo",
   "experiments off": "Strategie na próbę wyłączone na rachunku demo",
+  "demo-account": "Zlecenia dozwolone na tym jednym rachunku",
+  "try-order": "Próba zlecenia",
+  paper: "Pieniądze symulacji",
 };
 
 /** What happened. The journal names switches by their codes, everything else is already a sentence. */
 export function alert({ kind, text, payload, time }: Schemas["Alert"]): string {
   const { key, value, reason } = payload as { key?: unknown; value?: unknown; reason?: unknown };
-  const what = kind === "control" ? SWITCHES[`${String(key)} ${String(value)}`] : undefined;
+  const [code = ""] = String(key).split(":");
+  const what = kind === "control" ? (SWITCHES[`${code} ${String(value)}`] ?? SWITCHES[code]) : undefined;
   if (!what) return commas(inWarsaw(text, time));
-  return reason ? `${what}: ${String(reason)}` : what;
+  return reason ? `${what}: ${commas(String(reason))}` : what;
 }
 
 export const ROLE: Record<string, { name: string; job: string }> = {

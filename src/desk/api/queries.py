@@ -376,10 +376,21 @@ def daily(ctx: Context, mode: models.Mode | None, sessions: int) -> models.Daily
     )
 
 
+def costs(ctx: Context, mode: models.Mode | None) -> models.CostCheck:
+    now = _now(ctx)
+    origin = _origin(ctx, mode)
+    found = performance.costs(ctx.db, Mode(origin.mode), trading_day(now), performance.WINDOWS[0])
+    return models.CostCheck(
+        now=now, origin=origin, costs=found and models.Costs(**asdict(found), dear=found.dear)
+    )
+
+
 def monthly(ctx: Context, mode: models.Mode | None) -> models.Monthly:
     now = _now(ctx)
     origin = _origin(ctx, mode)
     history = _history(ctx.db, origin.mode, now)
+    switched = ctx.db.query("SELECT ts FROM events WHERE kind = 'risk' AND ref = ?", (f"part:{origin.mode}",))
+    mixed = {trading_day(parse(e["ts"])).replace(day=1) for e in switched}  # two amounts in one month
     rows = []
     for (year, month), group in groupby(history, key=lambda d: (d.day.year, d.day.month)):
         begin, end = date(year, month, 1), date(year + month // 12, month % 12 + 1, 1)
@@ -394,7 +405,7 @@ def monthly(ctx: Context, mode: models.Mode | None) -> models.Monthly:
                 **asdict(figures),
                 month=f"{begin:%Y-%m}",
                 start_equity=start,
-                growth=figures.net / start if start and start > 0 else None,
+                growth=figures.net / start if start and start > 0 and begin not in mixed else None,
             )
         )
     return models.Monthly(now=now, origin=origin, rows=rows)
