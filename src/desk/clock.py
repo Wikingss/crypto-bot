@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Protocol
 from zoneinfo import ZoneInfo
@@ -25,6 +26,8 @@ ROLLOVER = time(17, 0)
 REOPEN = time(18, 0)
 #: Every position is closed by then: spreads widen and swaps are charged at the rollover.
 FLAT_BY = time(16, 45)
+#: On US holidays and half days the markets stop between 13:00 and 14:45, index CFDs first.
+EARLY_FLAT_BY = time(12, 45)
 
 MAX_CALIBRATION_ERROR = timedelta(seconds=120)
 
@@ -55,8 +58,69 @@ def trading_day(moment: datetime) -> date:
     return (moment.astimezone(NEW_YORK).replace(tzinfo=None) + timedelta(hours=7)).date()
 
 
+def _monday(year: int, month: int, nth: int) -> date:
+    """The nth Monday of a month; -1 is the last one."""
+    if nth < 0:
+        last = date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+        return last - timedelta(days=last.weekday())
+    first = date(year, month, 1)
+    return first + timedelta(days=(7 - first.weekday()) % 7 + 7 * (nth - 1))
+
+
+def _good_friday(year: int) -> date:
+    """Two days before Easter Sunday (Gregorian computus, Meeus/Jones/Butcher)."""
+    a, (b, c) = year % 19, divmod(year, 100)
+    d, e = divmod(b, 4)
+    h = (19 * a + b - d - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    i, k = divmod(c, 4)
+    week = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * week) // 451
+    month, day = divmod(h + week - 7 * m + 114, 31)
+    return date(year, month, day + 1) - timedelta(days=2)
+
+
+def _observed(day: date) -> date:
+    return day + timedelta(days={5: -1, 6: 1}.get(day.weekday(), 0))
+
+
+@lru_cache(maxsize=64)
+def short_days(year: int) -> frozenset[date]:
+    """US holidays and half days, on which futures and the CFDs that follow them end early or do not open."""
+    thanksgiving = _monday(year, 11, 1) + timedelta(days=3)
+    thanksgiving += timedelta(days=21 if thanksgiving.day <= 7 else 14)
+    independence = date(year, 7, 4)
+    days = {
+        date(year, 1, 1),
+        _monday(year, 1, 3),
+        _monday(year, 2, 3),
+        _good_friday(year),
+        _monday(year, 5, -1),
+        _observed(independence),
+        _monday(year, 9, 1),
+        thanksgiving,
+        thanksgiving + timedelta(days=1),
+        date(year, 12, 24),
+        _observed(date(year, 12, 25)),
+        date(year, 12, 31),
+    }
+    if year >= 2022:
+        days.add(_observed(date(year, 6, 19)))
+    if independence.weekday() in (1, 2, 3, 4):
+        days.add(date(year, 7, 3))
+    return frozenset(days)
+
+
 def flat_deadline(day: date) -> datetime:
-    return datetime.combine(day, FLAT_BY, NEW_YORK).astimezone(UTC)
+    """Moment by which every position of that trading day must be closed."""
+    limit = EARLY_FLAT_BY if day in short_days(day.year) else FLAT_BY
+    return datetime.combine(day, limit, NEW_YORK).astimezone(UTC)
+
+
+def flat_deadlines(days: npt.NDArray[np.int64]) -> npt.NDArray[np.int64]:
+    """`flat_deadline` for many day ordinals at once, in microseconds since 1970."""
+    unique, where = np.unique(days, return_inverse=True)
+    limits = [round(flat_deadline(date.fromordinal(int(d))).timestamp() * 1e6) for d in unique]
+    return np.asarray(np.asarray(limits, dtype=np.int64)[where], dtype=np.int64)
 
 
 def is_market_open(moment: datetime) -> bool:

@@ -1,15 +1,18 @@
 """Trading calendar and broker server clock."""
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import numpy as np
 import pytest
 
 from desk.clock import (
+    FLAT_BY,
+    NEW_YORK,
     SERVER_ZONES,
     ClockError,
     detect_server_zone,
     flat_deadline,
+    flat_deadlines,
     is_market_open,
     server_offset,
     trading_day,
@@ -92,3 +95,40 @@ def test_server_timezone_rule_is_recognised_from_the_daily_pause(name, gold_year
 def test_unknown_server_clock_is_an_error_not_a_guess(gold_year):
     with pytest.raises(ClockError, match="strefy"):
         detect_server_zone(gold_year + 1234 * 60)
+
+
+@pytest.mark.parametrize(
+    ("day", "name"),
+    [
+        (date(2024, 1, 15), "Martin Luther King"),
+        (date(2024, 2, 19), "Presidents"),
+        (date(2024, 3, 29), "Good Friday"),
+        (date(2024, 5, 27), "Memorial"),
+        (date(2024, 6, 19), "Juneteenth"),
+        (date(2020, 7, 3), "Independence Day observed on Friday"),
+        (date(2021, 7, 5), "Independence Day observed on Monday"),
+        (date(2024, 7, 3), "eve of Independence Day"),
+        (date(2024, 9, 2), "Labor"),
+        (date(2024, 11, 28), "Thanksgiving"),
+        (date(2024, 11, 29), "day after Thanksgiving"),
+        (date(2024, 12, 24), "Christmas Eve"),
+        (date(2024, 12, 31), "New Year's Eve"),
+    ],
+)
+def test_on_us_holidays_positions_are_closed_before_the_early_end(day, name):
+    assert flat_deadline(day) == datetime.combine(day, time(12, 45), NEW_YORK).astimezone(UTC), name
+
+
+@pytest.mark.parametrize(
+    "day", [date(2019, 6, 19), date(2024, 1, 16), date(2024, 7, 5), date(2024, 11, 27), date(2025, 4, 17)]
+)
+def test_ordinary_days_run_until_the_usual_deadline(day):
+    assert flat_deadline(day) == datetime.combine(day, FLAT_BY, NEW_YORK).astimezone(UTC)
+
+
+def test_deadlines_for_many_days_match_the_single_day_function():
+    days = np.array(
+        [date(2024, 7, 3).toordinal(), date(2024, 7, 5).toordinal(), date(2024, 1, 5).toordinal()]
+    )
+    expected = [round(flat_deadline(date.fromordinal(int(d))).timestamp() * 1e6) for d in days]
+    assert flat_deadlines(days).tolist() == expected

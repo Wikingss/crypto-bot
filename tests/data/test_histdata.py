@@ -1,11 +1,21 @@
 """HistData import: file clock, bid/ask minute bars, rejection of unusable rows."""
 
-from datetime import UTC, datetime, timedelta
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
 
 import polars as pl
 import pytest
 
-from desk.data.histdata import parse_m1, parse_ticks, resolve_clock, ticks_to_m1
+from desk.data.barstore import BarStore
+from desk.data.histdata import (
+    SpreadProfile,
+    import_minute_archives,
+    measure_spread,
+    parse_m1,
+    parse_ticks,
+    ticks_to_m1,
+)
 from desk.data.schema import BAR_SCHEMA
 
 
@@ -89,38 +99,54 @@ def test_empty_input_gives_an_empty_typed_frame():
     assert ticks_to_m1(ticks).schema == pl.Schema(BAR_SCHEMA)
 
 
-def _week(friday_last: datetime, sunday_first: datetime, pause: tuple[int, int] | None) -> pl.Series:
-    """Minutes of one trading week in the clock of the file, with an optional daily pause (hours)."""
-    minutes, t = [], friday_last - timedelta(days=4)
-    while t <= sunday_first + timedelta(days=1):
-        weekend = friday_last < t < sunday_first
-        if not weekend and not (pause and pause[0] <= t.hour < pause[1]):
-            minutes.append(t)
-        t += timedelta(minutes=1)
-    return pl.Series(minutes, dtype=pl.Datetime("us"))
-
-
-# Between the American and the European clock change the two candidate clocks differ by one hour.
-# Until 2018 the files follow New York, from 2019 on they follow the European dates.
+# For three weeks in March and one in autumn America and Europe are not on the same season. Until 2018
+# the vendor changed the clock on the American dates, from 2019 on the European ones. Each release below
+# came out at 08:30 New York, and its price spike sits at the given minute of the file.
 @pytest.mark.parametrize(
-    ("market", "friday_last", "sunday_first", "pause", "friday_last_utc"),
+    ("file_minute", "release"),
     [
-        ("gold", (2012, 3, 16, 16, 59), (2012, 3, 18, 18, 0), (17, 18), (2012, 3, 16, 20, 59)),
-        ("gold", (2024, 3, 15, 15, 59), (2024, 3, 17, 17, 0), (16, 17), (2024, 3, 15, 20, 59)),
-        ("euro", (2012, 3, 16, 16, 59), (2012, 3, 18, 17, 0), None, (2012, 3, 16, 20, 59)),
-        ("euro", (2024, 3, 15, 15, 59), (2024, 3, 17, 16, 0), None, (2024, 3, 15, 20, 59)),
-        ("gold", (2024, 11, 1, 15, 59), (2024, 11, 3, 18, 0), (16, 17), (2024, 11, 1, 20, 59)),
+        (b"20120316 083000", (2012, 3, 16, 12, 30)),  # US CPI
+        (b"20181102 083000", (2018, 11, 2, 12, 30)),  # US payrolls
+        (b"20191101 073000", (2019, 11, 1, 12, 30)),  # US payrolls
+        (b"20240312 073000", (2024, 3, 12, 12, 30)),  # US CPI
+        (b"20241101 073000", (2024, 11, 1, 12, 30)),  # US payrolls
+        (b"20241213 083000", (2024, 12, 13, 13, 30)),  # both sides of the ocean on winter time
     ],
 )
-def test_clock_of_the_file_is_recognised_in_the_weeks_when_it_matters(
-    market, friday_last, sunday_first, pause, friday_last_utc
-):
-    last = datetime(*friday_last)  # noqa: DTZ001
-    series = _week(last, datetime(*sunday_first), pause)  # noqa: DTZ001
-    utc = resolve_clock(series)
-    assert utc[series.index_of(last)] == _utc(*friday_last_utc)
+def test_the_seasonal_change_of_the_file_clock_is_followed(file_minute, release):
+    bars, _ = parse_m1(file_minute + b";1.1;1.2;1.0;1.1;0\n")
+    ticks, _ = parse_ticks(file_minute + b"000,1.1,1.2,0\n")
+    assert bars["t"][0] == ticks["t"][0] == _utc(*release)
 
 
-def test_outside_those_weeks_both_clocks_agree_and_no_decision_is_needed():
-    series = pl.Series([datetime(2024, 1, 10, 9, 30), datetime(2024, 7, 10, 9, 30)])  # noqa: DTZ001
-    assert resolve_clock(series).to_list() == [_utc(2024, 1, 10, 14, 30), _utc(2024, 7, 10, 13, 30)]
+def test_spread_profile_is_the_worst_sample_of_each_new_york_hour():
+    calm = parse_ticks(b"20180501 100000000,100.0,100.01,0\n20180501 110000000,100.0,100.02,0\n")[0]
+    wild = parse_ticks(b"20251001 100000000,200.0,200.04,0\n20251001 110000000,200.0,200.02,0\n")[0]
+    profile = measure_spread([calm, wild])
+    # in basis points of the price, so a doubled price level does not distort the comparison
+    assert profile.bp[10] == pytest.approx(2.0)
+    assert profile.bp[11] == pytest.approx(2.0)
+    # an hour without quotes takes the widest known spread instead of pretending to be free
+    assert profile.bp[3] == pytest.approx(2.0)
+
+
+def test_minute_archives_get_a_modelled_ask_side(tmp_path: Path):
+    archive = tmp_path / "EURUSD_M1_2019.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("DAT_ASCII_EURUSD_M1_2019.csv", "20190705 083000;1.0;1.2;0.9;1.1;0\n")
+        z.writestr("readme.txt", "x")
+    profile = SpreadProfile(tuple(100.0 if h == 8 else 0.0 for h in range(24)))
+    store = BarStore(tmp_path / "bars")
+    (result,) = import_minute_archives([archive], store, {"EURUSD": profile}, workers=1)
+    assert (result.symbol, result.bars, result.error) == ("EURUSD", 1, "")
+    row = store.load("histdata-m1", "EURUSD").row(0, named=True)
+    assert row["sp"] == pytest.approx(0.01)  # 100 bp of the minute's opening price
+    assert (row["ao"], row["ah"], row["al"], row["ac"]) == pytest.approx((1.01, 1.21, 0.91, 1.11))
+
+
+def test_minute_archive_without_a_spread_profile_is_refused(tmp_path: Path):
+    archive = tmp_path / "GBPUSD_M1_2019.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("a.csv", "20190705 083000;1.0;1.2;0.9;1.1;0\n")
+    (result,) = import_minute_archives([archive], BarStore(tmp_path / "b"), {}, workers=1)
+    assert "spread" in result.error
