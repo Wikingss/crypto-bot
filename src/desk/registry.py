@@ -146,7 +146,7 @@ def sync(db: Database, report: LabReport, *, now: datetime) -> None:
                 if trial.verdict == "APPROVED":
                     approved.append(name)
         if approved:  # besides their own entries, by which the audit knows since when they are in
-            text = f"nowe badanie potwierdzilo strategie: {', '.join(approved)}"
+            text = f"nowe badanie dopuscilo strategie: {', '.join(approved)}"
             payload = {"message": f"{text}; handluja takze bez polecenia desk experiments on"}
             log(con, "rejestr", "strategy", payload, now=now, ref="phone:approved", severity="warning")
 

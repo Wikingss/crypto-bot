@@ -159,7 +159,7 @@ def test_the_owner_hears_of_strategies_that_need_no_consent_to_experiments(db):
     registry.sync(db, both, now=NOW)
     [(severity, text)] = told()
     assert severity == "warning"
-    assert f"potwierdzilo strategie: {GOLD.id}, {INDEX.id}; handluja takze bez" in text
+    assert f"nowe badanie dopuscilo strategie: {GOLD.id}, {INDEX.id}; handluja takze bez" in text
     registry.suspend(db, GOLD.id, actor="audytor", now=NOW, reason="wyniki ponizej oczekiwan")
     registry.sync(db, report(NOW.replace(month=7), gold="APPROVED", index="APPROVED"), now=NOW)
     assert len(told()) == 1  # a suspended strategy stays so, whatever a new study says
