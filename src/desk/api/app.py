@@ -11,14 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import logging
 import mimetypes
 import os
 import re
 import sqlite3
-import sys
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, Concatenate, Literal
@@ -38,7 +38,7 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 from desk import board, switches
 from desk.api import models, queries
 from desk.context import Context
-from desk.reports import private
+from desk.reports import discreet, private
 from desk.store.db import Database
 
 #: The built dashboard, see `dashboard/` in the repository.
@@ -87,6 +87,8 @@ BeforeId = Annotated[
 ModeOf = Annotated[
     models.Mode | None, Query(description="Wyniki którego trybu; domyślnie tego, który jest włączony")
 ]
+
+_log = logging.getLogger(__name__)
 
 
 class Workers:
@@ -360,7 +362,7 @@ def create_app(ctx: Context) -> FastAPI:
 def run(ctx: Context) -> None:
     api = ctx.settings.api
     # the connections of `ctx` have the patience of a program, here somebody sits in front of a screen
-    with Database(ctx.db.path, patience=PATIENCE) as db:
+    with _own_log(ctx), Database(ctx.db.path, patience=PATIENCE) as db:
         server = uvicorn.Server(
             uvicorn.Config(
                 create_app(replace(ctx, db=db)),
@@ -370,6 +372,7 @@ def run(ctx: Context) -> None:
                 loop="asyncio:SelectorEventLoop",
                 http=Line,
                 ws="none",
+                log_config=None,
                 log_level="warning",
                 access_log=False,
                 server_header=False,
@@ -389,6 +392,23 @@ def run(ctx: Context) -> None:
                 f"Panel nie wystartowal: port {api.port} jest zajety albo zablokowany. Zamknij drugi panel"
                 " albo zmien port w config/desk.toml, sekcja [api]."
             ) from None
+
+
+@contextmanager
+def _own_log(ctx: Context) -> Iterator[None]:
+    """What the server and its libraries report is written down without secrets, tracebacks included."""
+
+    class Discreet(logging.Formatter):
+        def format(self, record: logging.LogRecord) -> str:
+            return discreet(super().format(record), private(ctx))
+
+    handler = logging.StreamHandler()
+    handler.setFormatter(Discreet("%(asctime)s %(levelname)s %(message)s"))
+    logging.getLogger().addHandler(handler)
+    try:
+        yield
+    finally:
+        logging.getLogger().removeHandler(handler)
 
 
 class Files(StaticFiles):
@@ -432,7 +452,7 @@ async def _beats(read: Workers, pulse: Pulse) -> None:
         try:
             await read(lambda _: pulse.step())
         except sqlite3.Error as exc:
-            print(f"api: brak znaku zycia w bazie: {exc}", file=sys.stderr)
+            _log.warning("brak znaku zycia w bazie: %s", exc)
         await asyncio.sleep(BEAT)
 
 

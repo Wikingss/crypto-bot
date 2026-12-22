@@ -2,6 +2,7 @@
 
 import asyncio
 import errno
+import logging
 import mimetypes
 import socket
 import sqlite3
@@ -366,55 +367,61 @@ def test_every_parameter_is_checked(client: TestClient, query: str, name: str):
     assert name in answer.json()["error"]
 
 
-def test_nothing_secret_leaves_the_server_wherever_it_was_written_down(
-    tmp_path: Path, clock: StoppedClock, monkeypatch: pytest.MonkeyPatch
-):
-    # other processes write messages of the broker, of libraries and of the owner into the same database
+@pytest.fixture
+def entrusted(tmp_path: Path, clock: StoppedClock, monkeypatch: pytest.MonkeyPatch) -> Iterator[Context]:
+    """A desk with an account and every secret. All of them stand in the sentence `SAID`."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-tajne")
     monkeypatch.setenv("DESK_ALERT_URL", "https://ntfy.example/tajne")
     monkeypatch.setenv("DESK_PING_URL", "https://ping.example/tajne")
     config = tmp_path / "config" / "desk.toml"
     config.parent.mkdir()
     config.write_text("[broker]\nlogin = 10012345\n", encoding="utf-8")
-    said = "konto 10012345, sk-ant-tajne, https://ntfy.example/tajne i https://ping.example/tajne"
-    record = {"message": said, "login": 10012345, said: [{"deep": said}, 10012345]}
-    with open_context(config, clock=clock) as ctx:
-        db = ctx.db
-        beat_all(ctx)
-        board.beat(db, "collector", NOW, status="error", detail=said)
-        views = (
-            ACCOUNT.model_copy(update={"login": "10012345", "server": said}),
-            GATE.model_copy(update={"blocked_by": [said]}),
-            RISK.model_copy(update={"halted": said}),
-            board.SymbolsView(rows=[QUOTE.model_copy(update={"state": said})]),
-        )
-        board.post_all(db, views, NOW)
-        intent(db, state="UNKNOWN", message=said)
-        checks = [{"name": "kill", "ok": False, "detail": said}]
-        db.log("trader", "gate", {"ok": False, "intent": "t1", "checks": checks}, now=NOW)
-        db.log("trader", "order", record | {"intent": "t1"}, now=NOW)
-        audited = db.log("trader", "error", record, now=NOW, ref=said, severity="critical")
-        db.log("collector", "calendar", record, now=NOW, ref="forexfactory", severity="warning")
-        db.log("agents", "ai", record, now=NOW, ref="auditor")
-        scanner.store(db, [scanner.Row("XAUUSD", "GOLD.pro", False, 1.0, {}, (said,))], NOW)
-        switches.kill(db, ctx.state_dir, actor="cli", now=NOW, reason=said)
-        finding = {"text": said, "severity": "high", "events": [audited]}
-        content = dumps({"summary": said, "findings": [finding], "record": record})
-        report = {"ts": iso(NOW), "role": "auditor", "model": "m", "content": content, "sources": "[]"}
-        db.insert("ai_reports", report)
-        idea = {"ts": iso(NOW), "source": "scientist", "kind": "x", "payload": dumps(record), "status": "NEW"}
-        db.insert("proposals", idea | {"note": said})
-        pause = {"start": iso(NOW), "stop": iso(NOW + timedelta(hours=1)), "symbols": "[]", "source": "x"}
-        db.insert("blackouts", pause | {"reason": said, "created": iso(NOW)})
-        strategy = {"id": "a-1", "family": "a", "version": 1, "params": dumps(record), "fingerprint": "f"}
-        strategy |= {"symbols": "[]", "status": "RESEARCH", "reason": said, "updated": iso(NOW)}
-        db.insert("strategies", strategy)
+    with open_context(config, clock=clock) as context:
+        yield context
 
-        app = api.create_app(ctx)
-        client = TestClient(app, base_url=HOME)
-        pages = [path for path, methods in app.openapi()["paths"].items() if "get" in methods]
-        answers = [client.get(path) for path in pages]
-        answers.append(client.post("/api/kill", json={"reason": said}, headers=KILL))
+
+SAID = "konto 10012345, sk-ant-tajne, https://ntfy.example/tajne i https://ping.example/tajne"
+
+
+def test_nothing_secret_leaves_the_server_wherever_it_was_written_down(entrusted: Context):
+    # other processes write messages of the broker, of libraries and of the owner into the same database
+    said, ctx, db = SAID, entrusted, entrusted.db
+    record = {"message": said, "login": 10012345, said: [{"deep": said}, 10012345]}
+    beat_all(ctx)
+    board.beat(db, "collector", NOW, status="error", detail=said)
+    views = (
+        ACCOUNT.model_copy(update={"login": "10012345", "server": said}),
+        GATE.model_copy(update={"blocked_by": [said]}),
+        RISK.model_copy(update={"halted": said}),
+        board.SymbolsView(rows=[QUOTE.model_copy(update={"state": said})]),
+    )
+    board.post_all(db, views, NOW)
+    intent(db, state="UNKNOWN", message=said)
+    checks = [{"name": "kill", "ok": False, "detail": said}]
+    db.log("trader", "gate", {"ok": False, "intent": "t1", "checks": checks}, now=NOW)
+    db.log("trader", "order", record | {"intent": "t1"}, now=NOW)
+    audited = db.log("trader", "error", record, now=NOW, ref=said, severity="critical")
+    db.log("collector", "calendar", record, now=NOW, ref="forexfactory", severity="warning")
+    db.log("agents", "ai", record, now=NOW, ref="auditor")
+    scanner.store(db, [scanner.Row("XAUUSD", "GOLD.pro", False, 1.0, {}, (said,))], NOW)
+    switches.kill(db, ctx.state_dir, actor="cli", now=NOW, reason=said)
+    finding = {"text": said, "severity": "high", "events": [audited]}
+    content = dumps({"summary": said, "findings": [finding], "record": record})
+    report = {"ts": iso(NOW), "role": "auditor", "model": "m", "content": content, "sources": "[]"}
+    db.insert("ai_reports", report)
+    idea = {"ts": iso(NOW), "source": "scientist", "kind": "x", "payload": dumps(record), "status": "NEW"}
+    db.insert("proposals", idea | {"note": said})
+    pause = {"start": iso(NOW), "stop": iso(NOW + timedelta(hours=1)), "symbols": "[]", "source": "x"}
+    db.insert("blackouts", pause | {"reason": said, "created": iso(NOW)})
+    strategy = {"id": "a-1", "family": "a", "version": 1, "params": dumps(record), "fingerprint": "f"}
+    strategy |= {"symbols": "[]", "status": "RESEARCH", "reason": said, "updated": iso(NOW)}
+    db.insert("strategies", strategy)
+
+    app = api.create_app(ctx)
+    client = TestClient(app, base_url=HOME)
+    pages = [path for path, methods in app.openapi()["paths"].items() if "get" in methods]
+    answers = [client.get(path) for path in pages]
+    answers.append(client.post("/api/kill", json={"reason": said}, headers=KILL))
     assert len(answers) == 15
     told = 0
     for answer in answers:
@@ -423,6 +430,28 @@ def test_nothing_secret_leaves_the_server_wherever_it_was_written_down(
         assert "10012345" not in answer.text, answer.url
         told += answer.text.count("konto ***45")
     assert told >= 20  # the sentences themselves are there
+
+
+def test_nothing_secret_gets_into_the_log_of_the_server(
+    entrusted: Context, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+):
+    def fail(*_: object, **__: object) -> None:
+        raise sqlite3.OperationalError(SAID)
+
+    monkeypatch.setattr(board, "beat", fail)
+    damaged = {"ts": SAID, "source": "scientist", "kind": "x", "payload": "{}", "status": "NEW"}
+    entrusted.db.insert("proposals", damaged)
+    libraries = ("uvicorn", "uvicorn.error", "fastapi", "asyncio", "concurrent.futures")
+    with serving(entrusted, monkeypatch) as (port, _):
+        assert httpx.get(f"http://127.0.0.1:{port}/api/ai", trust_env=False).status_code == 500
+        for name in libraries:
+            logging.getLogger(name).error("%s mowi: %s", name, SAID)
+    log = "".join(capfd.readouterr())
+    assert "Traceback" in log
+    assert [name for name in libraries if f"{name} mowi: konto ***45, ***, *** i ***" not in log] == []
+    assert "brak znaku zycia w bazie: konto ***45" in log
+    assert "tajne" not in log
+    assert "10012345" not in log
 
 
 def test_only_a_whole_secret_is_taken_out_of_a_text(ctx: Context):
@@ -754,7 +783,7 @@ def test_the_process_shows_signs_of_life(ctx: Context, built: Path):
 
 
 def test_the_signs_of_life_go_on_also_after_a_failure(
-    ctx: Context, clock: StoppedClock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ctx: Context, clock: StoppedClock, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
     # the supervisor restarts a panel that has been silent for two minutes
     assert board.SILENCE["api"].total_seconds() > 3 * api.BEAT
@@ -772,7 +801,7 @@ def test_the_signs_of_life_go_on_also_after_a_failure(
         clock.moment = NOW + timedelta(minutes=1)
         assert seen_at(ctx, clock.moment)
         assert client.get("/api/health").status_code == 200
-    assert "database is locked" in capsys.readouterr().err
+    assert "database is locked" in caplog.text
 
 
 def test_a_missing_dashboard_shows_in_the_sign_of_life(
