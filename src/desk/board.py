@@ -6,6 +6,7 @@ reads what it posted, together with the time, and must treat an old row as old.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
@@ -154,6 +155,7 @@ class GateView(_View):
     mode: Literal["DRY_RUN", "DEMO"]
     open: bool
     blocked_by: list[str]
+    """Reasons in words, ready to be shown."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,11 +165,16 @@ class Posted[T]:
 
 
 def post(db: Database, view: _View, now: datetime) -> None:
+    post_all(db, (view,), now)
+
+
+def post_all(db: Database, views: Iterable[_View], now: datetime) -> None:
+    """Views of the same moment, written together: a reader sees all of them or none."""
     with db.write() as con:
-        con.execute(
+        con.executemany(
             "INSERT INTO board(name, ts, payload) VALUES (?, ?, ?)"
             " ON CONFLICT(name) DO UPDATE SET ts = excluded.ts, payload = excluded.payload",
-            (type(view).__name__, iso(now), view.model_dump_json()),
+            [(type(view).__name__, iso(now), view.model_dump_json()) for view in views],
         )
 
 

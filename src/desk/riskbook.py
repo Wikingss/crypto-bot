@@ -22,6 +22,8 @@ class RiskBook:
     def __init__(self, db: Database, limits: RiskLimits, mode: Mode) -> None:
         self._db, self._limits, self._mode = db, limits, mode
         self._balance = self._equity = 0.0
+        self._written: datetime | None = None
+        """Minute of the last write."""
 
     def update(
         self, balance: float, equity: float, now: datetime, *, exposures: Sequence[Exposure] = ()
@@ -30,7 +32,9 @@ class RiskBook:
         if not all(math.isfinite(x) and x > 0 for x in (balance, equity)):
             raise ValueError(f"niepoprawne saldo rachunku: {balance}, kapital {equity}")
         self._balance, self._equity = balance, equity
-        day = trading_day(now)
+        day, minute = trading_day(now), now.replace(second=0, microsecond=0)
+        if minute == self._written and not self._news(equity, day):
+            return
         with self._db.write() as con:
             row = _row(con, self._mode)
             if row is None:
@@ -52,7 +56,16 @@ class RiskBook:
                 if not row["halted"] and fall >= self._limits.drawdown * peak:
                     reason = f"obsuniecie {fall:.2f} od szczytu {peak:.2f}, limit {self._limits.drawdown:.1%}"
                     _halt(con, self._mode, reason, now)
-            self._snapshot(con, now, sum(max(e.risk, 0.0) for e in exposures))
+            self._snapshot(con, minute, sum(max(e.risk, 0.0) for e in exposures))
+        self._written = minute
+
+    def _news(self, equity: float, day: date) -> bool:
+        """Is there anything that cannot wait for the next minute? Every write waits for the disk."""
+        row = self._db.one("SELECT * FROM risk_state WHERE mode = ?", (self._mode.value,))
+        if row is None or day > date.fromisoformat(row["day"]) or equity > row["high_water"]:
+            return True
+        fall: float = row["high_water"] - equity
+        return not row["halted"] and fall >= self._limits.drawdown * row["high_water"]
 
     def halt(self, reason: str, *, now: datetime) -> None:
         """Stop all new trades until a person has looked at it. The first reason is kept."""
@@ -114,12 +127,12 @@ class RiskBook:
         )
         return sum(trading_day(parse(r["signal_time"])) == day for r in rows)
 
-    def _snapshot(self, con: sqlite3.Connection, now: datetime, open_risk: float) -> None:
+    def _snapshot(self, con: sqlite3.Connection, minute: datetime, open_risk: float) -> None:
         con.execute(
             "INSERT OR IGNORE INTO equity(mode, ts, balance, equity, open_risk) VALUES (?, ?, ?, ?, ?)",
             (
                 self._mode.value,
-                iso(now.replace(second=0, microsecond=0)),
+                iso(minute),
                 self._balance,
                 self._equity,
                 open_risk,

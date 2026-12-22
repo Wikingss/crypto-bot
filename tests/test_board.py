@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from pydantic_core import PydanticSerializationError
 
 from desk import board
 from desk.store.db import Database
@@ -53,6 +54,16 @@ def test_posted_views_come_back_typed_with_their_time(db):
     assert posted is not None
     assert posted.value == view
     assert posted.time == NOW
+
+
+def test_views_of_one_moment_are_written_together(db):
+    gate = board.GateView(mode="DEMO", open=True, blocked_by=[])
+    broken = board.TerminalView.model_construct(connected=object())  # cannot be written
+    with pytest.raises(PydanticSerializationError):
+        board.post_all(db, [gate, broken], NOW)
+    assert board.read(db, board.GateView) is None
+    board.post_all(db, [gate, board.PositionsView(rows=[])], NOW)
+    assert board.read(db, board.GateView).time == board.read(db, board.PositionsView).time == NOW
 
 
 def test_lists_are_posted_as_one_view(db):

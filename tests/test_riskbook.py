@@ -1,5 +1,7 @@
 """The memory of the risk manager: it survives restarts and cannot be talked out of a halt."""
 
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -140,6 +142,29 @@ def test_equity_is_written_once_a_minute(db):
     rows = db.query("SELECT * FROM equity ORDER BY ts")
     assert [parse(r["ts"]) for r in rows] == [NOW, NOW + timedelta(minutes=1), NOW + timedelta(minutes=2)]
     assert [r["open_risk"] for r in rows] == [2.5] * 3
+
+
+def test_the_disk_is_left_alone_while_nothing_new_happens(db):
+    """The account is looked at every second, and every write waits for the disk."""
+    b = book(db)
+    b.update(1000.0, 1000.0, NOW)
+    with closing(sqlite3.connect(db.path)) as other:
+
+        def writes() -> int:
+            return other.execute("PRAGMA data_version").fetchone()[0]
+
+        before = writes()
+        for second in range(1, 50):
+            b.update(1000.0, 999.0, NOW + timedelta(seconds=second))
+        assert writes() == before
+        assert b.state(()).equity == 999.0
+        b.update(1001.0, 1001.0, NOW + timedelta(seconds=50))  # a new peak cannot wait
+        assert writes() != before
+        before = writes()
+        b.update(1001.0, 950.0, NOW + timedelta(seconds=51))  # and neither can a halt
+        assert writes() != before
+    assert b.state(()).peak == 1001.0
+    assert b.state(()).halted
 
 
 def test_every_limit_is_shown_in_money(db):
