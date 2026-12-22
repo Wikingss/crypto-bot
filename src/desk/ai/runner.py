@@ -163,8 +163,8 @@ class Runner:
         if reason in PASSING and waited < _TRIES and role.due(now + _WAIT) == due:
             again = now + _WAIT
             text += f", sprobuje ponownie o {again.astimezone(WARSAW):%H:%M}"
-        # Of a trouble that lasts, the owner hears when it begins and when nobody tries any more. A limit
-        # that was reached is no trouble by itself, and it would be told again every day.
+        # Of a trouble that lasts, the owner hears when it begins and when the tries end, also for lack of
+        # money. A limit that was reached is no trouble by itself, and it would be told again every day.
         quiet = not reason or (again if waited else reason == "budget")
         self._db.log(
             PROCESS,
