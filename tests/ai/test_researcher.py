@@ -10,6 +10,7 @@ from desk.ai import researcher
 from desk.ai.client import AiUnavailable, RoleContext
 from desk.ai.sources import FEEDS
 from desk.config import OPUS, Settings
+from desk.reports import discreet
 from desk.store.db import Database, iso, parse
 from tests.ai.doubles import NOW, Web, asked, changed, entry, error, feed, message, tables
 from tests.test_trader import Rig, T
@@ -29,7 +30,7 @@ def db(tmp_path):
 def morning(db, *entries) -> RoleContext:
     page = feed(*(entries or [entry("Unscheduled press conference", STATEMENT, date=FRESH)]))
     web = Web({FED: page, SPEECHES: feed(), ECB: feed(), BEA: feed()})
-    return RoleContext(Settings(), db, web.client)
+    return RoleContext(Settings(), db, web.client, discreet)
 
 
 def number(ctx: RoleContext, title="Unscheduled press conference") -> str:
@@ -67,7 +68,7 @@ NOTHING_NEW = "w sprawdzonych zrodlach nie ma nowych ogloszen"
 def test_without_anything_new_nobody_is_asked(db):
     web = Web(dict.fromkeys((FED, SPEECHES, ECB, BEA), feed()))
     model, claude = asked(db)
-    assert researcher.run(RoleContext(Settings(), db, web.client), model, NOW) == NOTHING_NEW
+    assert researcher.run(RoleContext(Settings(), db, web.client, discreet), model, NOW) == NOTHING_NEW
     assert (claude.requests, tables(db)["ai_calls"], tables(db)["ai_reports"]) == ([], [], [])
 
 

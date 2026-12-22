@@ -22,8 +22,8 @@ from desk.ai.budget import estimate_tokens
 from desk.ai.client import Model, RoleContext
 from desk.ai.sources import clean, plain
 from desk.clock import NEW_YORK, flat_deadline, is_session
-from desk.reports import describe, discreet, problems
-from desk.store.db import Database, Event, dumps, insert, iso, log
+from desk.reports import describe, problems
+from desk.store.db import Event, dumps, insert, iso, log
 
 ROLE = "auditor"
 
@@ -116,8 +116,6 @@ def run(ctx: RoleContext, model: Model, now: datetime) -> int | str:
     db, session = ctx.db, last_session(now)
     # from audit to audit, so that a night, a weekend or a holiday belongs to the session after it
     start, end = due(_session_before(session)), due(session)
-    login = ctx.settings.broker.login
-    hide = (str(login),) if login else ()
 
     trades = db.query(_TRADES, {"start": iso(start), "end": iso(end)})
     decisions = [
@@ -143,9 +141,9 @@ def run(ctx: RoleContext, model: Model, now: datetime) -> int | str:
         "problems": len(trouble),
     }
     sections = [
-        _about_trades(db, trades, hide),
-        _about_refusals(decisions, hide),
-        _about_problems(trouble, hide),
+        _about_trades(ctx, trades),
+        _about_refusals(ctx, decisions),
+        _about_problems(ctx, trouble),
     ]
     facts = [fact for section in sections for fact in _fitting(section)]
     missing = sum(map(len, sections)) - len(facts)
@@ -216,12 +214,12 @@ ORDER BY id
 """
 
 
-def _about_trades(db: Database, trades: list[sqlite3.Row], hide: tuple[str, ...]) -> list[_Fact]:
+def _about_trades(ctx: RoleContext, trades: list[sqlite3.Row]) -> list[_Fact]:
     if not trades:
         return []
     found: dict[str, list[int]] = {t["id"]: [] for t in trades}
     wanted = {"start": min(t["signal_time"] for t in trades), "names": dumps(list(found))}
-    for row in db.query(_OF_TRADES, wanted):
+    for row in ctx.db.query(_OF_TRADES, wanted):
         for name in {row["ref"], row["intent"]} & found.keys():
             found[name].append(row["id"])
     facts = []
@@ -241,20 +239,20 @@ def _about_trades(db: Database, trades: list[sqlite3.Row], hide: tuple[str, ...]
             "closed": _minute(t["close_time"]),
         }
         if t["message"]:
-            about["message"] = _said(t["message"], hide)
+            about["message"] = _said(ctx, t["message"])
         kept = events if len(events) <= 8 else [*events[:4], *events[-4:]]
         facts.append(_Fact("trade", tuple(kept), dumps(about)))
     return facts
 
 
-def _about_refusals(decisions: Iterable[tuple[int, dict[str, Any]]], hide: tuple[str, ...]) -> list[_Fact]:
+def _about_refusals(ctx: RoleContext, decisions: Iterable[tuple[int, dict[str, Any]]]) -> list[_Fact]:
     failed: dict[str, list[tuple[int, str]]] = {}
     for number, payload in decisions:
         checks = payload.get("checks")
         for check in checks if payload.get("ok") is False and isinstance(checks, list) else ():
             if isinstance(check, dict) and check.get("ok") is False:
-                name = _said(check.get("name"), hide)
-                failed.setdefault(name, []).append((number, _said(check.get("detail"), hide)))
+                name = _said(ctx, check.get("name"))
+                failed.setdefault(name, []).append((number, _said(ctx, check.get("detail"))))
     return [
         _Fact(
             "refused",
@@ -265,13 +263,13 @@ def _about_refusals(decisions: Iterable[tuple[int, dict[str, Any]]], hide: tuple
     ]
 
 
-def _about_problems(trouble: list[Event], hide: tuple[str, ...]) -> list[_Fact]:
+def _about_problems(ctx: RoleContext, trouble: list[Event]) -> list[_Fact]:
     """Alarms first, then warnings, each from the newest."""
     return [
         _Fact(
             "problem",
             (e.id,),
-            f"{e.ts:%Y-%m-%dT%H:%M} {e.severity} {e.kind} from {e.actor}: {_said(describe(e), hide)}",
+            f"{e.ts:%Y-%m-%dT%H:%M} {e.severity} {e.kind} from {e.actor}: {_said(ctx, describe(e))}",
         )
         for e in sorted(trouble, key=lambda e: e.severity != "critical")
     ]
@@ -325,9 +323,9 @@ def _minute(moment: str | None) -> str | None:
     return moment[:16] if moment else None
 
 
-def _said(text: object, hide: tuple[str, ...]) -> str:
-    """Words of the broker or of the program, without account numbers and without markup."""
-    return clean(discreet(str(text), hide), 250)
+def _said(ctx: RoleContext, text: object) -> str:
+    """Words of the broker or of the program, without secrets and without markup."""
+    return clean(ctx.discreet(str(text)), 250)
 
 
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")

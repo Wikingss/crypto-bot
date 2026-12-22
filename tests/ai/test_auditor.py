@@ -2,13 +2,15 @@
 
 import json
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 
 import httpx
 import pytest
 
 from desk.ai import auditor
 from desk.ai.client import RoleContext
-from desk.config import BrokerSettings, Settings
+from desk.config import Settings
+from desk.reports import discreet
 from desk.store.db import Database, iso, log
 from tests.ai.doubles import asked, changed, message, tables
 from tests.factories import equity, intent
@@ -29,7 +31,7 @@ def db(tmp_path):
 @pytest.fixture
 def ctx(db):
     with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(500))) as http:
-        yield RoleContext(Settings(), db, http)
+        yield RoleContext(Settings(), db, http, discreet)
 
 
 def gate(db, ok, *failed, moment=NOON, intent_id="", detail="spread 0.9, dozwolony 0.6") -> int:
@@ -151,7 +153,7 @@ def test_figures_are_made_by_code_and_stored_next_to_the_findings(ctx, db):
 def test_results_of_a_desk_that_kept_no_books_yet_are_missing_and_not_zero(tmp_path):
     with Database(tmp_path / "new.db") as empty, httpx.Client() as http:
         problem(empty)
-        report, question = run(RoleContext(Settings(), empty, http))
+        report, question = run(RoleContext(Settings(), empty, http, discreet))
     assert report["figures"]["session"] is None
     assert report["figures"]["last_20_sessions"]["daily_mean"] is None
     assert '"session":null' in question
@@ -378,7 +380,7 @@ def test_text_of_the_journal_stays_data(ctx, db):
 
 def test_account_numbers_do_not_leave_the_computer(db):
     with httpx.Client() as http:
-        ctx = RoleContext(Settings(broker=BrokerSettings(login=54321)), db, http)
+        ctx = RoleContext(Settings(), db, http, partial(discreet, hide=("54321",)))
         gate(db, False, "books", detail="pozycja 987654321 nie nalezy do rachunku 54321")
         problem(db, "rachunek 54321, zlecenie 123456789")
         intent(db, NOON, message="login 54321")

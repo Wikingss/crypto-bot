@@ -7,6 +7,7 @@ schema, or `AiUnavailable` with one of `REASONS`.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, NoReturn, Protocol
@@ -107,6 +108,9 @@ class RoleContext:
     settings: Settings
     db: Database
     http: httpx.Client
+    discreet: Callable[[str], str]
+    """Takes secrets and account numbers out of the words of others. To be used before such a text is cut:
+    of a secret that was cut in two, nobody can tell any more what it is."""
 
 
 class _Lost(Exception):
@@ -235,9 +239,21 @@ class _Receipt(BaseModel):
         return "unfinished", str(self.stop_reason)
 
 
+def _without(text: str, hide: Iterable[str]) -> str:
+    """Only what has to be hidden is replaced. Any other long number may be an amount, or belong to a
+    journal entry, and by these numbers the auditor names its proof."""
+    for secret in filter(None, hide):
+        if secret.isdigit():  # an account: the same digits inside a longer number or a price mean nothing
+            text = re.sub(rf"(?<!\d)(?<!\d\.){secret}(?!\d|\.\d)", f"***{secret[-2:]}", text)
+        else:
+            text = text.replace(secret, "***")
+    return text
+
+
 class ClaudeModel:
-    def __init__(self, client: anthropic.Anthropic, budget: Budget) -> None:
-        self._client, self._budget = client, budget
+    def __init__(self, client: anthropic.Anthropic, budget: Budget, hide: Sequence[str]) -> None:
+        """`hide` is what no question may contain, whoever asks it."""
+        self._client, self._budget, self._hide = client, budget, hide
 
     def ask[M: BaseModel](
         self,
@@ -250,6 +266,7 @@ class ClaudeModel:
         max_tokens: int,
         effort: Effort,
     ) -> Answer[M]:
+        system, content = _without(system, self._hide), _without(content, self._hide)
         shape = dumps(schema.model_json_schema())
         prompt = _ADDED_TOKENS + sum(estimate_tokens(text) for text in (system, content, shape))
         worst = worst_case(model, prompt, max_tokens)

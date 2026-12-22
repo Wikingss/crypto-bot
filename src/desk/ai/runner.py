@@ -16,6 +16,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
+from functools import partial
 from pathlib import Path
 
 import anthropic
@@ -81,12 +82,12 @@ class Runner:
         """`service` is the connection to the models. Without a usable key it is never touched."""
         self._ctx, self._db, self._hide = ctx, ctx.db, private(ctx)
         self._budget = Budget(ctx.db, ctx.settings.ai, ctx.clock)
-        self._reach = RoleContext(ctx.settings, ctx.db, feeds)
+        self._reach = RoleContext(ctx.settings, ctx.db, feeds, partial(discreet, hide=self._hide))
         self._forbidden = _forbidden(ctx)
         self._model: Model | None = None
         if not self._forbidden:
             client = connect(ctx.secrets.anthropic_api_key, self._busy, service)
-            self._model = ClaudeModel(client, self._budget)
+            self._model = ClaudeModel(client, self._budget, self._hide)
         self._doing = ""
         for role in ROLES:
             if calls := self._unwritten(role):

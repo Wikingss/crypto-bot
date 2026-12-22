@@ -29,7 +29,7 @@ from desk.lab.report import LabReport
 from desk.lab.universe import trials
 from desk.quant.strategies import FAMILIES, build, catalogue
 from desk.quant.strategy import Strategy
-from desk.store.db import Database, dumps, insert, iso
+from desk.store.db import dumps, insert, iso
 
 ROLE = "scientist"
 SOURCE = "ai:scientist"
@@ -107,7 +107,7 @@ def run(ctx: RoleContext, model: Model, now: datetime) -> int | str:
     answer = model.ask(
         ROLE,
         SYSTEM,
-        _question(ctx.db, lab, earlier, free),
+        _question(ctx, lab, earlier, free),
         Ideas,
         model=ctx.settings.ai.scientist,
         max_tokens=_MAX_ANSWER,
@@ -223,7 +223,7 @@ def _payload(row: sqlite3.Row) -> dict[str, Any]:
 # -- the question --------------------------------------------------------------------------------
 
 
-def _question(db: Database, lab: LabReport, earlier: Sequence[sqlite3.Row], free: int) -> str:
+def _question(ctx: RoleContext, lab: LabReport, earlier: Sequence[sqlite3.Row], free: int) -> str:
     first, last = min(t.research.start for t in lab.trials), max(t.research.end for t in lab.trials)
     tested = [
         f"{t.id}; {_settings(t.params)}; {t.research.trades}; {t.research.mean_r:.3f};"
@@ -232,7 +232,7 @@ def _question(db: Database, lab: LabReport, earlier: Sequence[sqlite3.Row], free
     ]
     live = [
         f"{r['strategy_id']}; {r['mode']}; {r['trades']}; {r['mean_r']:.3f}; {r['first']}; {r['last']}"
-        for r in db.query(
+        for r in ctx.db.query(
             "SELECT strategy_id, mode, COUNT(*) AS trades, AVG(r_multiple) AS mean_r,"
             " DATE(MIN(close_time)) AS first, DATE(MAX(close_time)) AS last"
             " FROM intents WHERE state = 'CLOSED'"
@@ -252,7 +252,7 @@ def _question(db: Database, lab: LabReport, earlier: Sequence[sqlite3.Row], free
             " Columns: strategy; mode; trades; average result in R; first day; last day",
             live,
         ),
-        ("Earlier proposals, from the newest", _decided(earlier)),
+        ("Earlier proposals, from the newest", _decided(ctx, earlier)),
     ]
     text = "\n\n".join("\n".join([f"{title}:", *(lines or ["none yet"])]) for title, lines in parts)
     number = f"at most {free} {'hypothesis' if free == 1 else 'hypotheses'}"
@@ -269,11 +269,11 @@ def _definitions() -> list[str]:
     return found
 
 
-def _decided(earlier: Iterable[sqlite3.Row]) -> list[str]:
+def _decided(ctx: RoleContext, earlier: Iterable[sqlite3.Row]) -> list[str]:
     lines, left = [], _MAX_HISTORY
     for row in earlier:
-        idea = _payload(row)
-        parts = [idea["family"], _settings(idea["params"]), row["status"].lower(), clean(row["note"], 200)]
+        idea, note = _payload(row), clean(ctx.discreet(row["note"]), 200)
+        parts = [idea["family"], _settings(idea["params"]), row["status"].lower(), note]
         line = "; ".join(part for part in parts if part)
         left -= estimate_tokens(f"{line}\n")
         if left < 0:

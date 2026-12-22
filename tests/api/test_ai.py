@@ -19,6 +19,7 @@ from desk.api import queries
 from desk.api.app import create_app
 from desk.config import OPUS
 from desk.context import Context
+from desk.reports import discreet
 from desk.store.db import dumps, iso
 from tests.api.conftest import HOME, NOW, StoppedClock, lab_report, publish
 
@@ -139,7 +140,7 @@ def role(ctx: Context) -> Iterator[RoleContext]:
         return httpx.Response(404)
 
     with httpx.Client(transport=httpx.MockTransport(answer)) as http:
-        yield RoleContext(ctx.settings, ctx.db, http)
+        yield RoleContext(ctx.settings, ctx.db, http, discreet)
 
 
 def test_a_briefing_comes_with_the_announcements_that_prove_it(

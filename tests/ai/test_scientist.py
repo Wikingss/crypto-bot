@@ -11,6 +11,7 @@ from desk.ai.client import AiUnavailable, RoleContext
 from desk.config import OPUS, Settings
 from desk.lab.report import Gate, LabReport, Score, Trial, save
 from desk.lab.universe import trials
+from desk.reports import discreet
 from desk.store.db import Database, dumps, insert, iso
 from tests.ai.doubles import asked, changed, message, tables
 from tests.factories import intent
@@ -80,7 +81,7 @@ def db(tmp_path):
 def ctx(tmp_path, db):
     save(published(), tmp_path / "research" / "results.json")
     with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(500))) as http:
-        yield RoleContext(Settings(home=tmp_path), db, http)
+        yield RoleContext(Settings(home=tmp_path), db, http, discreet)
 
 
 def idea(family="noise", reason="Duzy ruch przyciaga kolejnych kupujacych.", **params) -> dict:
@@ -120,7 +121,7 @@ NO_RESULTS = "nie ma wynikow badan strategii (research/results.json)"
 def test_without_a_published_report_there_is_nothing_to_think_about(tmp_path, db):
     model, claude = asked(db)
     with httpx.Client() as http:
-        why = scientist.run(RoleContext(Settings(home=tmp_path), db, http), model, SATURDAY)
+        why = scientist.run(RoleContext(Settings(home=tmp_path), db, http, discreet), model, SATURDAY)
     assert (why, claude.requests) == (NO_RESULTS, [])
 
 

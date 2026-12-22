@@ -50,11 +50,11 @@ def waits(monkeypatch):
 class Desk:
     """A model on the real SDK, with the service of the test behind it."""
 
-    def __init__(self, db, *answers, daily=5.0):
+    def __init__(self, db, *answers, daily=5.0, hide=()):
         self.db, self.claude, self.signs_of_life = db, Claude(*answers), []
         self.budget = Budget(db, AiSettings(daily_usd=daily, monthly_usd=100), ManualClock())
         client = connect(KEY, lambda: self.signs_of_life.append(1), self.claude.http)
-        self.model = ClaudeModel(client, self.budget)
+        self.model = ClaudeModel(client, self.budget, hide)
 
     def ask(self, content="Jak nastroj?", *, model=OPUS, max_tokens=1000, effort="low"):
         return self.model.ask(
@@ -104,6 +104,29 @@ def test_the_request_asks_for_the_schema_and_allows_a_stand_in_after_a_refusal(d
     assert schema["schema"]["additionalProperties"] is False
     assert schema["schema"]["required"] == ["text", "score"]
     assert request.extensions["timeout"] == {"connect": 10, "read": 120, "write": 120, "pool": 120}
+
+
+TOPIC, LOGIN = "https://ntfy.sh/desk-4f1c9a27b0", "5012345"
+#: Entries of the journal, prices and amounts, some of them with the digits of the login inside.
+ORDINARY = f"events 1501234, 1{LOGIN}, {LOGIN}0; 3612.45, 1.{LOGIN}, {LOGIN}.50 USD, 100000 USD; noise-136f"
+
+
+@pytest.mark.parametrize(
+    ("text", "sent"),
+    [
+        (f"klucz {KEY}, adres {TOPIC}/json", "klucz ***, adres ***/json"),
+        (
+            f"{LOGIN}: (#{LOGIN}), acc{LOGIN}, konto.{LOGIN}-demo.",
+            "***45: (#***45), acc***45, konto.***45-demo.",
+        ),
+        (f"rachunek {LOGIN}. {ORDINARY}", f"rachunek ***45. {ORDINARY}"),
+    ],
+)
+def test_a_question_leaves_without_the_secrets_and_with_every_other_number(db, text, sent):
+    desk = Desk(db, message(GOOD), hide=(KEY, TOPIC, "", LOGIN))  # one of the addresses is not set
+    desk.model.ask("auditor", text, text, Mood, model=OPUS, max_tokens=1000, effort="low")
+    (body,) = desk.claude.bodies
+    assert (body["system"], body["messages"][0]["content"]) == (sent, sent)
 
 
 @pytest.mark.parametrize("schema", [Briefing, Audit, Ideas])

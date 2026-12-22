@@ -38,6 +38,7 @@ from desk.domain import Mode
 from desk.lab import report
 from desk.performance import sessions
 from desk.quant.regime import Regime
+from desk.reports import discreet
 from desk.store.db import iso
 from tests.factories import intent
 
@@ -390,7 +391,7 @@ class Told:
 def agents(ctx: Context, now: datetime = NOW - timedelta(minutes=70)) -> None:
     with httpx.Client(transport=httpx.MockTransport(_web)) as http:
         calendar_feed.refresh(ctx.db, http, now - timedelta(minutes=30))
-        role = RoleContext(ctx.settings, ctx.db, http)
+        role = RoleContext(ctx.settings, ctx.db, http, discreet)
 
         def briefing(question: str) -> dict[str, Any]:
             speech = re.findall(r'<item id="([^"]+)"[^\n]*\n<title>Speech', question)[0]

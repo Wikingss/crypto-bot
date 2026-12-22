@@ -140,7 +140,7 @@ def asked(db, *answers, clock=None, daily=0.5, monthly=100.0) -> tuple[ClaudeMod
     claude = Claude(*answers)
     settings = AiSettings(daily_usd=daily, monthly_usd=monthly)
     budget = Budget(db, settings, clock or ManualClock())
-    return ClaudeModel(connect(KEY, lambda: None, claude.http), budget), claude
+    return ClaudeModel(connect(KEY, lambda: None, claude.http), budget, (KEY,)), claude
 
 
 def tables(db) -> dict[str, list[tuple]]:

@@ -3,6 +3,7 @@
 import ast
 import json
 import re
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -14,13 +15,13 @@ from desk import board, switches
 from desk.ai import runner
 from desk.ai.budget import Budget, Usage
 from desk.ai.runner import Runner
-from desk.config import OPUS, AiSettings, Secrets, Settings
+from desk.config import OPUS, AiSettings, BrokerSettings, Secrets, Settings
 from desk.context import Context
 from desk.data.barstore import BarStore
 from desk.domain import Mode
 from desk.lab.report import save
 from desk.reports import daily, describe, status
-from desk.store.db import Database
+from desk.store.db import Database, insert, iso
 from tests.ai.doubles import (
     KEY,
     NOW,
@@ -36,8 +37,9 @@ from tests.ai.doubles import (
     tables,
     tokens,
 )
+from tests.ai.test_auditor import audit, finding
 from tests.ai.test_researcher import FRESH, HOUR, STATEMENT, briefing, claim, window
-from tests.ai.test_scientist import idea, ideas, published
+from tests.ai.test_scientist import idea, ideas, proposal, published
 from tests.factories import equity, intent
 
 EVENING = datetime(2027, 1, 5, 22, 0, tzinfo=UTC)
@@ -59,13 +61,13 @@ def db(tmp_path):
 class Office:
     """One process of the agents with the outside world behind it. `restart` begins a new one."""
 
-    def __init__(self, tmp_path, db, *answers, now=NOW, key=KEY, web=None, **ai):
+    def __init__(self, tmp_path, db, *answers, now=NOW, key=KEY, web=None, login=0, addresses=("", ""), **ai):
         self.db, self.claude = db, Claude(*answers)
         self.web = web or Web({url: feed(entry("News of the day", STATEMENT)) for url in recorded()})
         self.clock = ManualClock(now)
-        settings = Settings(home=tmp_path, ai=AiSettings(**ai))
+        settings = Settings(home=tmp_path, ai=AiSettings(**ai), broker=BrokerSettings(login=login))
         bars = BarStore(tmp_path / "data")
-        self.ctx = Context(settings, Secrets(key), db, bars, self.clock, tmp_path / "var")
+        self.ctx = Context(settings, Secrets(key, *addresses), db, bars, self.clock, tmp_path / "var")
         self.restart()
 
     def restart(self) -> None:
@@ -689,6 +691,67 @@ def test_a_week_brings_five_briefings_five_audits_and_ideas_once(office, db, tmp
     assert len(db.query("SELECT 1 FROM proposals")) == 1
     assert switches.mode(db).value == "DRY_RUN"
     assert db.verify_journal() > 0
+
+
+# -- what leaves the computer --------------------------------------------------------------------
+
+ADDRESSES = "https://ntfy.sh/desk-4f1c9a27b0", "https://hc-ping.com/1b2c3d4e-5f60"
+LOGIN, STRANGER = 5_012_345, 987_654_321
+
+
+def questions(desk) -> dict[str, str]:
+    """All that the roles send when each of them does its work once."""
+    for moment in (NOW, EVENING, SATURDAY):
+        desk.step(moment, times=3)
+    texts = [body["system"] + body["messages"][0]["content"] for body in desk.claude.bodies]
+    return dict(zip((role for role, _ in desk.calls), texts, strict=True))
+
+
+def test_no_secret_and_no_part_of_one_leaves_with_a_question(office, db, tmp_path):
+    """Whoever has written it down, and wherever the desk has cut the text."""
+    secrets = (KEY, *ADDRESSES, str(LOGIN))
+    save(published(), tmp_path / "research" / "results.json")
+    web = Web({url: feed(entry(f"News {' '.join(secrets)}", STATEMENT)) for url in recorded()})
+    for letter, secret in zip("abcde", (*secrets, STRANGER), strict=True):
+        # of a text in the journal 250 signs are shown and of a note of the owner 200
+        said, note = (f"{letter * (most - 4)} {secret}" for most in (250, 200))
+        db.log("trader", "error", {"message": said}, now=NOW, severity="warning")
+        refused = {"ok": False, "checks": [{"name": said, "ok": False, "detail": said}]}
+        db.log("trader", "gate", refused, now=NOW)
+        intent(db, NOW, message=said)
+        proposal(db, status="REJECTED", note=note, band=9.0)
+    answers = BRIEFING, message(audit()), message(ideas())
+    sent = questions(office(*answers, web=web, login=LOGIN, addresses=ADDRESSES))
+    assert list(sent) == ["researcher", "auditor", "scientist"]
+    assert not [s for s in secrets if s in "".join(sent.values())]
+    assert "News *** *** *** ***45" in sent["researcher"]
+    left = {role: Counter(re.findall(r"([a-e])\1{99} (.{3})", text)) for role, text in sent.items()}
+    # the message of a trade, the name and the detail of a refusal, a problem; and the note
+    assert left["auditor"] == {(letter, "***"): 4 for letter in "abcde"}
+    assert left["scientist"] == {(letter, "***"): 1 for letter in "abcde"}
+
+
+def test_ordinary_numbers_leave_as_they_are(office, db, tmp_path):
+    """Prices, amounts, dates and strategies, and also the numbers of journal entries, which grow long
+    with the years: by them the auditor names its proof."""
+    save(published(), tmp_path / "research" / "results.json")
+    news = "Gold fell to 3612.45, the euro to 1.5012345, and 256000 jobs were added on January 5, 2027."
+    web = Web({url: feed(entry("News of the day", news)) for url in recorded()})
+    old = {"id": 1_501_233, "ts": iso(NOW - timedelta(days=30)), "actor": "trader", "kind": "system"}
+    with db.write() as con:
+        insert(con, "events", old | {"severity": "info", "payload": "{}", "prev_hash": "", "hash": "0"})
+    said = "notowanie 3612.45 / 3612.63 sprzed 12 s, wolne 104512.75 USD, strategia noise-136f-gold"
+    number = db.log("trader", "error", {"message": said}, now=NOW, severity="warning")
+    intent(db, NOW, net=-1234.5, r=-1.02, strategy_id="noise-136f-gold")
+    answers = BRIEFING, message(audit(finding([number]))), message(ideas())
+    sent = questions(office(*answers, web=web, login=LOGIN, addresses=ADDRESSES))
+    assert news in sent["researcher"]
+    assert f"problem; events {number}; 2027-01-05T12:00 warning error from trader: {said}" in sent["auditor"]
+    assert '"net":-1234.5,"opened":"2027-01-05T11:00","r":-1.02' in sent["auditor"]
+    assert "noise-136f-gold; DRY_RUN; 1; -1.020; 2027-01-05; 2027-01-05" in sent["scientist"]
+    assert "***" not in "".join(sent.values())
+    report = json.loads(db.one("SELECT content FROM ai_reports WHERE role = 'auditor'")["content"])
+    assert [f["events"] for f in report["findings"]] == [[1_501_234]]
 
 
 # -- an attack -----------------------------------------------------------------------------------
