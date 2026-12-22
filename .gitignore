@@ -1,0 +1,22 @@
+# sekrety i stan lokalny: nigdy do repozytorium
+.env
+.env.*
+!.env.example
+/var/
+/data/
+*.sqlite3
+*.sqlite3-*
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.hypothesis/
+dist/
+build/
+*.egg-info/
+# frontend
+node_modules/
+web/dist/

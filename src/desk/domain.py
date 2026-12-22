@@ -1,0 +1,199 @@
+"""Core value types shared by every module. No I/O and no broker library in here."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from enum import IntEnum, StrEnum
+
+
+class Mode(StrEnum):
+    """How orders leave the desk. A mode for real money does not exist on purpose."""
+
+    DRY_RUN = "DRY_RUN"
+    DEMO = "DEMO"
+
+
+class Side(IntEnum):
+    LONG = 1
+    SHORT = -1
+
+    @property
+    def opposite(self) -> Side:
+        return Side(-self.value)
+
+
+@dataclass(frozen=True, slots=True)
+class SymbolSpec:
+    """Contract terms exactly as the broker reports them. Nothing here is assumed from memory."""
+
+    name: str
+    digits: int
+    point: float
+    tick_size: float
+    tick_value_loss: float
+    """Account currency lost by one lot when price moves one tick against the position."""
+    contract_size: float
+    volume_min: float
+    volume_max: float
+    volume_step: float
+    stops_level_points: int
+    freeze_level_points: int
+    filling_flags: int
+    trade_mode: int
+    execution_mode: int
+    currency_profit: str
+
+    def loss_per_lot(self, stop_distance: float) -> float:
+        if not math.isfinite(stop_distance) or stop_distance <= 0:
+            raise ValueError(f"stop musi byc dodatnia odlegloscia od ceny, jest {stop_distance}")
+        return stop_distance / self.tick_size * self.tick_value_loss
+
+    def min_risk(self, stop_distance: float) -> float:
+        """Smallest amount that can be risked with this stop: the minimum lot decides."""
+        return self.loss_per_lot(stop_distance) * self.volume_min
+
+    def volume_for(self, risk_money: float, stop_distance: float) -> float:
+        """Largest volume risking at most `risk_money`; zero when even the minimum lot is too big."""
+        raw = risk_money / self.loss_per_lot(stop_distance)
+        steps = math.floor(min(raw, self.volume_max) / self.volume_step + 1e-9)
+        volume = round(steps * self.volume_step, 8)
+        return volume if volume >= self.volume_min - 1e-12 else 0.0
+
+    def round_price(self, price: float) -> float:
+        return round(round(price / self.tick_size) * self.tick_size, self.digits)
+
+
+@dataclass(frozen=True, slots=True)
+class Quote:
+    symbol: str
+    bid: float
+    ask: float
+    time: datetime
+
+    @property
+    def spread(self) -> float:
+        return self.ask - self.bid
+
+    @property
+    def mid(self) -> float:
+        return (self.bid + self.ask) / 2
+
+    def entry_price(self, side: Side) -> float:
+        return self.ask if side is Side.LONG else self.bid
+
+    def exit_price(self, side: Side) -> float:
+        return self.bid if side is Side.LONG else self.ask
+
+    def age(self, now: datetime) -> timedelta:
+        return now - self.time
+
+
+@dataclass(frozen=True, slots=True)
+class Account:
+    login: int
+    server: str
+    is_demo: bool
+    """True only when the broker explicitly reports a demo account; anything else is False."""
+    currency: str
+    balance: float
+    equity: float
+    margin_free: float
+    hedging: bool
+    trade_allowed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Position:
+    ticket: int
+    symbol: str
+    side: Side
+    volume: float
+    price_open: float
+    sl: float
+    tp: float
+    time_open: datetime
+    magic: int
+    comment: str
+    profit: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class Deal:
+    ticket: int
+    order: int
+    position_id: int
+    symbol: str
+    side: Side
+    is_entry: bool
+    volume: float
+    price: float
+    profit: float
+    costs: float
+    """Commission, swap and fees together; negative when paid."""
+    time: datetime
+    magic: int
+    comment: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class Signal:
+    """A strategy's wish. It has no volume: size belongs to the risk manager."""
+
+    strategy_id: str
+    fingerprint: str
+    symbol: str
+    side: Side
+    bar_close: datetime
+    stop_distance: float
+    target_distance: float | None
+    hold_until: datetime
+    context: dict[str, float | str] = field(default_factory=dict)
+
+
+class ExitReason(StrEnum):
+    STOP = "STOP"
+    TARGET = "TARGET"
+    TIME = "TIME"
+    END_OF_DAY = "END_OF_DAY"
+    SIGNAL = "SIGNAL"
+    KILL = "KILL"
+    BROKER = "BROKER"
+    """Closed outside the desk: stop-out, manual action in the terminal, broker intervention."""
+
+
+class Outcome(StrEnum):
+    """What a broker answer proves. UNKNOWN is a real answer: the order may or may not exist."""
+
+    FILLED = "FILLED"
+    PARTIAL = "PARTIAL"
+    REJECTED = "REJECTED"
+    UNKNOWN = "UNKNOWN"
+
+
+@dataclass(frozen=True, slots=True)
+class OrderRequest:
+    """Market order. `close_ticket` marks it as closing an existing position."""
+
+    intent_id: str
+    symbol: str
+    side: Side
+    volume: float
+    sl: float
+    tp: float
+    max_deviation_points: int
+    magic: int
+    close_ticket: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OrderResult:
+    outcome: Outcome
+    code: int
+    message: str
+    order: int = 0
+    deal: int = 0
+    price: float = 0.0
+    volume: float = 0.0

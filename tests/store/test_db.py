@@ -1,0 +1,138 @@
+"""Operational database: append-only hash-chained journal, controls, unique trade intents."""
+
+import sqlite3
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from desk.store.db import Database, JournalBroken
+
+T0 = datetime(2026, 1, 14, 15, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def db(tmp_path: Path) -> Iterator[Database]:
+    with Database(tmp_path / "desk.sqlite3") as database:
+        yield database
+
+
+def test_events_come_back_in_order_with_their_payload(db: Database):
+    db.log("trader", "signal", {"symbol": "XAUUSD", "side": 1}, now=T0, ref="abc")
+    db.log("gate", "decision", {"approved": False}, now=T0, ref="abc", severity="warning")
+    events = db.events()
+    assert [e.kind for e in events] == ["decision", "signal"]  # newest first
+    assert events[1].payload == {"symbol": "XAUUSD", "side": 1}
+    assert events[1].ts == T0
+
+
+def test_events_can_be_filtered(db: Database):
+    db.log("trader", "signal", {}, now=T0, ref="a")
+    db.log("gate", "decision", {}, now=T0, ref="b", severity="critical")
+    assert [e.ref for e in db.events(kind="signal")] == ["a"]
+    assert [e.ref for e in db.events(min_severity="warning")] == ["b"]
+    assert [e.ref for e in db.events(ref="b")] == ["b"]
+
+
+def test_history_cannot_be_edited_or_deleted_through_sql(db: Database):
+    db.log("trader", "signal", {}, now=T0)
+    for statement in ("UPDATE events SET actor = 'x'", "DELETE FROM events"):
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"), db.write() as con:
+            con.execute(statement)
+
+
+def test_verification_finds_a_tampered_event(db: Database, tmp_path: Path):
+    for i in range(5):
+        db.log("trader", "signal", {"i": i}, now=T0)
+    assert db.verify_journal() == 5
+    raw = sqlite3.connect(tmp_path / "desk.sqlite3")
+    raw.executescript("DROP TRIGGER events_no_update; UPDATE events SET payload = '{\"i\":99}' WHERE id = 3;")
+    raw.close()
+    with pytest.raises(JournalBroken, match="3"):
+        db.verify_journal()
+
+
+def test_chain_stays_intact_with_concurrent_writers(db: Database, tmp_path: Path):
+    def burst(worker: int) -> None:
+        with Database(tmp_path / "desk.sqlite3") as mine:
+            for i in range(25):
+                mine.log(f"w{worker}", "tick", {"i": i}, now=T0)
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(burst, range(4)))
+    assert db.verify_journal() == 100
+
+
+def test_failed_transaction_leaves_nothing_behind(db: Database):
+    def half_done() -> None:
+        with db.write() as con:
+            con.execute("INSERT INTO controls(key, value, ts, actor) VALUES ('a', '1', 'now', 'me')")
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        half_done()
+    assert db.control("a") is None
+
+
+def test_controls_remember_who_set_them(db: Database):
+    db.set_control("kill", "on", actor="operator", now=T0)
+    db.set_control("kill", "off", actor="cli", now=T0)
+    control = db.control("kill")
+    assert control is not None
+    assert (control.value, control.actor) == ("off", "cli")
+    assert [e.payload["value"] for e in db.events(kind="control")] == ["off", "on"]
+
+
+def test_the_same_signal_can_create_only_one_intent(db: Database):
+    row = {
+        "mode": "DEMO",
+        "strategy_id": "s1",
+        "fingerprint": "f",
+        "symbol": "XAUUSD",
+        "side": 1,
+        "signal_time": T0.isoformat(),
+        "state": "PENDING",
+        "volume": 0.01,
+        "stop_distance": 10.0,
+        "sl": 1990.0,
+        "tp": 2020.0,
+        "hold_until": T0.isoformat(),
+        "risk_money": 10.0,
+        "created": T0.isoformat(),
+        "updated": T0.isoformat(),
+    }
+    db.insert("intents", {"id": "one", **row})
+    with pytest.raises(sqlite3.IntegrityError):
+        db.insert("intents", {"id": "two", **row})
+
+
+def test_naive_timestamps_are_refused(db: Database):
+    with pytest.raises(ValueError, match="UTC"):
+        db.log("trader", "signal", {}, now=datetime(2026, 1, 14, 15, 0))  # noqa: DTZ001
+
+
+def test_reopening_an_existing_file_keeps_data_and_schema(tmp_path: Path):
+    path = tmp_path / "desk.sqlite3"
+    with Database(path) as first:
+        first.log("trader", "signal", {}, now=T0)
+    with Database(path) as second:
+        assert second.verify_journal() == 1
+
+
+def test_a_newer_schema_is_refused_instead_of_damaged(tmp_path: Path):
+    path = tmp_path / "desk.sqlite3"
+    Database(path).close()
+    raw = sqlite3.connect(path)
+    raw.execute("PRAGMA user_version = 999")
+    raw.close()
+    with pytest.raises(RuntimeError, match="nowsz"):
+        Database(path)
+
+
+def test_backup_is_a_complete_readable_copy(db: Database, tmp_path: Path):
+    db.log("trader", "signal", {"x": 1}, now=T0)
+    copy = db.backup(tmp_path / "backup" / "copy.sqlite3")
+    with Database(copy) as restored:
+        assert restored.events()[0].payload == {"x": 1}

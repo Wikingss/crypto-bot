@@ -1,0 +1,260 @@
+"""SQLite access. One file, WAL mode, short transactions, any number of readers."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import threading
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from importlib.resources import files
+from pathlib import Path
+from typing import Any, Self
+
+SCHEMA_VERSION = 1
+SEVERITIES = ("debug", "info", "warning", "critical")
+_GENESIS = "0" * 64
+
+
+class JournalBroken(RuntimeError):
+    """The stored history does not match its own hashes."""
+
+
+@dataclass(frozen=True, slots=True)
+class Event:
+    id: int
+    ts: datetime
+    actor: str
+    kind: str
+    severity: str
+    ref: str
+    payload: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class Control:
+    key: str
+    value: str
+    ts: datetime
+    actor: str
+
+
+def iso(moment: datetime) -> str:
+    """Fixed-width UTC text, so that text order is time order."""
+    if moment.tzinfo is None:
+        raise ValueError("czas bez strefy: oczekiwano UTC")
+    return moment.astimezone(UTC).isoformat(timespec="milliseconds")
+
+
+def parse(text: str) -> datetime:
+    return datetime.fromisoformat(text)
+
+
+def dumps(value: Any) -> str:
+    """Canonical JSON: the same content always gives the same text, hence the same hash."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _hash(prev: str, fields: Sequence[str]) -> str:
+    return hashlib.sha256(json.dumps([prev, *fields], ensure_ascii=False).encode()).hexdigest()
+
+
+class Database:
+    """Safe to share between threads: every thread gets its own connection."""
+
+    def __init__(self, path: Path | str) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._local = threading.local()
+        self._all: list[sqlite3.Connection] = []
+        self._lock = threading.Lock()
+        try:
+            self._migrate()
+        except BaseException:
+            self.close()
+            raise
+
+    # -- connections -------------------------------------------------------------------------
+
+    def _connection(self) -> sqlite3.Connection:
+        con: sqlite3.Connection | None = getattr(self._local, "con", None)
+        if con is None:
+            con = sqlite3.connect(self.path, timeout=15, isolation_level=None, check_same_thread=False)
+            con.row_factory = sqlite3.Row
+            con.execute("PRAGMA journal_mode = WAL")
+            # FULL: an order intent must survive a power cut, otherwise a restart could resend it
+            con.execute("PRAGMA synchronous = FULL")
+            con.execute("PRAGMA foreign_keys = ON")
+            self._local.con = con
+            with self._lock:
+                self._all.append(con)
+        return con
+
+    def close(self) -> None:
+        with self._lock:
+            for con in self._all:
+                con.close()
+            self._all.clear()
+        self._local = threading.local()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    @contextmanager
+    def write(self) -> Iterator[sqlite3.Connection]:
+        """One atomic change. The write lock is taken up front, so there is no upgrade deadlock."""
+        con = self._connection()
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            yield con
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
+        con.execute("COMMIT")
+
+    def query(self, sql: str, args: Sequence[Any] | Mapping[str, Any] = ()) -> list[sqlite3.Row]:
+        return self._connection().execute(sql, args).fetchall()
+
+    def one(self, sql: str, args: Sequence[Any] | Mapping[str, Any] = ()) -> sqlite3.Row | None:
+        row: sqlite3.Row | None = self._connection().execute(sql, args).fetchone()
+        return row
+
+    def insert(self, table: str, row: Mapping[str, Any]) -> int:
+        with self.write() as con:
+            return insert(con, table, row)
+
+    def _migrate(self) -> None:
+        with self.write() as con:
+            version = con.execute("PRAGMA user_version").fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise RuntimeError(f"baza ma nowsza wersje ({version}) niz program ({SCHEMA_VERSION})")
+            if version == 0:
+                for statement in _statements(files("desk.store").joinpath("schema.sql").read_text("utf-8")):
+                    con.execute(statement)
+                con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    def backup(self, target: Path) -> Path:
+        """Consistent copy of the live database, safe while other processes write."""
+        target.parent.mkdir(parents=True, exist_ok=True)
+        copy = sqlite3.connect(target)
+        try:
+            self._connection().backup(copy)
+        finally:
+            copy.close()
+        return target
+
+    # -- journal -----------------------------------------------------------------------------
+
+    def log(
+        self,
+        actor: str,
+        kind: str,
+        payload: Mapping[str, Any],
+        *,
+        now: datetime,
+        ref: str = "",
+        severity: str = "info",
+    ) -> int:
+        with self.write() as con:
+            return log(con, actor, kind, payload, now=now, ref=ref, severity=severity)
+
+    def events(
+        self,
+        *,
+        kind: str | None = None,
+        ref: str | None = None,
+        min_severity: str = "debug",
+        before_id: int | None = None,
+        limit: int = 200,
+    ) -> list[Event]:
+        """Newest first."""
+        allowed = SEVERITIES[SEVERITIES.index(min_severity) :]
+        rows = self.query(
+            "SELECT * FROM events WHERE (:kind IS NULL OR kind = :kind) AND (:ref IS NULL OR ref = :ref)"
+            " AND (:before IS NULL OR id < :before)"
+            " AND severity IN (SELECT value FROM json_each(:allowed)) ORDER BY id DESC LIMIT :limit",
+            {"kind": kind, "ref": ref, "before": before_id, "allowed": json.dumps(allowed), "limit": limit},
+        )
+        return [
+            Event(
+                r["id"],
+                parse(r["ts"]),
+                r["actor"],
+                r["kind"],
+                r["severity"],
+                r["ref"],
+                json.loads(r["payload"]),
+            )
+            for r in rows
+        ]
+
+    def verify_journal(self) -> int:
+        """Recompute the whole chain; returns the number of events or raises at the first bad one."""
+        prev, count = _GENESIS, 0
+        for r in self._connection().execute("SELECT * FROM events ORDER BY id"):
+            fields = [r["ts"], r["actor"], r["kind"], r["severity"], r["ref"], r["payload"]]
+            if r["prev_hash"] != prev or r["hash"] != _hash(prev, fields):
+                raise JournalBroken(f"dziennik zmieniony poza programem, wpis {r['id']}")
+            prev, count = r["hash"], count + 1
+        return count
+
+    # -- operator switches -------------------------------------------------------------------
+
+    def set_control(self, key: str, value: str, *, actor: str, now: datetime, reason: str = "") -> None:
+        with self.write() as con:
+            con.execute(
+                "INSERT INTO controls(key, value, ts, actor) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(key) DO UPDATE SET"
+                " value = excluded.value, ts = excluded.ts, actor = excluded.actor",
+                (key, value, iso(now), actor),
+            )
+            payload = {"key": key, "value": value, "reason": reason}
+            log(con, actor, "control", payload, now=now, ref=key, severity="warning")
+
+    def control(self, key: str) -> Control | None:
+        row = self.one("SELECT * FROM controls WHERE key = ?", (key,))
+        return None if row is None else Control(row["key"], row["value"], parse(row["ts"]), row["actor"])
+
+
+def insert(con: sqlite3.Connection, table: str, row: Mapping[str, Any]) -> int:
+    """Insert inside an open transaction. Table and column names come from code, never from input."""
+    names = [table, *row]
+    if not all(n.isidentifier() for n in names):
+        raise ValueError(f"niedozwolona nazwa: {names}")
+    columns, marks = ", ".join(row), ", ".join("?" * len(row))
+    cursor = con.execute(f"INSERT INTO {table} ({columns}) VALUES ({marks})", tuple(row.values()))  # noqa: S608
+    return cursor.lastrowid or 0
+
+
+def log(
+    con: sqlite3.Connection,
+    actor: str,
+    kind: str,
+    payload: Mapping[str, Any],
+    *,
+    now: datetime,
+    ref: str = "",
+    severity: str = "info",
+) -> int:
+    """Append to the journal inside an open transaction, so a change and its record commit together."""
+    last = con.execute("SELECT hash FROM events ORDER BY id DESC LIMIT 1").fetchone()
+    prev = last["hash"] if last else _GENESIS
+    fields = [iso(now), actor, kind, severity, ref, dumps(dict(payload))]
+    row = dict(zip(("ts", "actor", "kind", "severity", "ref", "payload"), fields, strict=True))
+    return insert(con, "events", {**row, "prev_hash": prev, "hash": _hash(prev, fields)})
+
+
+def _statements(script: str) -> Iterator[str]:
+    """Split a script into complete statements (triggers contain semicolons of their own)."""
+    buffer = ""
+    for line in script.splitlines(keepends=True):
+        buffer += line
+        if sqlite3.complete_statement(buffer):
+            yield buffer
+            buffer = ""
