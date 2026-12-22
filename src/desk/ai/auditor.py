@@ -187,11 +187,14 @@ def run(ctx: RoleContext, model: Model, now: datetime) -> int | str:
         row = {"ts": iso(now), "role": ROLE, "model": answer.model, "call_id": answer.call_id}
         row |= {"content": dumps(content), "sources": dumps(sorted(given))}
         report = insert(con, "ai_reports", row)
-        for finding in findings:
-            if finding["severity"] == "high":
-                text = f"audyt sesji {session}: {plain(finding['text'])}"
-                payload = {"message": text, "events": finding["events"]}
-                log(con, "agents", "ai", payload, now=now, ref=f"report:{report}", severity="warning")
+        urgent = [
+            {"text": plain(f["text"]), "events": f["events"]} for f in findings if f["severity"] == "high"
+        ]
+        if urgent:
+            # The message goes to the phone, so it has no words of the model.
+            text = f"audyt sesji {session}, pilne uwagi AI: {len(urgent)}, tresc w panelu"
+            payload = {"message": text, "ai_findings": urgent}
+            log(con, "agents", "ai", payload, now=now, ref=f"report:{report}", severity="warning")
     return report
 
 

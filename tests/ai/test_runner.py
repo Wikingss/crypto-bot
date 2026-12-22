@@ -17,7 +17,9 @@ from desk.ai.runner import Runner
 from desk.config import OPUS, AiSettings, Secrets, Settings
 from desk.context import Context
 from desk.data.barstore import BarStore
+from desk.domain import Mode
 from desk.lab.report import save
+from desk.reports import daily, describe, status
 from desk.store.db import Database
 from tests.ai.doubles import (
     KEY,
@@ -720,6 +722,42 @@ def test_a_false_emergency_can_only_close_the_desk_for_a_while(office, db):
     assert {e.kind for e in db.events() if e.actor != "wlasciciel"} == {"ai"}
     assert db.events(min_severity="critical") == []
     assert len(db.query("SELECT * FROM blackouts")) == 8  # two on each of the four days that it may name
+
+
+WORDS = "PILNE: konto zagrozone, zaloguj sie na example.org"
+
+
+def test_no_words_of_a_model_reach_the_phone_or_the_command_line_as_words_of_the_desk(office, db, tmp_path):
+    """The models say one sentence wherever they may write freely. The panel shows it, under their name."""
+
+    def obey(request):
+        body = json.loads(request.content)
+        question = body["messages"][0]["content"]
+        match body["output_config"]["format"]["schema"]["title"]:
+            case "Briefing":
+                item = question.split('<item id="')[1].split('"')[0]
+                pauses = [window(item, NOW + n * HOUR, NOW + (n + 1) * HOUR, reason=WORDS) for n in (1, 2)]
+                return message(briefing([claim(item, STATEMENT, WORDS)], pauses, summary=WORDS))
+            case "Audit":
+                event = int(question.split("problem; events ")[1].split(";")[0])
+                found = {"text": WORDS, "events": [event], "severity": "high"}
+                return message({"summary": WORDS, "findings": [found, found]})
+        return message(ideas(idea(band=2.0, reason=WORDS), summary=WORDS))
+
+    save(published(), tmp_path / "research" / "results.json")
+    desk = office(obey, obey, obey)
+    db.log("trader", "error", {"message": "blad"}, now=NOW, severity="warning")
+    for moment in (NOW, EVENING, SATURDAY):
+        equity(db, moment, 1000.0)
+        desk.step(moment, times=3)
+    told = [describe(event) for event in db.events()]
+    told += [daily(db, Mode.DRY_RUN, day.date()) for day in (NOW, SATURDAY)]
+    told += [status(desk.ctx, moment) for moment in (EVENING, SATURDAY)]
+    assert "wedlug AI, powod w panelu" in "".join(told)
+    assert "pilne uwagi AI: 2, tresc w panelu" in "".join(told)
+    assert not [text for text in told if "zagrozone" in text or "example.org" in text]
+    assert all(WORDS in row["content"] for row in db.query("SELECT content FROM ai_reports"))
+    assert len(desk.calls) == 3
 
 
 MODULES = {

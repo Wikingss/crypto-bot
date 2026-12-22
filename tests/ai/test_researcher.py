@@ -5,12 +5,15 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from desk import board
 from desk.ai import researcher
 from desk.ai.client import AiUnavailable, RoleContext
 from desk.ai.sources import FEEDS
 from desk.config import OPUS, Settings
 from desk.store.db import Database, iso, parse
 from tests.ai.doubles import NOW, Web, asked, changed, entry, error, feed, message, tables
+from tests.test_trader import Rig, T
+from tests.wishes import Wish, trial
 
 FED, SPEECHES, ECB, BEA = (f.url for f in FEEDS)
 FRESH = "Tue, 05 Jan 2027 11:00:00 GMT"
@@ -207,17 +210,38 @@ def test_an_extraordinary_event_closes_every_market_for_a_while_and_the_panel_sa
         "start": iso(start),
         "stop": iso(stop),
         "symbols": "",
-        "reason": "Nadzwyczajna konferencja: mozliwe skoki cen zlota",
+        "reason": "AI: Nadzwyczajna konferencja: mozliwe skoki cen zlota",
         "source": "ai:researcher",
         "created": iso(NOW),
     }
     assert content(db, report)["windows"][0]["reason"] == "Nadzwyczajna konferencja: możliwe skoki cen złota"
     (event,) = db.events(kind="ai")
     assert (event.severity, event.ref) == ("warning", "blackout:1")
-    assert event.payload["message"] == (
-        "przerwa w handlu 2027-01-05 18:30-21:00 UTC: Nadzwyczajna konferencja: mozliwe skoki cen zlota"
-    )
-    assert event.payload["quote"] == STATEMENT
+    assert event.payload == {
+        "message": "przerwa w handlu 2027-01-05 18:30-21:00 UTC wedlug AI, powod w panelu",
+        "ai_reason": "Nadzwyczajna konferencja: mozliwe skoki cen zlota",
+        "quote": STATEMENT,
+        "url": "https://www.federalreserve.gov/a.htm",
+    }
+
+
+def test_the_desk_quotes_the_reason_of_a_pause_as_words_of_the_ai(tmp_path, monkeypatch):
+    """In the refusal of a signal and in the state of the market, where other reasons are its own words."""
+    rig = Rig(tmp_path, monkeypatch)
+    with rig.db:
+        rig.study(trial(Wish(at="10:00")))
+        rig.demo()
+        rig.start()
+        ctx = morning(rig.db, entry("Unscheduled press conference", STATEMENT))
+        idea = window(number(ctx), T - HOUR, T + HOUR)
+        model, _ = asked(rig.db, message(briefing(windows=[idea])), clock=rig.clock)
+        researcher.run(ctx, model, rig.clock.now())
+        rig.until(T + timedelta(seconds=30), every=1)
+        [decision] = rig.decisions()
+        [refused] = [check["detail"] for check in decision["checks"] if not check["ok"]]
+        [gold] = [r.state for r in rig.view(board.SymbolsView).rows if r.market == "XAUUSD"]
+    assert refused == "przerwa z powodu publikacji: AI: Nadzwyczajna konferencja Fed"
+    assert gold == "przerwa: AI: Nadzwyczajna konferencja Fed"
 
 
 HOUR = timedelta(hours=1)

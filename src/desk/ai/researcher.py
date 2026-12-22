@@ -117,10 +117,12 @@ def run(ctx: RoleContext, model: Model, now: datetime) -> int | str:
             start, stop = times
             if taken[trading_day(start)] >= PAUSES_A_DAY:
                 continue
+            said = plain(reason)
+            # the gate quotes the reason of a pause, and there it would pass for words of the desk
             added = con.execute(
                 "INSERT OR IGNORE INTO blackouts(start, stop, symbols, reason, source, created)"
                 " VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
-                (iso(start), iso(stop), EVERY_MARKET, plain(reason), SOURCE, iso(now)),
+                (iso(start), iso(stop), EVERY_MARKET, f"AI: {said}", SOURCE, iso(now)),
             ).fetchone()
             if added is None:
                 continue
@@ -128,8 +130,10 @@ def run(ctx: RoleContext, model: Model, now: datetime) -> int | str:
             quote = _one_line(idea.quote)
             source = {"reason": reason, "quote": quote, "item_id": idea.item_id}
             pauses.append({"start": iso(start), "stop": iso(stop), **source})
-            text = f"przerwa w handlu {start:%Y-%m-%d %H:%M}-{stop:%H:%M} UTC: {plain(reason)}"
-            payload = {"message": text, "quote": plain(quote), "url": by_id[idea.item_id].url}
+            # The message goes to the phone, so it has no words of the model and none of the internet.
+            text = f"przerwa w handlu {start:%Y-%m-%d %H:%M}-{stop:%H:%M} UTC wedlug AI, powod w panelu"
+            proof = {"quote": plain(quote), "url": by_id[idea.item_id].url}
+            payload = {"message": text, "ai_reason": said, **proof}
             log(con, "agents", "ai", payload, now=now, ref=f"blackout:{added['id']}", severity="warning")
         content = {
             "summary": clean(answer.data.summary, 1500),

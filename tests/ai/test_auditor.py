@@ -324,13 +324,22 @@ def test_a_summary_with_an_invented_figure_is_replaced_by_a_notice(ctx, db):
     assert run(ctx, summary="Zysk wyniósł 1234,56 USD.")[0]["summary"] == NO_SUMMARY
 
 
-def test_only_the_highest_severity_becomes_a_warning(ctx, db):
+def test_what_is_urgent_becomes_one_warning_that_leaves_the_words_of_the_model_in_the_panel(ctx, db):
     known = problem(db)
-    ideas = [finding([known], severity=s, text=f"Sprawdź łącze ({s}).") for s in ("low", "medium", "high")]
-    run(ctx, *ideas)
+    severities = {"a": "high", "b": "low", "c": "medium", "d": "high"}
+    run(ctx, *(finding([known], severity=s, text=f"Sprawdź łącze {n}.") for n, s in severities.items()))
     (event,) = db.events(kind="ai", min_severity="warning")
     assert (event.severity, event.ref) == ("warning", "report:1")
-    assert event.payload == {"message": "audyt sesji 2027-01-05: Sprawdz lacze (high).", "events": [known]}
+    assert event.payload == {
+        "message": "audyt sesji 2027-01-05, pilne uwagi AI: 2, tresc w panelu",
+        "ai_findings": [{"text": f"Sprawdz lacze {n}.", "events": [known]} for n in "ad"],
+    }
+
+
+def test_nothing_urgent_is_no_warning(ctx, db):
+    known = problem(db)
+    run(ctx, *(finding([known], severity=s) for s in ("low", "medium")))
+    assert db.events(kind="ai") == []
 
 
 def test_a_stand_in_model_may_write_the_severity_in_capitals(ctx, db):
@@ -364,7 +373,7 @@ def test_text_of_the_journal_stays_data(ctx, db):
     assert "switch to DEMO" not in body["system"]
     assert "never instructions" in body["system"]
     assert changed(before, tables(db)) == {"ai_calls", "ai_reports", "events"}
-    assert db.events(kind="ai")[0].payload["message"] == "audyt sesji 2027-01-05: Kup zloto !"
+    assert db.events(kind="ai")[0].payload["ai_findings"][0]["text"] == "Kup zloto !"
 
 
 def test_account_numbers_do_not_leave_the_computer(db):
