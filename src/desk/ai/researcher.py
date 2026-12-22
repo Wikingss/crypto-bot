@@ -56,6 +56,7 @@ item announces with its date and time, such as an unscheduled meeting, decision 
 central bank. Leave out regular releases and scheduled decisions, because the calendar already covers \
 them, and speeches, statistics, consultations and enforcement actions. On most days this list is empty. \
 A window begins half an hour before the event, lasts at most 4 hours and ends within the next 72 hours. \
+The program keeps no more than {PAUSES_A_DAY} for one day. \
 Write start and stop in ISO 8601 with the offset from UTC, for example 2027-01-05T18:30:00+00:00."""
 
 

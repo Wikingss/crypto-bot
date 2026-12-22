@@ -119,7 +119,7 @@ def test_the_same_item_in_two_feeds_is_listed_once(db):
 
 def test_items_older_than_a_week_are_left_out_but_an_unknown_date_is_not_a_reason(db):
     page = feed(
-        entry("Fresh", date="Tue, 29 Dec 2026 12:00:01 GMT"),
+        entry("Fresh", date="Tue, 29 Dec 2026 12:00:00 GMT"),
         entry("Old", date="Tue, 29 Dec 2026 11:59:59 GMT"),
         entry("No date"),
         entry("Broken date", date="yesterday afternoon"),
@@ -127,7 +127,7 @@ def test_items_older_than_a_week_are_left_out_but_an_unknown_date_is_not_a_reaso
     )
     items = collect(only(page).client, db, NOW)
     assert {i.title: i.published for i in items} == {
-        "Fresh": datetime(2026, 12, 29, 12, 0, 1, tzinfo=UTC),
+        "Fresh": datetime(2026, 12, 29, 12, 0, tzinfo=UTC),
         "No date": None,
         "Broken date": None,
         "Impossible date": None,
@@ -140,10 +140,10 @@ def test_a_date_without_a_time_zone_is_read_as_utc(db):
 
 
 def test_a_run_has_at_most_forty_items_and_keeps_the_newest(db):
-    dates = [NOW - timedelta(hours=n) for n in range(60)]
-    page = feed(*(entry(f"Item {n}", date=f"{d:%a, %d %b %Y %H:%M:%S} GMT") for n, d in enumerate(dates)))
-    items = collect(only(page).client, db, NOW)
-    assert [i.title for i in items] == [f"Item {n}" for n in range(40)]
+    dates = [NOW - timedelta(hours=n) for n in range(1, 60)]
+    dated = [entry(f"Item {n}", date=f"{d:%a, %d %b %Y %H:%M:%S} GMT") for n, d in enumerate(dates, 1)]
+    items = collect(only(feed(*dated, entry("No date"))).client, db, NOW)
+    assert [i.title for i in items] == ["No date", *(f"Item {n}" for n in range(1, 40))]
 
 
 # -- what is not a feed --------------------------------------------------------------------------

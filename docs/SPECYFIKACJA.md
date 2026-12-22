@@ -144,11 +144,12 @@ Zasady: [PREREJESTRACJA.md](../research/PREREJESTRACJA.md). Wyniki: [BADANIE.md]
 
 | Rola | Kiedy | Co dostaje | Co może zapisać |
 |---|---|---|---|
-| Badacz rynku | raz dziennie przed sesją | kanały Fed, EBC, BEA i kalendarz | przegląd z cytatami; przerwę w handlu do 4 godzin, najwyżej 2 dziennie |
+| Badacz rynku | raz dziennie przed sesją | kanały Fed, EBC i BEA | przegląd z cytatami; przerwę w handlu do 4 godzin, najwyżej 2 dziennie |
 | Audytor | raz dziennie po sesji | liczby i dziennik dnia | opis i wskazane zdarzenia |
 | Naukowiec | w sobotę | wyniki okresu badawczego, bez danych odłożonych | propozycję konfiguracji do następnego badania |
 
-- Odpowiedź musi pasować do schematu. Cytat musi dosłownie występować w źródle. Liczba spoza danych wejściowych usuwa zdanie, w którym stoi.
+- Odpowiedź musi pasować do schematu. Przegląd rynku przechodzi tylko z cytatem, który dosłownie stoi w źródle. Liczb z przeglądu program nie sprawdza, cytat stoi obok nich.
+- Audytor może podać tylko liczby z wyników i z wpisów, na które się powołuje. Uwaga z inną liczbą znika w całości.
 - Limity 0,50 USD dziennie i 5 USD miesięcznie sprawdzane są przed wysłaniem, według najgorszego możliwego kosztu.
 - Bez klucza, po limicie albo przy awarii API system handluje dalej, tylko bez przeglądów.
 

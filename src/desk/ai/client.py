@@ -51,15 +51,12 @@ _FALLBACK_BETA: Literal["server-side-fallback-2026-07-01"] = "server-side-fallba
 _ADDED_TOKENS = 1000
 #: Longest pause between two attempts, in seconds. The SDK itself would wait for weeks if told to.
 _MAX_WAIT = 30.0
-#: Answers which prove that nobody worked on the request.
-_BUSY = (503, 529)
 _BY_STATUS = {
     401: "auth",
     402: "billing",
     403: "auth",
     408: "timeout",
     429: "rate_limit",
-    503: "overloaded",
     504: "timeout",
     529: "overloaded",
 }
@@ -83,6 +80,9 @@ class Answer[M: BaseModel]:
 
 
 class Model(Protocol):
+    """In a `schema` every object of a list has to end with a short field. After a long text the newer
+    models may end the whole list with its first object."""
+
     def ask[M: BaseModel](
         self,
         role: str,
@@ -145,10 +145,10 @@ class _Careful(anthropic.Middleware):
 
 
 def _may_repeat(status: int, wait: str | None) -> bool:
-    if status not in (429, *_BUSY):
+    if status not in (429, 529):  # only these say that the request was turned away for a moment
         return False
     if wait is None:
-        return status != 429  # a rate limit names the pause; a spending limit does not and stays
+        return status == 529  # a rate limit names the pause; a spending limit does not and stays
     try:
         return float(wait) <= _MAX_WAIT
     except ValueError:
@@ -283,6 +283,8 @@ def _reason(exc: anthropic.APIStatusError) -> str:
         return "billing"
     if exc.type == "timeout_error":
         return "timeout"
+    if exc.type == "overloaded_error":  # also with 503, which otherwise can come from anywhere on the way
+        return "overloaded"
     return _BY_STATUS.get(exc.status_code, "server" if exc.status_code >= 500 else "request")
 
 

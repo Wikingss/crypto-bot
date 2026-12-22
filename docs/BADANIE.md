@@ -127,6 +127,7 @@ Wady, które znalazłem, i co z nimi zrobiłem:
 - Spread twojego brokera może być inny. U różnych dostawców różni się na złocie około 3,5 raza. Collector zapisuje go od pierwszego dnia, więc następne badanie można oprzeć na jego danych.
 - Ceny na indeksach i walutach są od jednego dostawcy.
 - Nie ma odrzuconych zleceń ani awarii brokera.
+- Na DAX-ie program zamyka pozycję 5 minut przed końcem dnia tego rynku, a badanie liczyło ostatnią cenę dnia. W dwóch odtworzonych dniach różnica wyniosła 0,01 i 0,07 R.
 - Lata 2024–2026 zostały już użyte. Następne badanie potrzebuje nowych danych odłożonych, czyli czasu.
 
 ## Jak powtórzyć

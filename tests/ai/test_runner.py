@@ -285,7 +285,7 @@ UNUSABLE = "klucz ANTHROPIC_API_KEY ma niedozwolone znaki, po poprawieniu urucho
         ({"key": ""}, MISSING),
         ({"key": "sk-ant-ą"}, UNUSABLE),
         ({"key": "sk-ant-x sk-ant-y"}, UNUSABLE),
-        ({"key": "sk-ant\nHost: example.org"}, UNUSABLE),
+        ({"key": "sk-ant\nHost:example.org"}, UNUSABLE),
         ({"enabled": False}, "agenci AI sa wylaczeni w ustawieniach"),
         ({"daily_usd": 0}, "dzienny limit wydatkow na AI jest wyczerpany (0.00 z 0.00 USD)"),
     ],
@@ -328,6 +328,15 @@ def test_an_audit_for_which_too_little_was_left_is_made_up_after_midnight_too(of
     beat = desk.step(midnight, times=3)
     assert [run["reason"] for run in desk.runs("auditor")] == ["", "budget", ""]
     assert (beat.status, desk.calls[-1]) == ("ok", ("auditor", "ok"))
+
+
+@pytest.mark.parametrize("answer", [error(400, "invalid_request_error"), httpx2.ReadTimeout("too slow")])
+def test_an_audit_that_failed_for_another_reason_is_not_repeated_after_midnight(office, db, answer):
+    desk = office(answer, now=EVENING)
+    db.log("trader", "error", {"message": "blad"}, now=NOW, severity="warning")
+    desk.step(times=3)
+    assert desk.step(EVENING + timedelta(hours=3), times=3).status == "degraded"
+    assert len(desk.claude.requests) == len(desk.runs("auditor")) == 1
 
 
 def test_a_call_that_no_longer_fits_in_the_limit_is_said_without_an_alarm(office):

@@ -156,7 +156,8 @@ def test_a_claim_is_kept_only_with_a_literal_quote(db, quote, kept):
     ctx = morning(db)
     model, _ = asked(db, message(briefing([claim(number(ctx), quote)])))
     found = content(db, researcher.run(ctx, model, NOW))
-    assert (len(found["claims"]), found["dropped_claims"]) == ((1, 0) if kept else (0, 1))
+    assert [c["quote"] for c in found["claims"]] == ([" ".join(quote.split())] if kept else [])
+    assert found["dropped_claims"] == (0 if kept else 1)
 
 
 def test_a_quote_must_come_from_the_item_that_is_named_and_from_no_other(db):

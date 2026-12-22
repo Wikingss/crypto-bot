@@ -145,10 +145,11 @@ def test_ideas_do_not_pile_up_while_nobody_decides(ctx, db):
     assert claude.requests == []
 
 
-def test_a_decision_makes_room_for_the_next_idea(ctx, db):
+@pytest.mark.parametrize("decision", ["ACCEPTED", "REJECTED"])
+def test_a_decision_makes_room_for_the_next_idea(ctx, db, decision):
     proposal(db, band=3.0)
     proposal(db, band=4.0)
-    proposal(db, band=5.0, status="REJECTED")
+    proposal(db, band=5.0, status=decision)
     report, question = run(ctx, idea(band=6.0), idea(band=7.0))
     assert "at most 1 hypothesis" in question
     assert (len(report["hypotheses"]), report["dropped_hypotheses"]) == (1, 1)
@@ -199,6 +200,7 @@ def test_an_idea_waits_for_a_person_and_changes_nothing_else(ctx, db):
         (idea(band="2"), {"band": 2.0}),  # a whole number for a parameter with a fraction
         (idea(band=" 1.75 ", anchor="LDN"), {"band": 1.75, "anchor": "LDN"}),
         (idea("hours", lookback="90.0"), {"lookback": 90}),
+        (idea(lookback="20"), {"lookback": 20}),  # the lab has never varied it, but it could
         (idea("late", threshold=0.5), {"threshold": 0.5}),
     ],
 )
@@ -267,6 +269,14 @@ def test_what_only_the_report_knows_was_tested_too(tmp_path, ctx, db):
     listed = [*lab.trials, *(lab.trials[0].model_copy(update=other) for other in others)]
     save(lab.model_copy(update={"trials": listed}), tmp_path / "research" / "results.json")
     report, _ = run(ctx, idea(band=2.0), idea(band=2.5))
+    assert [h["params"] for h in report["hypotheses"]] == [{"band": 2.5}]
+
+
+def test_what_only_the_catalogue_knows_is_no_idea_either(tmp_path, ctx, db):
+    """The program may have more configurations than its last report."""
+    lab = published()
+    save(lab.model_copy(update={"trials": lab.trials[:1]}), tmp_path / "research" / "results.json")
+    report, _ = run(ctx, idea(band=1.5), idea(band=2.5))
     assert [h["params"] for h in report["hypotheses"]] == [{"band": 2.5}]
 
 

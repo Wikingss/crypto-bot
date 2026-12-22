@@ -60,7 +60,7 @@ strategy, so do not judge that. When nothing stands out, return no findings.
 Your answer is read by a person and changes nothing in the desk. Write in plain Polish with diacritics, \
 for a reader without financial or technical education.
 
-- summary: one to three sentences about the session.
+- summary: one to three sentences about the session, without numbers of events.
 - findings: at most {_MAX_FINDINGS}, the most important first. text says what happened and what to \
 check. events holds numbers that stand after the word "events" in the lines it rests on. severity is \
 high when orders, positions or records may be wrong and somebody should look today, medium when \
@@ -127,7 +127,7 @@ def run(ctx: RoleContext, model: Model, now: datetime) -> int | None:
             (iso(start), iso(end)),
         )
     ]
-    trouble = [e for e in problems(db, start, end) if e.kind not in ("ai", "gate")]
+    trouble = [e for e in problems(db, start, end) if e.kind != "ai"]
     if not (trades or decisions or trouble):
         return None
 

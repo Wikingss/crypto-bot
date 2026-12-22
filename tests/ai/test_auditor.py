@@ -385,7 +385,7 @@ def test_a_day_with_thousands_of_problems_still_fits_in_what_is_left_of_the_dail
                 "error",
                 {"message": f"blad {n} " + "0.1 " * 300},
                 now=NOON,
-                severity="critical",
+                severity="warning" if n else "critical",
             )
     for n in range(150):
         intent(db, NOON - timedelta(seconds=n), net=1.0, r=0.1)
@@ -395,8 +395,9 @@ def test_a_day_with_thousands_of_problems_still_fits_in_what_is_left_of_the_dail
     assert auditor.run(ctx, model, DUE) is not None
     question = claude.bodies[0]["messages"][0]["content"]
     assert '"state":"UNKNOWN"' in question  # what is not settled comes before what is
-    assert "blad 1499 " in question  # the newest come first
-    assert "blad 0 " not in question
+    assert "blad 0 " in question  # an alarm comes before all warnings, however old it is
+    assert "blad 1499 " in question  # and then the newest come first
+    assert "blad 1 " not in question
     assert "left out" in question
     content = json.loads(db.one("SELECT content FROM ai_reports")["content"])
     assert (content["figures"]["problems"], content["figures"]["session"]["trades"]) == (1500, 150)

@@ -7,12 +7,16 @@ data or one stable reason.
 import json
 import logging
 
+import anthropic
 import httpx2
 import pytest
 from pydantic import BaseModel
 
+from desk.ai.auditor import Audit
 from desk.ai.budget import Budget
 from desk.ai.client import REASONS, AiUnavailable, ClaudeModel, connect
+from desk.ai.researcher import Briefing
+from desk.ai.scientist import Ideas
 from desk.config import OPUS, AiSettings
 from desk.store.db import Database
 from tests.ai.doubles import KEY, Claude, ManualClock, error, message, tokens
@@ -68,7 +72,7 @@ class Desk:
 
 
 @pytest.mark.parametrize(
-    "shown", [KEY, f"{KEY[:12]}...", f"(ending in {KEY[-4:]})", f"{KEY[:15]}\n{KEY[15:]}", "x" * 280 + KEY]
+    "shown", [KEY, f"{KEY[:8]}...", f"(ending in {KEY[-4:]})", f"{KEY[:15]}\n{KEY[15:]}", "x" * 280 + KEY]
 )
 @pytest.mark.parametrize("status", [400, 401, 403, 429])
 def test_an_error_that_shows_the_key_or_a_part_of_it_is_kept_without_its_text(db, status, shown):
@@ -83,7 +87,7 @@ def test_an_error_that_shows_the_key_or_a_part_of_it_is_kept_without_its_text(db
 
 def test_the_request_asks_for_the_schema_and_allows_a_stand_in_after_a_refusal(db):
     desk = Desk(db, message(GOOD))
-    desk.ask(effort="medium")
+    desk.ask(effort="high")
     (request,), (body,) = desk.claude.requests, desk.claude.bodies
     assert str(request.url).startswith("https://api.anthropic.com/v1/messages")
     assert request.headers["anthropic-beta"] == "server-side-fallback-2026-07-01"
@@ -93,13 +97,21 @@ def test_the_request_asks_for_the_schema_and_allows_a_stand_in_after_a_refusal(d
         "max_tokens": 1000,
         "system": "Badz zwiezly.",
         "messages": [{"role": "user", "content": "Jak nastroj?"}],
-        "output_config": {"effort": "medium"},
+        "output_config": {"effort": "high"},
         "fallbacks": "default",
     }
     assert schema["type"] == "json_schema"
     assert schema["schema"]["additionalProperties"] is False
     assert schema["schema"]["required"] == ["text", "score"]
     assert request.extensions["timeout"] == {"connect": 10, "read": 120, "write": 120, "pool": 120}
+
+
+@pytest.mark.parametrize("schema", [Briefing, Audit, Ideas])
+def test_no_object_of_a_list_ends_with_a_long_text(schema):
+    """After such an object the newer models may end the whole list."""
+    objects = anthropic.transform_schema(schema)["$defs"].values()
+    assert {list(o["properties"])[-1] for o in objects} <= {"item_id", "severity", "family", "name"}
+    assert all(o["required"] == list(o["properties"]) for o in objects)
 
 
 @pytest.mark.parametrize(
@@ -173,10 +185,14 @@ def test_for_a_while_after_a_refusal_the_stand_in_answers_alone_and_only_it_is_p
     assert (answer.model, answer.cost_usd) == ("claude-opus-5", pytest.approx(7500 / MILLION))
 
 
-def test_the_first_attempt_may_come_without_a_model_name_and_is_then_the_model_that_was_asked(db):
-    attempts = [{"type": "message", **tokens(1000, 0)}, {"type": "message", **tokens(1000, 0, model=None)}]
-    desk = Desk(db, message(GOOD, usage=tokens(iterations=attempts)))
-    assert desk.ask().cost_usd == pytest.approx(8000 / MILLION)
+@pytest.mark.parametrize("nameless", [{}, {"model": None}])
+def test_an_attempt_without_a_model_name_is_paid_at_the_price_of_the_model_that_was_asked(db, nameless):
+    attempts = [
+        {"type": "message", **tokens(1000, 0), **nameless},
+        {"type": "fallback_message", **tokens(1000, 0, model="claude-opus-5")},
+    ]
+    desk = Desk(db, message(GOOD, model="claude-opus-5", usage=tokens(iterations=attempts)))
+    assert desk.ask().cost_usd == pytest.approx((4000 + 5000) / MILLION)
 
 
 def test_the_hash_tells_whether_two_requests_were_the_same(db):
@@ -280,6 +296,7 @@ def test_when_the_answer_does_not_say_what_was_used_the_whole_reservation_stays_
         (error(429, "rate_limit_error", retry_after="Tue, 05 Jan 2027 13:00:00 GMT"), "rate_limit"),
         (error(429, "rate_limit_error", code="enforced_spend_limit_reached"), "spend_limit"),
         (error(529, "overloaded_error", retry_after="86400"), "overloaded"),
+        (error(503, "overloaded_error"), "overloaded"),
         (httpx2.Response(418, text="I am a teapot"), "request"),
     ],
 )
@@ -298,7 +315,11 @@ def test_a_request_that_was_turned_away_is_free_and_is_not_repeated(db, waits, a
         (error(504, "timeout_error"), "timeout"),
         (error(408, "timeout_error"), "timeout"),
         (httpx2.Response(502, html="<h1>Bad gateway</h1>"), "server"),
-        (error(500, "api_error", x_should_retry="true"), "server"),
+        (error(503, "api_error", retry_after="2"), "server"),  # it does not say that it was overloaded
+        (httpx2.Response(503, html="<h1>Service unavailable</h1>"), "server"),
+        (httpx2.Response(504, html="<h1>Gateway time-out</h1>"), "timeout"),
+        (httpx2.Response(408), "timeout"),
+        (error(500, "api_error", x_should_retry="true", retry_after="2"), "server"),
         (httpx2.ReadTimeout("slow"), "timeout"),
         (httpx2.WriteTimeout("slow"), "timeout"),
         (httpx2.ReadError("reset"), "connection"),
@@ -336,7 +357,6 @@ def test_an_answer_that_breaks_off_in_the_middle_counts_in_full(db):
     "trouble",
     [
         error(529, "overloaded_error"),
-        error(503, "api_error"),
         error(429, "rate_limit_error", retry_after="2"),
         error(529, "overloaded_error", retry_after_ms="999999999"),
         httpx2.ConnectError("refused"),
@@ -353,7 +373,11 @@ def test_a_request_that_nobody_worked_on_is_repeated_twice_at_most(db, waits, tr
 
 @pytest.mark.parametrize(
     ("trouble", "reason"),
-    [(error(529, "overloaded_error"), "overloaded"), (httpx2.ConnectError("refused"), "connection")],
+    [
+        (error(529, "overloaded_error"), "overloaded"),
+        (httpx2.Response(529), "overloaded"),
+        (httpx2.ConnectError("refused"), "connection"),
+    ],
 )
 def test_after_three_attempts_it_gives_up_without_any_cost(db, trouble, reason):
     desk = Desk(db, trouble, trouble, trouble)
@@ -408,11 +432,20 @@ def test_nothing_is_sent_when_the_worst_case_does_not_fit_in_the_budget(db):
     assert (desk.claude.requests, desk.rows) == ([], [])
 
 
-def test_the_reservation_covers_a_prompt_that_the_model_reads_as_one_token_per_figure(db):
-    figures = "3612.45, " * 1000
+FIGURES = "3612.45, " * 1000  # 8000 tokens for a model that reads every figure and sign on its own
+
+
+class Explained(Mood):
+    __doc__ = FIGURES
+
+
+@pytest.mark.parametrize(
+    "question", [(FIGURES, "Jak nastroj?", Mood), ("Krotko.", FIGURES, Mood), ("Krotko.", "", Explained)]
+)
+def test_the_reservation_covers_every_part_of_the_question_and_what_the_service_adds(db, question):
     desk = Desk(db, message(GOOD))
-    desk.ask(figures, max_tokens=500)
-    assert desk.rows[0]["reserved_usd"] >= (8000 * (4 + 5) + 500 * (20 + 25)) / MILLION
+    desk.model.ask("auditor", *question, model=OPUS, max_tokens=500, effort="low")
+    assert desk.rows[0]["reserved_usd"] >= ((8000 + 1000) * (4 + 5) + 500 * (20 + 25)) / MILLION
 
 
 def test_a_model_without_a_price_is_refused_before_anything_is_sent(db):
