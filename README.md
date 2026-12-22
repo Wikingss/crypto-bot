@@ -1,0 +1,44 @@
+# Desk
+
+System, który sam handluje w ciągu dnia w MetaTrader 5: złoto, indeksy i waluty. **Działa wyłącznie na rachunku demo.** Trybu dla prawdziwych pieniędzy nie ma w kodzie.
+
+Co sekundę sprawdza rachunek i pozycje, pyta strategie o nowe sygnały, przepuszcza je przez limity ryzyka i wysyła zlecenia ze stop lossem. Wszystko zamyka tego samego dnia. Panel w przeglądarce i alarmy na telefon mówią, co się dzieje.
+
+## Najpierw przeczytaj to
+
+- **Żadna strategia nie jest sprawdzona.** Z 78 prób na prawdziwych notowaniach z lat 2010–2026 żadna nie spełniła wszystkich warunków. Cztery najlepsze mogą działać na demo jako eksperymenty.
+- Na 1000 USD typowy miesiąc wychodzi w okolicach zera, a 9 na 10 miesięcy mieści się między −6 a +13 USD przy domyślnym ryzyku 0,25%. Liczby i sposób liczenia: [BADANIE.md](docs/BADANIE.md).
+- Model językowy czyta komunikaty i opisuje dzień. Nie wysyła zleceń i nie zmienia limitów. Bez klucza API reszta działa normalnie.
+- System potrzebuje Windowsa, bo tylko tam działa MetaTrader 5 z Pythonem.
+
+## Od czego zacząć
+
+| Chcę | Dokument |
+|---|---|
+| zainstalować na serwerze | [INSTALACJA.md](docs/INSTALACJA.md) |
+| obsługiwać, zatrzymać, zrozumieć alarm | [OBSLUGA.md](docs/OBSLUGA.md) |
+| wiedzieć, ile to zarabia | [BADANIE.md](docs/BADANIE.md) |
+| wiedzieć, co działa, a co nie | [STAN.md](docs/STAN.md) |
+| wiedzieć, co system ma robić i czego nie | [SPECYFIKACJA.md](docs/SPECYFIKACJA.md) |
+| poznać ocenę pierwotnego planu | [AUDYT.md](docs/AUDYT.md) |
+| zmieniać kod | [ARCHITEKTURA.md](docs/ARCHITEKTURA.md), [TESTY.md](docs/TESTY.md) |
+
+**Zatrzymanie awaryjne:** czerwony przycisk w panelu, `desk kill` na serwerze albo pusty plik `var/KILL`. Zamyka wszystkie pozycje i nie otwiera nowych.
+
+## Dla programisty
+
+Python 3.13 i [uv](https://docs.astral.sh/uv/). Panel: Node 22.
+
+```bash
+uv sync
+```
+
+```bash
+uv run pytest -n auto
+```
+
+```bash
+uv run ruff check && uv run ruff format --check && uv run mypy
+```
+
+Testy działają na Linuksie i Windowsie, bez MetaTradera i bez internetu.

@@ -46,7 +46,7 @@
 
 Process names: `trader`, `collector`, `agents`, `api`, `supervisor`. Every process calls `board.beat` at least every 10 seconds of its loop, and before a call that may block for long it beats with `status="busy"`.
 
-Journal kinds (`events.kind`): `signal`, `gate`, `order`, `position`, `risk`, `reconcile`, `control`, `strategy`, `ai`, `calendar`, `scan`, `instrument`, `system`, `error`. Severity `critical` means "wake the owner": the supervisor pushes it to the phone. Severity `warning` is shown in the panel only.
+Journal kinds (`events.kind`): `gate`, `order`, `trade`, `books`, `risk`, `control`, `strategy`, `ai`, `calendar`, `scan`, `instrument`, `system`, `error`. Severity `critical` means "wake the owner": the supervisor pushes it to the phone. Severity `warning` is shown in the panel only.
 
 Each long-running process module has `run(ctx: Context) -> None` (loops until interrupted) built around a class with a `step()` method that tests can call.
 
@@ -179,4 +179,4 @@ Command line: `python -m desk <command>` and the script `desk <command>`; global
 
 ### Task 10 (lead): lab and research
 
-`desk/lab/*`, `research/PREREJESTRACJA.md` committed before any result is seen, `research/results.json`, `research/approved.json`.
+`desk/lab/*`, `research/PREREJESTRACJA.md` committed before any result is seen, `research/results.json` (verdicts included).
