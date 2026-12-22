@@ -58,7 +58,10 @@ def test_markets_that_move_together_make_the_same_bet():
     assert bet("XAUUSD", Side.LONG) == bet("XAGUSD", Side.LONG)
     assert bet("XAUUSD", Side.LONG) != bet("XAUUSD", Side.SHORT)
     assert bet("SPXUSD", Side.SHORT) == bet("GRXEUR", Side.SHORT)
-    # a falling euro and a rising dollar-yen are both a rising dollar
-    assert bet("EURUSD", Side.SHORT) == bet("USDJPY", Side.LONG)
-    assert bet("EURUSD", Side.SHORT) != bet("USDJPY", Side.SHORT)
     assert bet("EURJPY", Side.LONG) == bet("GBPJPY", Side.LONG) != bet("EURUSD", Side.LONG)
+
+
+def test_the_dollar_against_the_yen_is_a_bet_on_both():
+    assert bet("USDJPY", Side.LONG) == f"{bet('EURUSD', Side.SHORT)}, {bet('EURJPY', Side.LONG)}"
+    assert bet("USDJPY", Side.SHORT) == f"{bet('EURUSD', Side.LONG)}, {bet('EURJPY', Side.SHORT)}"
+    assert bet("USDJPY", Side.LONG) == "dolar w gore, jen w dol"

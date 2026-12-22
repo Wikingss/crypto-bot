@@ -19,6 +19,8 @@ from desk.markets import MARKETS
 from desk.risk import RiskLimits
 
 OPUS = "claude-opus-5-6"
+#: Some editors on Windows put an invisible mark before the text, and it belongs to nothing.
+_TEXT = "utf-8-sig"
 
 
 class ConfigError(RuntimeError):
@@ -105,7 +107,7 @@ def load(path: Path) -> Settings:
     """Read the settings file; a missing file means the safe defaults."""
     path = Path(path).resolve()
     try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        raw = tomllib.loads(path.read_text(encoding=_TEXT)) if path.exists() else {}
         return Settings.model_validate({**raw, "home": path.parent.parent})
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise ConfigError(f"{path.name}: niepoprawny plik TOML: {exc}") from exc
@@ -126,7 +128,7 @@ class Secrets:
     def load(cls, path: Path, environ: Mapping[str, str] = os.environ) -> Secrets:
         values: dict[str, str] = {}
         if path.exists():
-            for line in path.read_text(encoding="utf-8").splitlines():
+            for line in path.read_text(encoding=_TEXT).splitlines():
                 name, separator, value = line.strip().partition("=")
                 if separator and not name.startswith("#"):
                     values[name.strip()] = value.strip().strip("'\"")

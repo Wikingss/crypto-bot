@@ -46,6 +46,16 @@ def test_a_trade_closed_after_the_rollover_belongs_to_the_next_session(db):
     assert result[6] == 3.0
 
 
+@pytest.mark.parametrize("count", [1, 2, 20])
+def test_a_result_from_a_day_without_a_session_counts_in_the_next_one(db, count):
+    equity(db, at(4, 15), 1000)
+    intent(db, at(8), net=10.0)  # Friday
+    intent(db, at(9), net=-2.0)  # Saturday, a leftover
+    result = days(db, Mode.DRY_RUN, date(2027, 1, 11), count)
+    assert result[-1].net == -2.0
+    assert sum(d.net for d in result) == (-2.0 if count == 1 else 8.0)
+
+
 def test_only_the_last_sessions_and_the_chosen_mode_are_counted(db):
     equity(db, at(4, 15), 1000)
     intent(db, at(4), net=100.0)

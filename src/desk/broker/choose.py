@@ -8,7 +8,7 @@ too, and one share is a very small position.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 
@@ -30,8 +30,10 @@ class Choice:
     """Other names that look like this market. They may be closed, fail to load or be something else."""
 
 
-def choose(market: Market, manual: Mapping[str, str]) -> dict[str, Choice]:
-    """A market for which the broker has nothing usable is missing from the answer.
+def choose(
+    market: Market, manual: Mapping[str, str], wanted: Collection[str] = tuple(MARKETS)
+) -> dict[str, Choice]:
+    """A market for which the broker has nothing usable now is missing from the answer.
 
     `manual` holds names given by the owner. They win over everything, and a wrong one is an error.
     """
@@ -39,15 +41,15 @@ def choose(market: Market, manual: Mapping[str, str]) -> dict[str, Choice]:
         raise BrokerError(f"[symbols]: nieznany rynek {', '.join(strange)}, mozliwe: {', '.join(MARKETS)}")
     names = {symbol: match(symbol) for symbol in market.symbols()}
     choices = {}
-    for name in MARKETS:
+    for name in wanted:
         known = [symbol for symbol, meaning in names.items() if meaning == name]
         if name in manual:
-            wanted = manual[name]
-            if wanted not in names:
-                raise BrokerError(f"[symbols]: broker nie ma instrumentu {wanted} (rynek {name})")
-            if names[wanted] not in (name, None):
-                raise BrokerError(f"[symbols]: {wanted} to rynek {names[wanted]}, a wpisano go jako {name}")
-            usable = {wanted: market.spec(wanted).min_risk(1.0)}
+            given = manual[name]
+            if given not in names:
+                raise BrokerError(f"[symbols]: broker nie ma instrumentu {given} (rynek {name})")
+            if names[given] not in (name, None):
+                raise BrokerError(f"[symbols]: {given} to rynek {names[given]}, a wpisano go jako {name}")
+            usable = {given: market.spec(given).min_risk(1.0)}
         else:
             usable = _usable(market, known)
         if usable:

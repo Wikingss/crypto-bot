@@ -96,7 +96,9 @@ class _Day:
     wishes: list[Opinion] = field(default_factory=list)
     """Signals that wait for their decision."""
     again: dict[str, datetime] = field(default_factory=dict)
-    """When a history that could not be loaded is asked for again."""
+    """When a symbol or a history that could not be had is asked for again, by market."""
+    absent: dict[str, int] = field(default_factory=dict)
+    """Markets of the strategies without a usable symbol so far, and the days of history they need."""
 
 
 class Trader:
@@ -167,6 +169,7 @@ class Trader:
         if not leaving:
             day = self._market_side(books)
             if day is not None:
+                self._look_for_absent(day)
                 self._load_history(day)
                 self._listen(books, day, entries)
                 self._decide(books, day, entries)
@@ -260,13 +263,43 @@ class Trader:
         unread = {
             m: Tape(self._market, symbols[m], m, days=wanted) for m, wanted in days.items() if m in symbols
         }
-        absent = [m for m in days if m not in symbols]
+        absent = {m: wanted for m, wanted in days.items() if m not in symbols}
         text = f"tryb {books.mode.value}, strategie: {', '.join(e.id for e in entries) or 'zadna'}"
         text += f"; rynki: {', '.join(f'{m} jako {symbols[m]}' for m in unread) or 'zaden'}"
         if absent:
-            text += f"; broker nie ma: {', '.join(absent)}"
+            text += f"; na razie bez instrumentu: {', '.join(absent)}"
         self._say("system", text, ref="day")
-        return _Day(trading_day(now), symbols, unread, tapes, Signals(tapes, self._quiet))
+        again = dict.fromkeys(absent, now + _DAY_AGAIN)
+        signals = Signals(tapes, self._quiet)
+        return _Day(trading_day(now), symbols, unread, tapes, signals, again=again, absent=absent)
+
+    def _look_for_absent(self, day: _Day) -> None:
+        """One answer that did not come must not cost a market its day."""
+        now = self._clock.now()
+        if all(now < day.again[market] for market in day.absent):
+            return
+        self._busy("wybor instrumentow")
+        try:
+            found = choose(self._market, self._settings.symbols, day.absent)
+        except BrokerError:
+            self._market.terminal()  # raises when this is not about the symbols
+            found = {}
+        for market, choice in found.items():
+            day.symbols[market], self._commission[choice.symbol] = (
+                choice.symbol,
+                MARKETS[market].commission_bp,
+            )
+            day.unread[market] = Tape(self._market, choice.symbol, market, days=day.absent.pop(market))
+            self._say("system", f"rynek {market} ma juz instrument: {choice.symbol}")
+        day.again.update(dict.fromkeys(day.absent, now + _HISTORY_AGAIN))
+        names = ", ".join(day.absent)
+        ref = f"phone:absent:{names}:{now:%Y-%m}"
+        if names and not self._db.events(kind="system", ref=ref, limit=1):
+            text = (
+                f"nie ma u brokera czynnego instrumentu dla rynku {names}, wiec strategie na nim nie"
+                " handluja. Jezeli broker nazywa go po swojemu, wpisz te nazwe w desk.toml, [symbols]"
+            )
+            self._say("system", text, ref=ref, severity="warning")
 
     def _load_history(self, day: _Day) -> None:
         """One piece in every look, because the terminal may need a minute for it."""
@@ -600,6 +633,8 @@ class Trader:
         board.post_all(self._db, views, now)
         troubles = dict(day.signals.troubles) if day else {}
         details = [t if m in t else f"{m}: {t}" for m, t in troubles.items()]
+        if day and day.absent:
+            details.insert(0, f"bez instrumentu: {', '.join(day.absent)}")
         if self._day_trouble:
             details.insert(0, self._day_trouble)
         self._beat("degraded" if details else "ok", "; ".join(details))
@@ -613,6 +648,8 @@ class Trader:
             yield from dict.fromkeys(c.detail for c in admitted)
         if not entries:
             yield "w badaniu (research/results.json) nie ma strategii dopuszczonej do handlu"
+        elif (day := self._day) and day.absent and not (day.tapes or day.unread):
+            yield f"bez instrumentu: {', '.join(day.absent)}"
 
     def _positions(self, holdings: Sequence[Holding]) -> Iterator[board.PositionView]:
         for h in holdings:

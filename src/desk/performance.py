@@ -72,14 +72,17 @@ def days(db: Database, mode: Mode, last: date, count: int) -> list[Day]:
     row = db.one("SELECT MIN(ts) AS ts FROM equity WHERE mode = ?", (mode.value,))
     if row is None or row["ts"] is None:
         return []
-    wanted = sessions(trading_day(parse(row["ts"])), last)[-count:]
-    if not wanted:
+    since = trading_day(parse(row["ts"]))
+    known = sessions(since, last)
+    if not (wanted := known[-count:]):
         return []
+    if len(known) > count:
+        since = known[-count - 1] + timedelta(days=1)
     found: dict[date, list[Result]] = {d: [] for d in wanted}
     rows = db.query(
         "SELECT close_time, strategy_id, net, r_multiple FROM intents"
         " WHERE mode = ? AND state = 'CLOSED' AND close_time >= ? AND close_time < ? ORDER BY close_time",
-        (mode.value, iso(opening(wanted[0])), iso(opening(wanted[-1] + timedelta(days=1)))),
+        (mode.value, iso(opening(since)), iso(opening(wanted[-1] + timedelta(days=1)))),
     )
     for r in rows:
         day = trading_day(parse(r["close_time"]))

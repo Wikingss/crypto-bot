@@ -139,9 +139,10 @@ def test_a_refused_signal_never_reaches_the_broker(one):
     assert one.db.query("SELECT * FROM intents") == []
 
 
-def test_an_order_that_broke_off_before_it_left_can_be_tried_again(one, monkeypatch):
-    """Another process holds the database at the very moment when the desk notes that the order leaves."""
-    note, failed = Executor._set, []
+@pytest.fixture
+def busy(monkeypatch) -> list[str]:
+    """Another process holds the database just when the desk notes that the first order leaves."""
+    note, failed = Executor._set, list[str]()
 
     def locked(self, name, **values):
         if values.get("state") == "SENT" and not failed:
@@ -150,12 +151,30 @@ def test_an_order_that_broke_off_before_it_left_can_be_tried_again(one, monkeypa
         note(self, name, **values)
 
     monkeypatch.setattr(Executor, "_set", locked)
+    return failed
+
+
+def test_an_order_that_broke_off_before_it_left_can_be_tried_again(one, busy):
     with pytest.raises(sqlite3.OperationalError):
         one.open()
     assert (one.intent["state"], one.api.sent) == ("PENDING", [])
     one.open()
     assert one.intent["state"] == "OPEN"
     assert len(one.api.sent) == 1
+
+
+def test_an_order_that_has_not_left_in_time_is_dropped(one, busy):
+    """It would count as a trade of the day until the next start, and look like an order on its way."""
+    with pytest.raises(sqlite3.OperationalError):
+        one.open()
+    one.wait(60, every=5)
+    assert one.intent["state"] == "PENDING"  # until then it can still be sent
+    one.wait(5)
+    assert (one.intent["state"], one.api.sent, one.desk.doubts) == ("ABANDONED", [], ())
+    [said] = one.db.events(kind="books", min_severity="warning")
+    assert "nie wyslano" in said.payload["message"]
+    one.wait(60, every=5)
+    assert len(one.db.events(kind="books", min_severity="warning")) == 1
 
 
 def test_an_order_does_not_leave_long_after_its_signal(one):

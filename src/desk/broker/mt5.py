@@ -281,7 +281,7 @@ class Mt5Broker:
             self._ask(what, "account_info"),
             what,
             whole="login margin_mode",
-            real="balance equity margin_free",
+            real="balance credit equity margin_free",
             text="server currency",
         )
         if not info.login:  # with its zeros an empty answer would even pass for a demo account
@@ -306,8 +306,9 @@ class Mt5Broker:
             is_demo=type(mode) is int and mode == ACCOUNT_TRADE_MODE_DEMO,
             currency=info.currency,
             balance=info.balance,
-            equity=info.equity,
-            margin_free=info.margin_free,
+            # a bonus is the broker's money: no trade may live on it, and it can be taken back at any time
+            equity=info.equity - info.credit,
+            margin_free=info.margin_free - info.credit,
             hedging=info.margin_mode == ACCOUNT_MARGIN_MODE_RETAIL_HEDGING,
             trade_allowed=getattr(info, "trade_allowed", None) is True
             and getattr(info, "trade_expert", None) is True,

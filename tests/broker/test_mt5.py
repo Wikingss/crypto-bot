@@ -70,7 +70,7 @@ NEED_THE_CLOCK = ("quote", "minutes", "positions", "deals")
 #: which are off when they are missing, and the kind of the account, which is then not a demo account.
 READ = {
     "terminal_info": ("terminal", "build ping_last"),
-    "account_info": ("account", "login server margin_mode currency balance equity margin_free"),
+    "account_info": ("account", "login server margin_mode currency balance credit equity margin_free"),
     "symbols_get": ("symbols", "name"),
     "symbol_info": (
         "spec",
@@ -330,6 +330,15 @@ def test_the_account_is_reported_in_the_words_of_the_desk(api):
     assert (account.server, account.currency) == (SERVER, "EUR")
     assert (account.balance, account.equity, account.margin_free) == (1234.5, 1234.5, 1234.5)
     assert account.trade_allowed is True
+
+
+def test_a_bonus_of_the_broker_is_no_capital(api):
+    """MetaTrader counts it in the equity and in the free margin, but no loss may live on it."""
+    api.account["credit"] = 30.0
+    broker = connected(api)
+    assert (api.account_info().equity, api.account_info().margin_free) == (1030.0, 1030.0)
+    account = broker.account()
+    assert (account.balance, account.equity, account.margin_free) == (1000.0, 1000.0, 1000.0)
 
 
 @pytest.mark.parametrize("switch", ["trade_allowed", "trade_expert"])

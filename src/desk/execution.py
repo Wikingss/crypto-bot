@@ -257,6 +257,8 @@ class Executor:
         """
         now, self._present = self._clock.now(), {}
         shown = {p.identifier: p for p in self._broker.positions()}
+        for row in self._rows("PENDING"):
+            self._drop(row, now)
         for row in self._rows("SENT", "UNKNOWN"):
             self._search(row, shown.values(), now)
         strangers = dict(shown)
@@ -272,6 +274,15 @@ class Executor:
         self.doubts = tuple(text for _, text in self._present.values())
         self._troubles = {key: trouble for key, (trouble, _) in self._present.items()}
         self._attempts = {h.id: self._attempts[h.id] for h in self.holdings if h.id in self._attempts}
+
+    def _drop(self, row: sqlite3.Row, now: datetime) -> None:
+        """Something broke between the note and the sending. While the signal lives, `open` can come again."""
+        if now - parse(row["created"]) > SIGNAL_AGE:
+            text = (
+                f"zlecenia {row['id']} ({row['symbol']}) nie wyslano na czas, bo baza danych nie odpowiadala"
+            )
+            self._set(row["id"], state="ABANDONED", message=text)
+            self._log("books", {"message": text}, ref=row["id"], severity="warning")
 
     def _search(self, row: sqlite3.Row, shown: Iterable[Position], now: datetime) -> None:
         """Find out what became of an order that was never answered."""

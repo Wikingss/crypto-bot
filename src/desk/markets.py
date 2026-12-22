@@ -75,13 +75,17 @@ _BETS = {Group.GOLD: "metale", Group.SILVER: "metale", Group.INDICES: "indeksy"}
 
 
 def bet(name: str, side: Side) -> str:
-    """What a position in this market hopes for. Two positions with the same bet win and lose together."""
+    """What a position in this market hopes for, two things with a comma between them for dollar and yen.
+
+    Positions that share a hope win and lose together.
+    """
     market = MARKETS[name]
     if market.group in _BETS:
         return f"{_BETS[market.group]} {_direction(side)}"
-    if market.usd:
-        return f"dolar {_direction(side * market.usd)}"
-    return f"jen {_direction(-side)}"  # the other pairs are quoted in yen
+    hopes = [f"dolar {_direction(side * market.usd)}"] if market.usd else []
+    if name.endswith("JPY"):
+        hopes.append(f"jen {_direction(-side)}")
+    return ", ".join(hopes)
 
 
 def _direction(sign: int) -> str:

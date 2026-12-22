@@ -100,6 +100,20 @@ def test_the_same_bet_is_never_made_twice():
     assert assess(silver, LIMITS, gold(), 10.0, bet="metale w dol").ok
 
 
+@pytest.mark.parametrize(
+    ("held", "wanted", "ok"),
+    [
+        ("dolar w gore, jen w dol", "jen w dol", False),
+        ("dolar w gore", "dolar w gore, jen w dol", False),
+        ("dolar w gore, jen w dol", "jen w gore", True),
+        ("dolar w gore, jen w dol", "dolar w dol, jen w gore", True),
+    ],
+)
+def test_one_shared_part_makes_it_the_same_bet(held, wanted, ok):
+    dollar = state(exposures=(position("USDJPY", 5.0, bet=held),))
+    assert assess(dollar, LIMITS, gold(), 10.0, bet=wanted).ok is ok
+
+
 def test_half_way_to_the_drawdown_limit_the_risk_is_halved():
     fallen = state(balance=9_750.0, equity=9_750.0, day_start=9_750.0)
     before = state(balance=9_760.0, equity=9_760.0, day_start=9_760.0)

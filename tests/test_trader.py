@@ -1071,13 +1071,83 @@ def test_a_strategy_that_fails_on_the_account_is_not_traded_any_more(rig):
     assert "31 transakcjach" in rig.alarms()[0]
 
 
-def test_a_market_that_the_broker_does_not_have_is_named(make):
+def test_a_market_that_the_broker_does_not_have_is_named_and_the_owner_told_what_to_do(make):
     rig = make()
     rig.study(trial(Wish(at="10:00", stop=20.0), market="GRXEUR", name="a"), trial(Wish(at="10:00")))
     rig.start()
-    assert any("GRXEUR" in text for text in rig.said("info", kind="system"))
+    assert "bez instrumentu: GRXEUR" in rig.said("info", kind="system")[-1]
+    assert (rig.beat.status, rig.beat.detail) == ("degraded", "bez instrumentu: GRXEUR")
+    assert rig.view(board.GateView).blocked_by == []  # gold can be traded
+    assert rig.said("warning", kind="system") == []  # the answer may only have been late
     rig.until(T + timedelta(seconds=30), every=1)
     assert rig.trade["market"] == "XAUUSD"
+    [told] = rig.said("warning", kind="system")
+    assert "GRXEUR" in told
+    assert "[symbols]" in told
+    rig.until(at("10:00", day=12), every=900)
+    assert rig.said("warning", kind="system") == [told]
+    assert rig.beat.detail == "bez instrumentu: GRXEUR"
+
+
+@pytest.mark.parametrize("function", ["symbol_info", "order_calc_profit"])
+def test_one_answer_that_is_missing_does_not_cost_a_market_its_day(make, monkeypatch, function):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    choose, answer = trader.choose, getattr(rig.api, function)
+
+    def choose_in_a_bad_moment(*args):
+        monkeypatch.setattr(trader, "choose", choose)
+        setattr(rig.api, function, lambda *_: rig.api._fail(-10005))
+        try:
+            return choose(*args)
+        finally:
+            setattr(rig.api, function, answer)
+
+    monkeypatch.setattr(trader, "choose", choose_in_a_bad_moment)
+    rig.start()
+    rig.wait(5)
+    assert rig.view(board.GateView).blocked_by == ["bez instrumentu: XAUUSD"]
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert rig.held() == ["XAUUSD"]
+    assert "XAUUSD" in rig.said("info", kind="system")[-1]
+    assert (rig.beat.status, rig.view(board.GateView).blocked_by) == ("ok", [])
+    assert rig.said("warning", kind="system") == []
+
+
+def test_a_market_that_comes_later_is_traded_with_its_own_costs(make):
+    """The simulation charges the commission of the market."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00", stop=0.002), market="EURUSD"))
+    del rig.api.symbols["EURUSD"]
+    rig.start()
+    rig.wait(5)
+    asked, whole = [], rig.api.symbols_get
+
+    def ask():
+        asked.append(rig.clock.now())
+        return whole()
+
+    rig.api.symbols_get = ask
+    rig.until(at("09:25", day=12), every=30)
+    assert len(asked) < 24 * 6 + 2  # the list has thousands of rows, and the answer will hardly change
+    rig.api.add("EURUSD.r", 1.17, spread=4, digits=5, contract=100_000.0, profit="USD")
+    rig.until(at("10:05", day=12), every=10)
+    [row] = rig.trades()
+    assert row["symbol"] == "EURUSD.r"
+    assert rig.db.one("SELECT costs FROM paper")["costs"] < 0
+
+
+def test_a_list_of_symbols_that_does_not_come_is_no_lost_connection(make):
+    rig = make()
+    rig.study(trial(Wish(at="10:00", stop=20.0), market="GRXEUR", name="a"), trial(Wish(at="10:00")))
+    rig.demo()
+    rig.start()
+    rig.api.broken["symbols_get"] = -1
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert rig.held() == ["XAUUSD"]
+    assert rig.beat.detail == "bez instrumentu: GRXEUR"
+    assert not [text for text in rig.said("warning") if "polaczeni" in text]
 
 
 def test_a_pause_that_somebody_added_is_kept(rig):

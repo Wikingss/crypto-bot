@@ -46,7 +46,7 @@ class Exposure:
     risk: float
     strategy_id: str
     bet: str
-    """What the position hopes for, see `desk.markets.bet`."""
+    """What the position hopes for, see `desk.markets.bet`. Several hopes stand between commas."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,7 +122,7 @@ def assess(
         ),
         Check(
             "same_bet",
-            all(e.bet != bet for e in state.exposures),
+            all(set(e.bet.split(", ")).isdisjoint(bet.split(", ")) for e in state.exposures),
             f"najwyzej jedna pozycja na ten sam zaklad: {bet}",
         ),
         Check(

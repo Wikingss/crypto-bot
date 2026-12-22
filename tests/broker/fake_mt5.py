@@ -395,7 +395,7 @@ class FakeMt5:
         if not self._ready("account_info"):
             return None
         profit, margin = self._profit(), self._margin_used()
-        equity = self.account["balance"] + profit
+        equity = self.account["balance"] + self.account["credit"] + profit
         return AccountInfo(
             **self.account
             | {
