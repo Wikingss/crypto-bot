@@ -30,8 +30,8 @@ def test_the_shipped_configuration_is_valid():
 
 def test_the_mark_that_an_editor_puts_before_the_text_is_no_part_of_it(tmp_path):
     """Notepad can write one, and nobody can see it."""
-    path = write(tmp_path, "\ufeff[paper]\nbalance = 5000\n")
-    assert load(path).paper.balance == 5000
+    path = write(tmp_path, "\ufeff[risk]\ncapital = 5000\n")
+    assert load(path).risk.capital == 5000
     secrets = tmp_path / ".env"
     secrets.write_text("\ufeffDESK_ALERT_URL=https://ntfy.sh/x\n", encoding="utf-8")
     assert Secrets.load(secrets, {}).alert_url == "https://ntfy.sh/x"

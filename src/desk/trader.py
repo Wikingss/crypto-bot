@@ -233,17 +233,18 @@ class Trader:
             self._say("risk", text, severity="critical")
 
     def _broker(self, mode: Mode) -> Broker:
-        market, start, currency = self._market, self._settings.paper.balance, "USD"
+        market, start, currency = self._market, self._settings.risk.capital or _REPLAY_BALANCE, "USD"
         if not isinstance(market, ReplayMarket):
             if mode is Mode.DEMO:
                 return market
             account = market.account()
-            start, currency = start or self._first_balance(account), account.currency
+            start, currency = self._first_balance(account), account.currency
+            start = min(start, self._settings.risk.capital or start)
         return PaperBroker(
             market,
             self._db,
             self._clock,
-            start=start or _REPLAY_BALANCE,
+            start=start,
             currency=currency,
             commission_bp=self._commission,
         )
@@ -508,7 +509,7 @@ class Trader:
             mode=books.mode,
             killed=switches.killed(self._db, self._ctx.state_dir),
             pinned=(settings.login, settings.server),
-            account=account,
+            account=account.without(books.book.beyond),
             terminal=terminal,
             doubts=books.executor.doubts,
             calendar=self._calendar(now),
@@ -660,6 +661,7 @@ class Trader:
                 balance=account.balance,
                 equity=account.equity,
                 margin_free=account.margin_free,
+                beyond=books.book.beyond,
                 is_demo=account.is_demo,
                 hedging=account.hedging,
             ),

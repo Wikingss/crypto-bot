@@ -46,7 +46,7 @@ def test_unknown_process_or_status_is_a_programming_error(db):
 def test_posted_views_come_back_typed_with_their_time(db):
     view = board.AccountView(
         source="mt5", server="Broker-Demo", login="***45", currency="USD", balance=1000, equity=998.5,
-        margin_free=900, is_demo=True, hedging=True,
+        margin_free=900, beyond=0, is_demo=True, hedging=True,
     )  # fmt: skip
     assert board.read(db, board.AccountView) is None
     board.post(db, view, NOW)

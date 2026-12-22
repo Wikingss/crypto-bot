@@ -45,12 +45,6 @@ class BrokerSettings(_Section):
     """Stamp on every order of the desk."""
 
 
-class PaperSettings(_Section):
-    balance: float | None = Field(None, ge=100)
-    """What the simulated account of DRY_RUN begins with, in the currency of the demo account. Without it
-    the simulation begins with as much as the demo account has."""
-
-
 class AiSettings(_Section):
     enabled: bool = True
     daily_usd: float = Field(0.5, ge=0, le=20)
@@ -75,7 +69,6 @@ class ApiSettings(_Section):
 class Settings(_Section):
     paths: Paths = Paths()
     broker: BrokerSettings = BrokerSettings()
-    paper: PaperSettings = PaperSettings()
     risk: RiskLimits = RiskLimits()
     ai: AiSettings = AiSettings()
     api: ApiSettings = ApiSettings()

@@ -13,7 +13,7 @@ from desk import board, calendar_feed, registry, riskbook, switches, trader
 from desk.broker import paper
 from desk.broker.base import BrokerError
 from desk.broker.mt5 import Mt5Broker
-from desk.config import BrokerSettings, PaperSettings, Secrets, Settings
+from desk.config import BrokerSettings, Secrets, Settings
 from desk.context import Context
 from desk.data.barstore import BarStore
 from desk.data.schema import BAR_SCHEMA
@@ -266,16 +266,41 @@ def test_beside_another_demo_account_the_simulation_begins_anew(make):
     assert rig.alarms() == []
 
 
-def test_the_owner_can_choose_the_money_of_the_simulation(make):
-    rig = dry(make, {"balance": 50_000.0, "currency": "PLN"}, paper=PaperSettings(balance=10_000))
+def test_the_simulation_begins_with_the_part_that_the_desk_will_have(make):
+    rig = dry(make, {"balance": 50_000.0, "currency": "PLN"}, risk=RiskLimits(capital=10_000))
     assert rig.view(board.AccountView).balance == 10_000.0
-    less = {"paper": PaperSettings(balance=1000)}
+    less = {"risk": RiskLimits(capital=1000)}
     rig.ctx = replace(rig.ctx, settings=rig.ctx.settings.model_copy(update=less))
     rig.start()
     account = rig.view(board.AccountView)
-    assert (account.server, account.balance) == ("symulacja 1000.00 PLN", 1000.0)
+    assert (account.server, account.balance, account.beyond) == ("symulacja 1000.00 PLN", 1000.0, 0.0)
     assert rig.alarms() == []  # another account to begin with is no loss
     assert rig.view(board.RiskView).halted == ""
+
+
+def test_the_simulation_never_has_more_than_the_demo_account(make):
+    rig = dry(make, {"balance": 400.0}, risk=RiskLimits(capital=1000))
+    assert rig.view(board.AccountView).balance == 400.0
+
+
+def test_on_a_rich_demo_account_the_desk_plays_with_its_part_only(make):
+    """Some brokers begin every demo account with fifty thousand, and that says nothing about a thousand."""
+    rig = make(risk=RiskLimits(capital=1000))
+    rig.api.account["balance"] = 50_000.0
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(seconds=30), every=1)
+    [sent] = rig.api.sent
+    assert sent["volume"] == 0.5  # 2.50 dollars, as on an account with 1000
+    account, risk = rig.view(board.AccountView), rig.view(board.RiskView)
+    assert (account.balance, account.beyond) == (1000.0, 49_000.0)
+    real = rig.api.account_info()
+    assert account.equity == pytest.approx(real.equity - 49_000)
+    assert account.margin_free == pytest.approx(real.margin_free - 49_000)
+    assert (risk.per_trade, risk.day_limit, risk.peak) == (pytest.approx(2.5, abs=0.01), 10.0, 1000.0)
+    [margin] = [c for c in rig.decisions()[0]["checks"] if c["name"] == "margin"]
+    assert margin["detail"].endswith("dozwolony 500.00")
 
 
 def test_an_empty_demo_account_is_told_and_not_remembered(make):
@@ -1782,8 +1807,7 @@ def recorded(tmp_path, monkeypatch):
     db = Database(tmp_path / "replay" / "desk.db")
     settings = Settings(
         home=tmp_path,
-        paper=PaperSettings(balance=100_000),
-        risk=RiskLimits(per_trade=0.0001, trades_per_day=40),  # no limit shall come between
+        risk=RiskLimits(capital=100_000, per_trade=0.0001, trades_per_day=40),  # no limit shall come between
     )
     yield Context(settings, Secrets(), db, store, ManualClock(T), tmp_path / "replay")
     db.close()
@@ -1825,6 +1849,9 @@ def test_the_desk_makes_exactly_the_trades_of_the_lab(recorded, monkeypatch):
     assert {r["exit_reason"] for r in made} == {"STOP", "TARGET", "TIME", "SIGNAL", "END_OF_DAY"}
     assert [r["close_price"] for r in made] == pytest.approx(trades.exit.tolist())
     assert [r["net"] / r["risk_money"] for r in made] == pytest.approx(trades.r.tolist(), abs=0.01)
+    seen = board.read(recorded.db, board.AccountView)
+    assert seen is not None
+    assert seen.value.server == "symulacja 100000.00 USD"
 
 
 def test_a_replay_can_be_told_from_real_trading_and_leaves_nothing_open(recorded, monkeypatch):

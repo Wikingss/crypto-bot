@@ -48,6 +48,7 @@ def account(**more: object) -> board.AccountView:
         "balance": 1003.2,
         "equity": 1004.4,
         "margin_free": 990.0,
+        "beyond": 0.0,
         "is_demo": True,
         "hedging": True,
     }
@@ -61,7 +62,7 @@ def problem(
 
 
 def halt(db: Database, reason: str, mode: str = "DRY_RUN") -> None:
-    row = {"mode": mode, "account": "", "day": "2027-01-05", "high_water": 1000.0, "paid_in": 1000.0}
+    row = {"mode": mode, "account": "", "beyond": 0.0, "day": "2027-01-05", "high_water": 1.0, "paid_in": 1.0}
     with db.write() as con:
         insert(con, "risk_state", {**row, "halted": reason, "updated": iso(NOW)})
 
@@ -227,9 +228,17 @@ def test_a_working_desk_on_the_demo_account_says_what_may_trade_there(db, ctx, a
     switches.set_mode(db, Mode.DEMO, actor="cli", now=NOW, reason="proba")
     switches.set_experiments(db, allowed, actor="cli", now=NOW)
     text = reports.status(ctx, NOW)
-    assert "Rachunek: RACHUNEK DEMO, kapital 1004.40 USD" in text
+    assert "Rachunek: RACHUNEK DEMO, kapital 1004.40 USD, saldo 1003.20, symulacja ***67" in text
     assert f"Strategie bez dowodu skutecznosci: {word}" in text
     assert marked(text) == []
+
+
+def test_money_that_the_desk_leaves_alone_is_named(db, ctx):
+    """Otherwise its numbers would not agree with the ones that the owner sees in the terminal."""
+    working(db)
+    board.post(db, account(source="mt5", beyond=49_000.0), NOW)
+    text = reports.status(ctx, NOW)
+    assert "kapital 1004.40 USD, saldo 1003.20, poza systemem 49000.00, symulacja ***67" in text
 
 
 def test_an_empty_desk_shows_what_is_missing_and_no_numbers(ctx):

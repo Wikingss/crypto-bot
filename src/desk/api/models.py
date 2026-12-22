@@ -164,6 +164,10 @@ class Account(Seen):
     balance: float = Field(description="Saldo: kapitał bez wyniku otwartych pozycji")
     equity: float = Field(description="Kapitał: saldo razem z wynikiem otwartych pozycji")
     margin_free: float = Field(description="Wolny depozyt zabezpieczający")
+    beyond: float = Field(
+        description="Pieniądze na rachunku, których system nie używa, bo ma grać mniejszą kwotą (capital)."
+        " Nie ma ich w pozostałych liczbach."
+    )
     is_demo: bool = Field(
         description="Rachunek jest na pewno rachunkiem demo. Przy fałszu system nie wyśle żadnego zlecenia."
     )

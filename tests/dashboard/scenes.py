@@ -272,7 +272,7 @@ def quotes(now: datetime) -> board.SymbolsView:
 def post(
     ctx: Context, past: Past, positions: Sequence[board.PositionView] = (), *, source: str = "paper",
     moment: datetime = NOW - timedelta(seconds=3), halted: str = "", over: str = "",
-    blocked: Sequence[str] = (),
+    blocked: Sequence[str] = (), beyond: float = 0.0,
 ) -> None:  # fmt: skip
     session = _at(trading_day(moment) - timedelta(days=1), time(17)), moment
     opened = ctx.db.query(
@@ -285,8 +285,8 @@ def post(
     views = (
         board.AccountView(
             source=source, server="Broker-Demo" if broker else "symulacja", login="***45" if broker else "",
-            currency="USD", balance=past.balance, equity=equity, margin_free=equity * 0.94, is_demo=broker,
-            hedging=True,
+            currency="USD", balance=past.balance, equity=equity, margin_free=equity * 0.94, beyond=beyond,
+            is_demo=broker, hedging=True,
         ),
         board.TerminalView(connected=True, trade_allowed=True, build=5430, ping_ms=23.7),
         board.GateView(
@@ -590,7 +590,8 @@ def extreme(ctx: Context) -> None:
                ref="x" * 90, severity="critical")  # fmt: skip
     ctx.db.log("trader", "gate", {"ok": False, "checks": [{"name": "nieznany_warunek", "detail": LONG}]},
                now=NOW - timedelta(minutes=1))  # fmt: skip
-    post(ctx, past, held, blocked=[LONG, "terminal nie ma polaczenia z brokerem", "b" * 120])
+    reasons = [LONG, "terminal nie ma polaczenia z brokerem", "b" * 120]
+    post(ctx, past, held, blocked=reasons, beyond=48_750_000.0)
     # what `Runner._write_down` leaves of a work that failed
     trouble = "scientist: przekroczony czas oczekiwania na model: 3 proby, koszt 0.120 USD"
     ctx.db.log("agents", "ai", {"message": trouble, "ok": False, "reason": "timeout"},

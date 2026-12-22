@@ -23,10 +23,10 @@ from desk import doctor, switches, tryout
 from desk.ai.client import AiUnavailable
 from desk.broker.base import Broker
 from desk.broker.mt5 import Mt5Broker, masked
-from desk.config import BrokerSettings, PaperSettings
+from desk.config import BrokerSettings
 from desk.context import Context, open_context
 from desk.doctor import Probe, examine
-from desk.domain import Check, Mode, OrderRequest, Side, SymbolSpec
+from desk.domain import Check, OrderRequest, Side, SymbolSpec
 from desk.lab import report
 from desk.quant.strategy import code_fingerprint
 from tests.ai.doubles import Claude, error
@@ -570,17 +570,33 @@ def test_a_market_without_history_is_no_reason_to_stop(desk):
     assert "nie wiadomo: SPXUSD" in check.detail
 
 
-def test_before_the_demo_mode_the_simulated_balance_counts(desk):
+@pytest.mark.parametrize("for_demo", [False, True])
+def test_the_limit_is_counted_from_the_part_that_the_desk_has(desk, for_demo):
     def limit() -> str:
-        return desk.checks(for_demo=False)["symbols"].detail
+        return desk.checks(for_demo=for_demo)["symbols"].detail
 
-    assert "25.00 USD" in limit()  # the simulation has the money of the demo account
-    paper = desk.ctx.settings.model_copy(update={"paper": PaperSettings(balance=1000)})
-    desk.ctx = replace(desk.ctx, settings=paper)
+    assert "25.00 USD" in limit()  # all of the account
+    desk.configure("risk", capital=1000.0)
     assert "2.50 USD" in limit()
-    assert "wieksze saldo symulacji" in limit()
-    switches.set_mode(desk.ctx.db, Mode.DEMO, actor="test", now=NOW, reason="test")
-    assert "25.00 USD" in limit()
+    assert "pomoze mniejszy kontrakt albo wieksze capital w desk.toml" in limit()
+    desk.configure("risk", capital=50_000.0)
+    assert "25.00 USD" in limit()  # there is no more than the account has
+    desk.api.account["balance"] = 1000.0
+    assert "2.50 USD" in limit()
+    assert "pomoze mniejszy kontrakt albo wieksze saldo konta demo" in limit()
+
+
+def test_the_part_of_the_account_is_named(desk):
+    assert "gra" not in desk.checks()["account"].detail
+    desk.configure("risk", capital=1000.0)
+    detail = desk.checks()["account"].detail
+    assert detail.startswith("konto demo")
+    assert detail.endswith("saldo 10000.00 USD, hedging, system gra kwota 1000.00")
+    desk.configure("risk", capital=50_000.0)
+    check = desk.checks()["account"]
+    assert check.ok
+    assert check.detail.startswith("uwaga: konto demo")
+    assert check.detail.endswith("mniej niz capital w desk.toml (50000.00), wiec system gra caloscia")
 
 
 @pytest.mark.parametrize(

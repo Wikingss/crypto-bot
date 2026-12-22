@@ -8,10 +8,10 @@ from desk.context import open_context
 def test_context_puts_everything_under_the_home_of_the_configuration(tmp_path: Path):
     config = tmp_path / "config" / "desk.toml"
     config.parent.mkdir()
-    config.write_text("[paper]\nbalance = 2000\n", encoding="utf-8")
+    config.write_text("[risk]\ncapital = 2000\n", encoding="utf-8")
     (tmp_path / ".env").write_text("DESK_ALERT_URL=https://ntfy.sh/x\n", encoding="utf-8")
     with open_context(config) as ctx:
-        assert ctx.settings.paper.balance == 2000
+        assert ctx.settings.risk.capital == 2000
         assert ctx.secrets.alert_url == "https://ntfy.sh/x"
         assert ctx.db.path == tmp_path / "var" / "desk.db"
         assert ctx.state_dir == tmp_path / "var"

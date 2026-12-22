@@ -134,6 +134,8 @@ def _account(db: Database, now: datetime) -> Iterator[_Line]:
         broker = view.source == "mt5"
         kind = _ORIGIN[view.source] if view.is_demo or not broker else "TO NIE JEST RACHUNEK DEMO"
         text = f"Rachunek: {kind}, kapital {view.equity:.2f} {view.currency}, saldo {view.balance:.2f}"
+        if view.beyond:
+            text += f", poza systemem {view.beyond:.2f}"
         if broker:
             text += f", {view.server} {view.login}"
         yield _Line(

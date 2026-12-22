@@ -65,6 +65,7 @@ export const overview = (changes: Partial<Overview> = {}): Overview => ({
     balance: 1018.7,
     equity: 1031.2,
     margin_free: 990,
+    beyond: 0,
     is_demo: true,
     hedging: true,
   },

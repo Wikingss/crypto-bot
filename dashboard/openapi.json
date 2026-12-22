@@ -783,6 +783,11 @@
             "title": "Margin Free",
             "description": "Wolny depozyt zabezpieczający"
           },
+          "beyond": {
+            "type": "number",
+            "title": "Beyond",
+            "description": "Pieniądze na rachunku, których system nie używa, bo ma grać mniejszą kwotą (capital). Nie ma ich w pozostałych liczbach."
+          },
           "is_demo": {
             "type": "boolean",
             "title": "Is Demo",
@@ -807,6 +812,7 @@
           "balance",
           "equity",
           "margin_free",
+          "beyond",
           "is_demo",
           "hedging"
         ],

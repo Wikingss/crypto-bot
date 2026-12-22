@@ -28,6 +28,10 @@ def book(db, mode=Mode.DEMO) -> RiskBook:
     return RiskBook(db, LIMITS, mode)
 
 
+def part(db, capital=1000.0) -> RiskBook:
+    return RiskBook(db, RiskLimits(capital=capital), Mode.DEMO)
+
+
 def open_risk(risk=2.5) -> Exposure:
     return Exposure("XAUUSD", Side.LONG, risk, "s", "metale w gore")
 
@@ -379,8 +383,85 @@ def test_another_account_counts_from_its_own_money(db):
     settled(b, 9000.0, NOW + timedelta(hours=7), account="3@C")
     state = b.state(())
     assert (state.day_start, state.peak, state.over) == (9000.0, 9000.0, "")
-    text = "inny rachunek niz dotad, limity licza sie od jego kapitalu"
+    text = "inny rachunek albo inna jego czesc niz dotad, limity licza sie od"
     assert said(db)[-3:] == ["handel zatrzymany: nieznany blad brokera", f"{text} 900.00", f"{text} 9000.00"]
+
+
+def test_only_a_part_of_the_account_is_at_stake(db):
+    b = part(db)
+    b.update(50_000.0, 50_000.0, NOW)
+    state, view = b.state(()), b.view(())
+    assert (state.balance, state.equity, state.day_start, state.peak) == (1000.0,) * 4
+    assert (view.per_trade, view.day_limit, view.drawdown_limit) == (2.5, 10.0, 50.0)
+    assert b.beyond == 49_000.0
+    b.update(49_991.0, 49_990.0, NOW + timedelta(minutes=1))
+    assert (b.state(()).balance, b.state(()).equity) == (991.0, 990.0)
+    assert b.state(()).over == "strata dnia 10.00 przekroczyla dzienny limit 10.00"
+    rows = db.query("SELECT balance, equity FROM equity ORDER BY ts")
+    assert [tuple(r) for r in rows] == [(1000.0, 1000.0), (991.0, 990.0)]
+
+
+def test_the_part_keeps_what_it_earns_and_a_restart_does_not_refill_it(db):
+    part(db).update(50_000.37, 50_000.37, NOW)
+    for net, now, holds in ((100.0, NOW, 1100.0), (-140.0, NOW + timedelta(days=1), 960.0)):
+        ended(db, net)
+        b = part(db)
+        settled(b, 49_000.37 + holds, now)
+        assert (b.state(()).equity, b.beyond) == (holds, 49_000.37)
+    assert not [text for text in said(db) if "przybylo" in text or "rachunek" in text]
+
+
+def test_a_payment_belongs_to_the_part_as_well(db):
+    b = part(db)
+    settled(b, 50_000.0)
+    settled(b, 50_200.0, NOW + timedelta(minutes=1))
+    state = b.state(())
+    assert (state.equity, state.day_start, state.peak) == (1200.0, 1200.0, 1200.0)
+    assert ["na rachunku przybylo 200.00" in text for text in said(db)] == [True]
+
+
+def test_money_that_nobody_has_explained_yet_is_not_there_for_a_part_either(db):
+    b = part(db)
+    settled(b, 50_000.0)
+    b.update(50_300.0, 50_300.0, NOW + timedelta(minutes=1))
+    assert (b.state(()).balance, b.state(()).equity) == (1000.0, 1000.0)
+
+
+def test_an_account_with_less_than_the_part_counts_in_full(db):
+    b = part(db)
+    b.update(400.0, 410.0, NOW)
+    assert (b.state(()).balance, b.state(()).equity, b.beyond) == (400.0, 410.0, 0.0)
+
+
+def test_another_part_of_an_account_counts_from_its_own_money(db):
+    book(db).update(50_000.0, 50_000.0, NOW, account="a")
+    for b, money in ((part(db), 1000.0), (part(db, 2000.0), 2000.0), (book(db), 50_000.0)):
+        b.update(50_000.0, 50_000.0, NOW + timedelta(minutes=1), account="a")
+        state = b.state(())
+        assert (state.equity, state.day_start, state.peak) == (money,) * 3
+        assert (state.halted, state.over) == ("", "")
+        assert f"inna jego czesc niz dotad, limity licza sie od {money:.2f}" in said(db)[-1]
+    book(db).halt("nieznany blad brokera", now=NOW)
+    again = part(db)
+    again.update(50_000.0, 50_000.0, NOW + timedelta(minutes=2), account="a")
+    assert again.state(()).halted == "nieznany blad brokera"
+
+
+def test_a_part_that_is_gone_stays_stopped(db):
+    """Somebody has taken more money from the account than the desk had: that is no reason to go on."""
+    b = part(db)
+    b.update(50_000.0, 50_000.0, NOW)
+    b.update(1000.0, 1000.0, NOW + timedelta(minutes=1))
+    assert "obsuniecie 49000.00" in b.state(()).halted
+    riskbook.resume(db, Mode.DEMO, actor="wlasciciel", now=NOW, reason="wyplata")
+    b.update(1000.0, 1000.0, NOW + timedelta(minutes=2))
+    assert b.state(()).halted
+    # the way out is to say what the desk has now
+    anew = part(db, 900.0)
+    anew.update(1000.0, 1000.0, NOW + timedelta(minutes=3))
+    riskbook.resume(db, Mode.DEMO, actor="wlasciciel", now=NOW, reason="wyplata")
+    anew.update(1000.0, 1000.0, NOW + timedelta(minutes=4))
+    assert (anew.state(()).halted, anew.state(()).equity) == ("", 900.0)
 
 
 def test_todays_trades_are_counted_from_the_journal(db):

@@ -81,6 +81,8 @@ class AccountView(_View):
     balance: float
     equity: float
     margin_free: float
+    beyond: float
+    """What else is on the account. The desk leaves it alone, and it is not in the numbers above."""
     is_demo: bool
     hedging: bool
 

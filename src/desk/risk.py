@@ -22,6 +22,8 @@ class RiskLimits(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
+    capital: float | None = Field(None, ge=100)
+    """Money that the desk plays with, in the currency of the account. None: with all that is there."""
     per_trade: float = Field(0.0025, gt=0, le=0.01)
     open_total: float = Field(0.005, gt=0, le=0.02)
     daily_loss: float = Field(0.01, gt=0, le=0.03)

@@ -494,6 +494,7 @@ function AccountAndTerminal({ overview, old }: { overview: Overview; old: Old })
               ["Kapitał z otwartymi pozycjami", cash(account.equity)],
               ["Saldo bez otwartych pozycji", cash(account.balance)],
               ["Wolny depozyt", cash(account.margin_free)],
+              account.beyond > 0 && ["Reszta rachunku, nietykana", cash(account.beyond)],
               ["Rachunek", words.SOURCE[account.source].name.toLowerCase()],
               account.source === "mt5" && ["Serwer i numer", `${account.server}, ${account.login}`],
               account.source === "mt5" && ["Sprawdzony jako demo", yes(account.is_demo, "tak", "NIE")],

@@ -30,7 +30,7 @@ from desk.broker.choose import Choice, choose
 from desk.broker.mt5 import masked
 from desk.clock import Clock, is_session, trading_day
 from desk.context import Context
-from desk.domain import Check, Mode, Side, SymbolSpec, Terminal
+from desk.domain import Check, Side, SymbolSpec, Terminal
 from desk.lab.report import load
 from desk.quant.bars import Bars, resample
 from desk.quant.daily import average_range
@@ -310,7 +310,12 @@ class _Exam:
         if not found.trade_allowed:
             raise _Problem(f"na rachunku {shown} programy nie moga handlowac (haslo inwestora?)")
         kind = "hedging" if found.hedging else "netting"
-        return f"konto demo {shown}, saldo {found.balance:.2f} {found.currency}, {kind}"
+        text = f"konto demo {shown}, saldo {found.balance:.2f} {found.currency}, {kind}"
+        if (capital := self._ctx.settings.risk.capital) is None:
+            return text
+        if found.balance >= capital:
+            return f"{text}, system gra kwota {capital:.2f}"
+        return f"uwaga: {text}, mniej niz capital w desk.toml ({capital:.2f}), wiec system gra caloscia"
 
     def login(self) -> str:
         chosen, where = self._ctx.settings.broker, "w config/desk.toml, sekcja [broker]"
@@ -410,10 +415,9 @@ class _Exam:
     def symbols(self) -> str:
         spec = self._market.spec(self._gold)
         risk, stop = self._least_risk(spec, self._gold_bars[0])
-        account, settings = self._market.account(), self._ctx.settings
-        on_demo = self._for_demo or switches.mode(self._ctx.db) is Mode.DEMO
-        simulated = None if on_demo else settings.paper.balance
-        limit = settings.risk.per_trade * (simulated or account.balance)
+        account, limits = self._market.account(), self._ctx.settings.risk
+        money = min(account.balance, limits.capital or account.balance)
+        limit = limits.per_trade * money
         others = self._others(limit)
         text = (
             f"zloto to {spec.name}, najmniejsza pozycja {spec.volume_min:g} lota"
@@ -422,9 +426,8 @@ class _Exam:
         )
         text = "; ".join([text, *(f"{kind}: {', '.join(markets)}" for kind, markets in others.items())])
         if risk > limit or _TOO_LARGE in others:
-            larger = "symulacji ([paper] balance w desk.toml)" if simulated else "konta demo"
-            text += "; zlecenia ponad limit beda odrzucane, pomoze mniejszy kontrakt albo wieksze saldo "
-            text += larger
+            larger = "wieksze capital w desk.toml" if money < account.balance else "wieksze saldo konta demo"
+            text += f"; zlecenia ponad limit beda odrzucane, pomoze mniejszy kontrakt albo {larger}"
         elif set(others) <= {_FITS}:
             return text
         return f"uwaga: {text}"

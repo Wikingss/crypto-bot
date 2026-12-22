@@ -359,6 +359,11 @@ export interface components {
              */
             margin_free: number;
             /**
+             * Beyond
+             * @description Pieniądze na rachunku, których system nie używa, bo ma grać mniejszą kwotą (capital). Nie ma ich w pozostałych liczbach.
+             */
+            beyond: number;
+            /**
              * Is Demo
              * @description Rachunek jest na pewno rachunkiem demo. Przy fałszu system nie wyśle żadnego zlecenia.
              */

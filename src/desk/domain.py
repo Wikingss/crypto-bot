@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import IntEnum, StrEnum
 
@@ -119,6 +119,15 @@ class Account:
     margin_free: float
     hedging: bool
     trade_allowed: bool
+
+    def without(self, money: float) -> Account:
+        """The account as if it had so much less."""
+        return replace(
+            self,
+            balance=self.balance - money,
+            equity=self.equity - money,
+            margin_free=self.margin_free - money,
+        )
 
 
 @dataclass(frozen=True, slots=True)

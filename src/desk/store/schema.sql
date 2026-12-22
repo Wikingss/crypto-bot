@@ -103,6 +103,7 @@ CREATE TABLE equity (
 CREATE TABLE risk_state (
     mode       TEXT PRIMARY KEY,
     account    TEXT NOT NULL,
+    beyond     REAL NOT NULL,
     day        TEXT NOT NULL,
     high_water REAL NOT NULL,
     paid_in    REAL NOT NULL,

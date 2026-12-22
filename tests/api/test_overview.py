@@ -17,7 +17,7 @@ from tests.factories import equity, intent
 
 ACCOUNT = board.AccountView(
     source="mt5", server="Broker-Demo", login="***45", currency="USD", balance=1000, equity=998.5,
-    margin_free=900, is_demo=True, hedging=True,
+    margin_free=900, beyond=49_000, is_demo=True, hedging=True,
 )  # fmt: skip
 TERMINAL = board.TerminalView(connected=True, trade_allowed=True, build=6431, ping_ms=12.5)
 GATE = board.GateView(mode="DRY_RUN", open=False, blocked_by=["notowanie sprzed 90 s"])

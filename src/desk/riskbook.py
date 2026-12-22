@@ -29,6 +29,7 @@ class _Look:
 
     account: str
     day: str
+    balance: float
     equity: float
     paid_in: float
     """The balance without the results of the desk's own trades."""
@@ -43,6 +44,8 @@ class _Memory:
     """The row of `risk_state`, with the one of `risk_days` for its day."""
 
     account: str
+    beyond: float
+    """Money on the account that is not the desk's. Counted once: whatever happens later is the desk's."""
     day: str
     start: float
     over: str
@@ -65,6 +68,8 @@ class RiskBook:
     def __init__(self, db: Database, limits: RiskLimits, mode: Mode) -> None:
         self._db, self._limits, self._mode = db, limits, mode
         self._balance = self._equity = 0.0
+        self.beyond = 0.0
+        """Money on the account that the desk leaves alone, because it plays with `RiskLimits.capital`."""
         self._paid_in: float | None = None
         """As it was at the last look."""
         self._written: datetime | None = None
@@ -92,7 +97,11 @@ class RiskBook:
         paid_in = round(balance - trades["net"], 2)  # so that only money can make a difference
         certain = settled and paid_in == self._paid_in
         self._paid_in = paid_in
-        look = _Look(account, trading_day(now).isoformat(), equity, paid_in, certain, not exposures)
+        if (capital := self._limits.capital) is not None:
+            account = f"{account}, {capital:.2f}"
+        look = _Look(
+            account, trading_day(now).isoformat(), balance, equity, paid_in, certain, flat=not exposures
+        )
         minute, old = now.replace(second=0, microsecond=0), self._recall(self._db.one)
         memory, _ = self._next(old, None, look)
         if minute != self._written or memory != old:  # every write waits for the disk
@@ -105,26 +114,33 @@ class RiskBook:
                 self._keep(con, memory, now)
                 for item in news:
                     _tell(con, item, now)
-                open_risk = sum(max(e.risk, 0.0) for e in exposures)
+                open_risk, beyond = sum(max(e.risk, 0.0) for e in exposures), memory.beyond
                 con.execute(
                     "INSERT OR IGNORE INTO equity(mode, ts, balance, equity, open_risk)"
                     " VALUES (?, ?, ?, ?, ?)",
-                    (self._mode.value, iso(minute), balance, equity, open_risk),
+                    (self._mode.value, iso(minute), balance - beyond, equity - beyond, open_risk),
                 )
             self._written = minute
+        self.beyond = memory.beyond
         strange = max(paid_in - memory.paid_in, 0.0)  # nobody knows yet where it comes from
-        self._balance, self._equity = balance - strange, equity - strange
+        self._balance, self._equity = balance - self.beyond - strange, equity - self.beyond - strange
 
     def _next(
         self, old: _Memory | None, known: sqlite3.Row | None, look: _Look
     ) -> tuple[_Memory, list[_News]]:
         """What to remember after this look, and what to tell. `known` is what was noted about its day."""
-        equity, news = look.equity, list[_News]()
+        if old is not None and old.account == look.account:
+            beyond = old.beyond
+        else:
+            beyond = max(round(look.balance - (self._limits.capital or look.balance), 2), 0.0)
+        equity, news = look.equity - beyond, list[_News]()
         if old is None:
-            return _Memory(look.account, look.day, equity, "", equity, look.paid_in, "", 0), news
+            return _Memory(look.account, beyond, look.day, equity, "", equity, look.paid_in, "", 0), news
         if old.account != look.account:  # its own money counts, but what has been stopped stays so
             old = replace(old, start=equity, high_water=equity, paid_in=look.paid_in)
-            news.append(_News(f"inny rachunek niz dotad, limity licza sie od jego kapitalu {equity:.2f}"))
+            news.append(
+                _News(f"inny rachunek albo inna jego czesc niz dotad, limity licza sie od {equity:.2f}")
+            )
 
         extra = look.paid_in - old.paid_in
         clear = look.certain and (extra > 0 or look.flat)
@@ -154,7 +170,7 @@ class RiskBook:
             halted, fallen = f"{halted}; {reason}" if halted else reason, 1
             news.append(self._halting(reason))
         paid_in = look.paid_in if clear else old.paid_in
-        return _Memory(look.account, day, start, over, peak, paid_in, halted, fallen), news
+        return _Memory(look.account, beyond, day, start, over, peak, paid_in, halted, fallen), news
 
     def halt(self, reason: str, *, now: datetime, fallen: bool = False) -> None:
         """Stop all new trades until a person has looked at it. The first reason is kept.
@@ -220,8 +236,8 @@ class RiskBook:
 
     def _recall(self, ask: _Ask) -> _Memory | None:
         row = ask(
-            "SELECT s.account, s.day, COALESCE(d.start, s.high_water) AS start, COALESCE(d.over, '') AS over,"
-            " s.high_water, s.paid_in, s.halted, s.fallen"
+            "SELECT s.account, s.beyond, s.day, COALESCE(d.start, s.high_water) AS start,"
+            " COALESCE(d.over, '') AS over, s.high_water, s.paid_in, s.halted, s.fallen"
             " FROM risk_state s LEFT JOIN risk_days d ON d.mode = s.mode AND d.day = s.day WHERE s.mode = ?",
             (self._mode.value,),
         )
