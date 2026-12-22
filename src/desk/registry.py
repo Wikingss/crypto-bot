@@ -1,7 +1,8 @@
 """Which strategies may trade.
 
-Only the published report of the lab can add one. A person or the auditor can take it away, and
-nobody can bring back more than the lab allowed. A strategy is always looked up in the closed list
+Only the published report of the lab can add one. A person, a mistake in its code or a result far
+below the promise (`desk.audit`, plain arithmetic) can take it away, and only a person can bring it
+back, never to more than the lab allowed. A strategy is always looked up in the closed list
 of tested trials, so nothing untested can run, whatever the database says.
 """
 
