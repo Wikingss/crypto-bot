@@ -1944,7 +1944,7 @@ def test_an_old_study_is_mentioned_once(make):
     rig.study(trial(Wish(at="10:00")), quarter=date(2026, 7, 1))
     rig.start()
     rig.start()
-    assert len([t for t in rig.said("warning") if "badanie" in t]) == 1
+    assert len([t for t in rig.said("warning") if "pora je powtorzyc" in t]) == 1
 
 
 def test_a_strategy_that_fails_on_the_account_is_not_traded_any_more(rig):
@@ -2145,7 +2145,7 @@ def test_a_clock_that_is_a_little_wrong_does_not_stop_the_desk_in_silence(rig):
     [market] = [r for r in rig.view(board.SymbolsView).rows if r.market == "XAUUSD"]
     assert "15 s" in market.state
     rig.wait(20 * 60, every=5)
-    [message] = [e for e in rig.db.events(min_severity="warning") if e.ref.startswith("phone:")]
+    [message] = [e for e in rig.db.events(kind="error") if e.ref.startswith("phone:")]
     assert "zegar" in message.payload["message"]
     rig.api.skew = timedelta(0)
     rig.wait(6)
@@ -2159,12 +2159,12 @@ def test_a_market_that_falls_silent_is_reported(rig):
     assert rig.beat.status == "ok"
     rig.wait(9 * 60, every=5)
     assert rig.beat.status == "degraded"
-    assert not [e for e in rig.db.events(min_severity="warning") if e.ref.startswith("phone:")]
+    assert not [e for e in rig.db.events(kind="error") if e.ref.startswith("phone:")]
     rig.wait(9 * 60, every=5)
-    [message] = [e for e in rig.db.events(min_severity="warning") if e.ref.startswith("phone:")]
+    [message] = [e for e in rig.db.events(kind="error") if e.ref.startswith("phone:")]
     assert "XAUUSD" in message.payload["message"]
     rig.wait(60 * 60, every=5)
-    assert len([e for e in rig.db.events(min_severity="warning") if e.ref.startswith("phone:")]) == 1
+    assert len([e for e in rig.db.events(kind="error") if e.ref.startswith("phone:")]) == 1
     rig.api.thaw()
     rig.wait(6)
     assert rig.beat.status == "ok"

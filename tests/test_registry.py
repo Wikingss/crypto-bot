@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import pytest
 
 from desk import registry
+from desk.alerts import PHONE
 from desk.lab.report import LabReport
 from desk.lab.universe import Unit, trials
 from desk.store.db import Database
@@ -143,6 +144,25 @@ def test_every_change_is_in_the_journal(db):
     registry.suspend(db, GOLD.id, actor="audytor", now=NOW, reason="wyniki ponizej oczekiwan")
     found = [(e.actor, e.payload["status"], e.severity) for e in db.events(kind="strategy", ref=GOLD.id)]
     assert found == [("audytor", "SUSPENDED", "critical"), ("rejestr", "APPROVED", "info")]
+
+
+def test_the_owner_hears_of_strategies_that_need_no_consent_to_experiments(db):
+    """Once, on the phone. It is his study, or somebody else has put one there."""
+
+    def told() -> list[tuple[str, str]]:
+        return [(e.severity, e.payload["message"]) for e in reversed(db.events()) if e.ref.startswith(PHONE)]
+
+    registry.sync(db, report(gold="EXPERIMENT", index="EXPERIMENT"), now=NOW)
+    assert told() == []
+    both = report(NOW.replace(month=4), gold="APPROVED", index="APPROVED")
+    registry.sync(db, both, now=NOW)
+    registry.sync(db, both, now=NOW)
+    [(severity, text)] = told()
+    assert severity == "warning"
+    assert f"potwierdzilo strategie: {GOLD.id}, {INDEX.id}; handluja takze bez" in text
+    registry.suspend(db, GOLD.id, actor="audytor", now=NOW, reason="wyniki ponizej oczekiwan")
+    registry.sync(db, report(NOW.replace(month=7), gold="APPROVED", index="APPROVED"), now=NOW)
+    assert len(told()) == 1  # a suspended strategy stays so, whatever a new study says
 
 
 def test_a_suspension_can_be_read_by_somebody_who_knows_no_statuses(db):

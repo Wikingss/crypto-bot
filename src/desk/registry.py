@@ -121,6 +121,7 @@ def sync(db: Database, report: LabReport, *, now: datetime) -> None:
                 )
             else:
                 _set(con, name, "RETIRED", "nowe badanie jej nie wybralo", "rejestr", now)
+        approved = []
         for name, trial in wanted.items():
             held = name in old and old[name]["status"] == "SUSPENDED"
             con.execute(
@@ -142,6 +143,12 @@ def sync(db: Database, report: LabReport, *, now: datetime) -> None:
             )
             if not held and (name not in old or old[name]["status"] != trial.verdict):
                 _set(con, name, trial.verdict, "; ".join(trial.reasons), "rejestr", now)
+                if trial.verdict == "APPROVED":
+                    approved.append(name)
+        if approved:  # besides their own entries, by which the audit knows since when they are in
+            text = f"nowe badanie potwierdzilo strategie: {', '.join(approved)}"
+            payload = {"message": f"{text}; handluja takze bez polecenia desk experiments on"}
+            log(con, "rejestr", "strategy", payload, now=now, ref="phone:approved", severity="warning")
 
 
 def suspend(db: Database, strategy_id: str, *, actor: str, now: datetime, reason: str) -> None:
