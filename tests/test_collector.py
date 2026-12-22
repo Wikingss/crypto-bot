@@ -696,6 +696,18 @@ def test_a_market_that_cannot_be_read_is_judged_when_it_can_be(world):
     assert not any("w porzadku" in text for text in look(world, collector))
 
 
+def test_a_session_is_not_called_in_order_while_nobody_looks_at_the_market_with_the_hole(world):
+    """The broker may stop to offer it, or fail to show it at the next start."""
+    outage(world, 3 * HOUR, MONDAY, "EURUSD")
+    collector = world.start(*BOTH)
+    collector.step()
+    told = look(world, collector)
+    assert told == [HOLE.replace("XAUUSD", "EURUSD")]
+    collector = world.start("XAUUSD")
+    collector.step()
+    assert look(world, collector, 2) == told
+
+
 def test_a_session_with_a_locked_file_is_judged_at_the_next_look(world):
     outage(world, 3 * HOUR, MONDAY)
     world.store = Held(world.store.root, NOW - 32 * DAY)

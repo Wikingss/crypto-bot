@@ -32,6 +32,7 @@ from desk.clock import Clock, is_market_open, trading_day
 from desk.context import Context
 from desk.data.barstore import BROKER, BarStore
 from desk.data.schema import BAR_SCHEMA
+from desk.markets import MARKETS
 from desk.performance import sessions
 from desk.reports import WARSAW
 from desk.store.db import Database, dumps, iso, log, parse
@@ -210,14 +211,16 @@ class Collector:
         readable = [market for market in self._symbols if market not in self._failures]
         last = trading_day(before) - DAY
         for day in sessions(last - 6 * DAY, last):
-            ref = f"quotes:{day}"
-            told = [e.severity for e in self._db.events(kind="error", ref=ref, limit=1)]
+            ref, session = f"quotes:{day}", f"notowania z sesji {day:%d.%m.%Y}"
+            told = self._db.events(kind="error", ref=ref, limit=1)
+            warning = told[0].payload["message"] if told and told[0].severity == "warning" else ""
+            named = {market for market in MARKETS if market in warning}
             shares = quality.shares(self._store, day, readable)
             if text := _faults(shares, quality.spikes(self._store, day, readable)):
                 if not told:
-                    self._note(f"notowania z sesji {day:%d.%m.%Y} {text}", ref, "warning")
-            elif told == ["warning"] and not self._failures:
-                self._note(f"notowania z sesji {day:%d.%m.%Y} sa juz w porzadku", ref, "info")
+                    self._note(f"{session} {text}", ref, "warning")
+            elif named and named <= shares.keys():  # one that cannot be judged now may still have its hole
+                self._note(f"{session} sa juz w porzadku", ref, "info")
 
     def _note(self, text: str, ref: str, severity: str) -> None:
         now = self._clock.now()
