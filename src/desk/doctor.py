@@ -81,8 +81,8 @@ _TOLERANCE = 0.05
 _FEW = 0.4
 #: The studied strategies earn little. With twice the costs hardly anything is left on the indices.
 _DEAR = 2.0
-#: Less than one percent on top of `capital` is no payment that anybody would ask about.
-_MORE = 1.01
+#: A part that has outgrown `capital` by less than a tenth risks hardly more than its owner has chosen.
+_MORE = 1.1
 #: Sessions that may be missing in the history: a broker can stay closed on a local holiday.
 _HOLES = 3
 #: Local servers through which any program, also a language model, could place orders past the desk.
@@ -182,8 +182,6 @@ class _Stake:
     part: float
     """Its share of the balance."""
     beyond: float
-    paid_in: float
-    """What has been given to it, without the results of its own trades."""
     limit: float
     """Money that one trade may risk now."""
     eased: bool
@@ -355,8 +353,8 @@ class _Exam:
         if found.balance < capital and not stake.beyond:
             return f"uwaga: {text}, mniej {wanted}, wiec system {plays} caloscia"
         text = f"{text}, system {plays} kwota {stake.part:.2f}"
-        if min(stake.part, stake.paid_in) > capital * _MORE:
-            return f"uwaga: {text}, wiecej {wanted}, bo wplaty naleza do jego czesci"
+        if stake.part > capital * _MORE:
+            return f"uwaga: {text}, wiecej {wanted}, bo wplaty i zyski naleza do jego czesci"
         return text
 
     @cached_property
@@ -382,7 +380,6 @@ class _Exam:
             begun=known is not None,
             part=own.balance,
             beyond=beyond,
-            paid_in=known["paid_in"] - beyond if known else own.balance,
             limit=max(limit, 0.0),
             eased=limit < usual,
         )

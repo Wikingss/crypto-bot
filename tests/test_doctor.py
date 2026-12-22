@@ -752,16 +752,22 @@ def trading(tmp_path, monkeypatch):
     made.db.close()
 
 
-def beside(rig: Rig) -> tuple[str, str]:
-    """What the doctor says of the money, after a comparison with the amounts that the trader uses."""
+def money(rig: Rig) -> tuple[str, str]:
+    """What the doctor says of it."""
     found = {c.name: c for c in examine(rig.ctx, rig.market(), for_demo=False, probe=computer())}
-    has, risks = rig.view(board.AccountView).balance, rig.view(board.RiskView).per_trade
     assert found["account"].ok
     assert found["symbols"].ok
-    if has > 0:
-        assert re.search(rf"system gra (kwota {has:.2f}|caloscia)", found["account"].detail)
-        assert f"limit na transakcje {risks:.2f} USD" in found["symbols"].detail
     return found["account"].detail, found["symbols"].detail
+
+
+def beside(rig: Rig) -> tuple[str, str]:
+    """The same, after a comparison with the amounts that the trader uses."""
+    account, symbols = money(rig)
+    has, risks = rig.view(board.AccountView).balance, rig.view(board.RiskView).per_trade
+    if has > 0:
+        assert re.search(rf"system gra (kwota {has:.2f}|caloscia)", account)
+        assert f"limit na transakcje {risks:.2f} USD" in symbols
+    return account, symbols
 
 
 def test_the_amounts_are_those_of_the_desk_once_it_has_looked_at_the_account(trading):
@@ -795,10 +801,15 @@ def test_money_paid_in_belongs_to_the_desk_and_that_deserves_a_look(trading):
     assert account.endswith("mniej niz capital w desk.toml (1000.00), wiec system gra caloscia")
     assert "limit na transakcje 1.60 USD" in symbols
     trading.api.account["balance"] += 10_000.0
+    at_once = money(trading)  # the trader may stand, or not know yet where the money comes from
     trading.wait(70)
     account, symbols = beside(trading)
+    assert at_once == (account, symbols)
     assert account.startswith("uwaga")
-    assert "system gra kwota 10640.00, wiecej niz capital w desk.toml (1000.00), bo wplaty" in account
+    assert account.endswith(
+        "system gra kwota 10640.00, wiecej niz capital w desk.toml (1000.00),"
+        " bo wplaty i zyski naleza do jego czesci"
+    )
     assert "limit na transakcje 26.60 USD" in symbols
 
 
@@ -815,6 +826,16 @@ def test_a_profit_makes_the_part_larger_and_that_is_no_reason_to_worry(trading):
     account, _ = beside(trading)
     assert account.endswith(f"system gra kwota {1000 + won:.2f}")
     assert "uwaga" not in account
+
+
+@pytest.mark.parametrize(("more", "worth_a_look"), [(99.0, False), (101.0, True)])
+def test_a_part_that_has_outgrown_the_setting_by_a_tenth_deserves_a_look(trading, more, worth_a_look):
+    trading.api.account["balance"] = 50_000.0
+    trading.start()
+    trading.api.account["balance"] += more
+    account, _ = money(trading)
+    assert f"system gra kwota {1000 + more:.2f}" in account
+    assert account.startswith("uwaga") == worth_a_look
 
 
 def test_a_part_of_which_nothing_is_left_is_told(trading):
