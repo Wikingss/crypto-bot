@@ -114,7 +114,7 @@ def _config(given: Path | None) -> Path:
 def state_of(config: Path) -> Path:
     """The state directory, read without judging the rest of the settings."""
     try:
-        paths = tomllib.loads(config.read_text(encoding="utf-8")).get("paths", {})
+        paths = tomllib.loads(config.read_text(encoding="utf-8-sig")).get("paths", {})
     except ValueError as exc:
         raise _Refused(f"{config}: niepoprawny plik TOML: {exc}") from exc
     return config.resolve().parent.parent / str(paths.get("state", "var"))
@@ -348,15 +348,16 @@ def _allow_demo(ctx: Context) -> None:
     if not _examined(ctx, for_demo=True):
         raise _Refused("popraw to, co oznaczono BLAD; tryb bez zmian")
     broker = ctx.settings.broker
-    account = masked(broker.login, broker.server)
-    print(f"\nSystem bedzie sam skladal zlecenia na rachunku demo {account}.")
+    shown = masked(broker.login, broker.server)
+    print(f"\nSystem bedzie sam skladal zlecenia na rachunku demo {shown}.")
     try:
         typed = input("Przepisz caly numer tego rachunku, zeby potwierdzic: ").strip()
     except (EOFError, RuntimeError):  # nobody is there to type: the input has ended or never was
         typed = ""
     if not broker.login or typed != str(broker.login):
         raise _Refused("to nie jest numer tego rachunku; tryb bez zmian")
-    switches.set_mode(ctx.db, Mode.DEMO, actor="cli", now=ctx.clock.now(), reason=f"po kontroli, {account}")
+    reason, account = f"po kontroli, {shown}", switches.mark(broker.login, broker.server)
+    switches.set_mode(ctx.db, Mode.DEMO, actor="cli", now=ctx.clock.now(), reason=reason, account=account)
     print("Tryb: RACHUNEK DEMO (DEMO). Powrot do symulacji: desk mode dry")
     print("Zmiany w pliku ustawien dzialaja dopiero po ponownym uruchomieniu systemu.")
     if why := switches.killed(ctx.db, ctx.state_dir):
@@ -477,7 +478,7 @@ def _copy(ctx: Context, target: Path) -> int:
     from desk.supervisor import Damaged, checked_copy
 
     try:
-        return checked_copy(ctx.db, target)
+        return checked_copy(ctx.db, target, ctx.clock.now())
     except Damaged as exc:
         raise _Refused(f"{exc}; dobre kopie sa w {ctx.state_dir / 'backup'}") from exc
     except (OSError, sqlite3.Error) as exc:

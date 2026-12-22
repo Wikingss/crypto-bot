@@ -26,7 +26,7 @@ from desk.reports import unsettled
 from desk.riskbook import RiskBook
 from desk.store.db import Database, parse
 
-#: Name of the control that holds the account of the last successful trial, and of the folder of its books.
+#: Name of the control with the mark of the account of the last successful trial, and of its books' folder.
 KEY = "try-order"
 STEPS = ("account", "market", "size", "open", "position", "close", "result")
 
@@ -73,7 +73,7 @@ class _Plan:
 def passed(ctx: Context) -> bool:
     """Has an order gone all the way on the chosen account? A trial that failed later takes it back."""
     control, chosen = ctx.db.control(KEY), ctx.settings.broker
-    return control is not None and control.value == masked(chosen.login, chosen.server)
+    return control is not None and control.value == switches.mark(chosen.login, chosen.server)
 
 
 def attempt(ctx: Context, broker: Broker, tell: Callable[[Check], None], *, market: str = "") -> bool:
@@ -315,7 +315,7 @@ class _Trial:
     def remember(self, detail: str, *, ok: bool) -> None:
         """Only an order that has left the program proves anything, for better or worse."""
         if self._name:
-            account = masked(self._account.login, self._account.server) if ok else ""
+            account = switches.mark(self._account.login, self._account.server) if ok else ""
             reason = f"{self._plan.spec.name}: {detail}"
             self._ctx.db.set_control(KEY, account, actor="cli", now=self._clock.now(), reason=reason)
 

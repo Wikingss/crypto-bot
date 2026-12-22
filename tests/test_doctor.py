@@ -22,7 +22,7 @@ import pytest
 from desk import doctor, switches, tryout
 from desk.ai.client import AiUnavailable
 from desk.broker.base import Broker
-from desk.broker.mt5 import Mt5Broker, masked
+from desk.broker.mt5 import Mt5Broker
 from desk.config import BrokerSettings
 from desk.context import Context, open_context
 from desk.doctor import Probe, examine
@@ -119,7 +119,7 @@ def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Desk]:
     (tmp_path / ".env").write_text(ENVIRONMENT, encoding="utf-8")
     clock = ManualClock(NOW)
     with open_context(config, clock=clock) as ctx:
-        ctx.db.set_control(tryout.KEY, masked(LOGIN, SERVER), actor="cli", now=NOW, reason="proba")
+        ctx.db.set_control(tryout.KEY, switches.mark(LOGIN, SERVER), actor="cli", now=NOW, reason="proba")
         yield Desk(ctx, clock)
 
 
@@ -739,7 +739,10 @@ def test_a_position_that_the_journal_does_not_expect_is_foreign(desk, more):
 # -- the trial order ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("done", ["", masked(5_019_967, SERVER), masked(LOGIN, "Broker-Demo2")])
+@pytest.mark.parametrize(
+    "done",
+    ["", switches.mark(5_019_967, SERVER), switches.mark(LOGIN + 100, SERVER), switches.mark(LOGIN, "Demo2")],
+)
 def test_without_a_trial_order_on_this_account_there_is_no_demo_mode(desk, done):
     desk.ctx.db.set_control(tryout.KEY, done, actor="cli", now=NOW, reason="proba")
     failed = desk.failures()

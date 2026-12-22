@@ -83,7 +83,10 @@ class Rig:
         published(dict.fromkeys(trials, verdict), self.home, **more)
 
     def demo(self) -> None:
-        switches.set_mode(self.db, Mode.DEMO, actor="test", now=self.clock.now(), reason="test")
+        chosen = self.ctx.settings.broker
+        account = switches.mark(chosen.login, chosen.server)
+        now = self.clock.now()
+        switches.set_mode(self.db, Mode.DEMO, actor="test", now=now, reason="test", account=account)
 
     def market(self) -> Mt5Broker:
         return self.broker(self.ctx.settings.broker, self.clock, self.api)
@@ -257,11 +260,50 @@ def test_the_simulation_goes_its_own_way_from_there(make):
     assert rig.alarms() == []
 
 
-def test_beside_another_demo_account_the_simulation_begins_anew(make):
+def other_account(rig: Rig, login: int) -> None:
+    """The owner has written another one into the settings, and the terminal is logged in there."""
+    chosen = rig.ctx.settings.broker.model_copy(update={"login": login})
+    rig.ctx = replace(rig.ctx, settings=rig.ctx.settings.model_copy(update={"broker": chosen}))
+    rig.api.account["login"] = login
+
+
+@pytest.mark.parametrize("login", [7_654_321, LOGIN + 100])  # the second one is shown just like the first
+def test_on_another_account_the_orders_have_to_be_allowed_again(make, login):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    other_account(rig, login)
+    rig.start()
+    rig.until(T + timedelta(minutes=5))
+    assert rig.api.sent == []
+    assert switches.mode(rig.db) is Mode.DRY_RUN
+    assert rig.trade["mode"] == "DRY_RUN"
+    [alarm] = rig.alarms()
+    assert "inny rachunek" in alarm
+    assert "desk mode demo" in alarm
+    assert str(login) not in str([e.payload for e in rig.db.events()])
+    rig.demo()
+    rig.until(T + timedelta(minutes=10))
+    assert switches.mode(rig.db) is Mode.DEMO
+    assert len(rig.alarms()) == 1
+
+
+def test_a_desk_that_still_runs_with_the_old_settings_does_not_take_orders_for_another_account(make):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.start()
+    new = switches.mark(7_654_321, SERVER)
+    switches.set_mode(rig.db, Mode.DEMO, actor="cli", now=rig.clock.now(), reason="test", account=new)
+    rig.until(T + timedelta(minutes=5))
+    assert rig.api.sent == []
+    assert rig.trade["mode"] == "DRY_RUN"
+
+
+@pytest.mark.parametrize("login", [7_000_001, LOGIN + 100])
+def test_beside_another_demo_account_the_simulation_begins_anew(make, login):
     rig = dry(make, {"balance": 5000.0})
-    rig.api.account |= {"login": 7_000_001, "balance": 2000.0}
-    other = {"broker": BrokerSettings(login=7_000_001, server=SERVER)}
-    rig.ctx = replace(rig.ctx, settings=rig.ctx.settings.model_copy(update=other))
+    other_account(rig, login)
+    rig.api.account["balance"] = 2000.0
     rig.start()
     assert rig.view(board.AccountView).balance == 2000.0
     assert rig.alarms() == []

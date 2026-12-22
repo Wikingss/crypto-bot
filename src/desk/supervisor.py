@@ -32,7 +32,7 @@ from desk.alerts import PHONE, Address, Alerts, Backoff, passed
 from desk.clock import Clock, is_session, trading_day
 from desk.context import DEFAULT_CONFIG, Context
 from desk.domain import Mode
-from desk.reports import AHEAD, LABELS, alive, daily, discreet, halted, private, unsettled
+from desk.reports import AHEAD, LABELS, WARSAW, alive, daily, discreet, halted, private, unsettled
 from desk.store.db import Database, JournalBroken, iso
 
 #: Every process of the desk and the command that runs it.
@@ -333,14 +333,16 @@ def _last_words(log: Path) -> str:
 # -- the database ----------------------------------------------------------------------------------
 
 
-def checked_copy(db: Database, target: Path) -> int:
+def checked_copy(db: Database, target: Path, now: datetime) -> int:
     """Copy the live database and check the copy. Returns the number of journal entries.
 
     The live file itself is not checked: that takes long, and a long read keeps the trader from writing.
-    A copy that fails is kept under another name and `Damaged` says what is wrong.
+    A copy that fails is kept under another name and `Damaged` says what is wrong. One that is put in the
+    place of the database opens nothing by itself: it does not know what has been switched off since.
     """
-    part = target.with_suffix(".part")
-    part.unlink(missing_ok=True)  # SQLite refuses to write over what a power cut may have left there
+    part, journal = target.with_suffix(".part"), target.with_suffix(".part-journal")
+    for old in (part, journal):  # SQLite refuses to write over what a power cut may have left there
+        old.unlink(missing_ok=True)
     count, problem = 0, ""
     try:
         db.backup(part)
@@ -348,6 +350,10 @@ def checked_copy(db: Database, target: Path) -> int:
             count = copy.verify_journal()
             verdict = str(copy.query("PRAGMA integrity_check(1)")[0][0])
             problem = "" if verdict == "ok" else f"baza danych jest uszkodzona: {verdict}"
+            if not problem:
+                reason = f"baza przywrocona z kopii z {now.astimezone(WARSAW):%d.%m.%Y %H:%M}"
+                switches.set_mode(copy, Mode.DRY_RUN, actor="kopia", now=now, reason=reason)
+                copy.set_control("kill", "on", actor="kopia", now=now, reason=reason)
     except JournalBroken as exc:
         problem = str(exc)
     except sqlite3.OperationalError:  # no space or no access, which says nothing about the database
@@ -359,6 +365,7 @@ def checked_copy(db: Database, target: Path) -> int:
         with contextlib.suppress(OSError):  # the alarm matters more than the evidence
             part.replace(target.with_stem(f"{target.stem}-uszkodzona"))
         raise Damaged(problem)
+    journal.unlink(missing_ok=True)  # it is empty now, but SQLite leaves it there
     part.replace(target)
     return count
 
@@ -633,9 +640,8 @@ class Supervisor:
             self._beat("busy", "kopia i kontrola bazy")
             severity = "info"
             try:
-                text = (
-                    f"kopia bazy zapisana, wpisow w dzienniku: {checked_copy(db, folder / f'desk-{day}.db')}"
-                )
+                count = checked_copy(db, folder / f"desk-{day}.db", now)
+                text = f"kopia bazy zapisana, wpisow w dzienniku: {count}"
             except Damaged as exc:
                 severity, text = "critical", f"{exc}; dobre kopie sa w katalogu {folder}"
             except (OSError, sqlite3.Error) as exc:

@@ -151,7 +151,8 @@ def test_a_success_counts_for_this_account_only(trial):
     assert trial()
     assert trial.known
     chosen = trial.ctx.settings.broker
-    for change in ({"login": LOGIN + 1}, {"server": "Broker-Demo2"}):
+    # the second one ends with the same two digits, which is all that is shown of a number
+    for change in ({"login": LOGIN + 1}, {"login": LOGIN + 100}, {"server": "Broker-Demo2"}):
         other = trial.ctx.settings.model_copy(update={"broker": chosen.model_copy(update=change)})
         assert not tryout.passed(replace(trial.ctx, settings=other))
 

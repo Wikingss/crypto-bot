@@ -20,7 +20,7 @@ from pathlib import Path
 from desk import audit, board, gate, registry, scanner, switches
 from desk.broker.base import Broker, BrokerError, NoClock
 from desk.broker.choose import choose
-from desk.broker.mt5 import RES_E_FAIL, RES_E_INTERNAL_FAIL, RES_E_NO_MEMORY, Mt5Broker, masked
+from desk.broker.mt5 import RES_E_FAIL, RES_E_INTERNAL_FAIL, RES_E_NO_MEMORY, Mt5Broker
 from desk.broker.paper import PaperBroker
 from desk.broker.replay import ReplayClock, ReplayMarket
 from desk.clock import Clock, flat_deadline, is_market_open, is_session, trading_day
@@ -185,6 +185,7 @@ class Trader:
 
     def _look(self, now: datetime) -> str:
         """Do everything that is due. Returns why nothing can be done, or an empty text."""
+        self._mind_the_account(now)
         if not self._reached:
             if now < self._again:
                 return self._trouble
@@ -224,6 +225,16 @@ class Trader:
         self._settled = not books.executor.doubts
 
     # -- the two sides ---------------------------------------------------------------------------
+
+    def _mind_the_account(self, now: datetime) -> None:
+        """Orders are allowed on the account that a person has checked and typed in, and on no other."""
+        chosen = self._settings.broker
+        if self._mode() is Mode.DEMO and not switches.confirmed(
+            self._db, switches.mark(chosen.login, chosen.server)
+        ):
+            text = "inny rachunek niz ten, na ktorym wlaczono zlecenia: wracam do symulacji"
+            self._say("risk", f"{text}. Najpierw desk try-order, potem desk mode demo", severity="critical")
+            switches.set_mode(self._db, Mode.DRY_RUN, actor="trader", now=now, reason=text)
 
     def _mode(self) -> Mode:
         return Mode.DRY_RUN if isinstance(self._market, ReplayMarket) else switches.mode(self._db)
@@ -270,7 +281,7 @@ class Trader:
 
     def _first_balance(self, account: Account) -> float:
         """What the demo account had when the simulation began beside it. It goes its own way from there."""
-        key, balance = f"paper:{masked(account.login, account.server)}", account.balance
+        key, balance = f"paper:{switches.mark(account.login, account.server)}", account.balance
         if (known := self._db.control(key)) is not None:
             return float(known.value)
         if balance <= 0:

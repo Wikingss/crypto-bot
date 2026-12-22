@@ -369,6 +369,13 @@ def test_kill_looks_for_the_state_where_the_settings_say(desk, home):
     assert not (home / "var").exists()
 
 
+def test_an_invisible_mark_before_the_settings_changes_nothing(desk, home):
+    """The PowerShell of Windows writes it with -Encoding UTF8."""
+    file = home / "config" / "desk.toml"
+    file.write_text('[paths]\nstate = "inny"\n', encoding="utf-8-sig")
+    assert cli.state_of(file) == load(file).state_dir == home / "inny"
+
+
 def test_kill_of_a_desk_that_never_ran_is_no_success(desk, home, tmp_path):
     answer = desk("--state", str(tmp_path / "literowka"), "kill")
     assert answer.code == 1
@@ -507,7 +514,8 @@ def test_the_demo_mode_is_switched_on_after_all_checks_and_the_typed_number(desk
     assert "ponownym uruchomieniu" in result  # a trader that already runs has read older settings
     (entry,) = db.events(kind="control", ref="mode")
     assert (entry.actor, entry.payload["value"]) == ("cli", "DEMO")
-    assert LOGIN not in entry.payload["reason"]
+    assert LOGIN not in str([e.payload for e in db.events()])
+    assert switches.confirmed(db, switches.mark(int(LOGIN), "Broker-Demo"))
 
 
 def test_the_demo_mode_does_not_release_the_kill_switch(desk, home, db, monkeypatch):
@@ -849,7 +857,8 @@ def test_a_backup_is_checked_and_does_not_replace_the_daily_ones(desk, home, db)
     assert str(copy) in answer.out
     supervisor._prune(copy.parent)
     with Database(copy) as found:
-        assert found.verify_journal() == 1
+        assert found.verify_journal() == 3
+        assert found.events()[-1].actor == "test"
 
 
 def tamper(db: Database) -> None:

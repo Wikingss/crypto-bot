@@ -704,9 +704,26 @@ def test_every_session_leaves_a_checked_copy_of_the_database(desk, tmp_path):
     desk.run(60)
     assert copies(tmp_path) == ["desk-2027-01-05.db"]
     with Database(tmp_path / "backup" / "desk-2027-01-05.db") as copy:
-        assert copy.verify_journal() == 1
+        copy.verify_journal()
+        assert copy.events()[-1].payload["message"] == "kupno"
     assert desk.journal() == []
     assert "wpisow w dzienniku: 1" in desk.journal("info")[-1]
+
+
+def test_a_copy_that_is_put_in_place_of_the_database_opens_nothing_by_itself(desk, tmp_path):
+    """It knows nothing of what its owner has switched off since, nor of a day that has been lost."""
+    switches.set_mode(desk.db, Mode.DEMO, actor="cli", now=NOW, reason="x", account="a")
+    switches.set_experiments(desk.db, True, actor="cli", now=NOW)
+    desk.clock.time = EVENING + timedelta(hours=1)
+    desk.run(60)
+    with Database(tmp_path / "backup" / "desk-2027-01-05.db") as copy:
+        assert switches.mode(copy) is Mode.DRY_RUN
+        why = switches.killed(copy, tmp_path)
+        assert "kopii" in why
+        assert "06.01.2027 00:00" in why
+        copy.verify_journal()
+    assert switches.mode(desk.db) is Mode.DEMO  # the desk that is working has nothing to do with it
+    assert switches.killed(desk.db, tmp_path) == ""
 
 
 def test_the_last_fourteen_copies_are_kept_and_other_files_are_not_touched(desk, tmp_path):
@@ -818,7 +835,7 @@ def test_half_a_copy_is_neither_kept_nor_called_damage(db, tmp_path, monkeypatch
     folder = tmp_path / "backup"
     folder.mkdir()
     with pytest.raises(sqlite3.OperationalError, match="disk is full"):
-        supervisor.checked_copy(db, folder / "desk-reczna.db")
+        supervisor.checked_copy(db, folder / "desk-reczna.db", NOW)
     assert copies(tmp_path) == []
 
 

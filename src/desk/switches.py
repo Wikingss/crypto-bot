@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from pathlib import Path
 
@@ -9,6 +10,8 @@ from desk.domain import Mode
 from desk.store.db import Database
 
 KILL_FILE = "KILL"
+#: Name of the control with the mark of the account on which orders are allowed.
+_ACCOUNT = "demo-account"
 
 
 def mode(db: Database) -> Mode:
@@ -16,9 +19,22 @@ def mode(db: Database) -> Mode:
     return Mode.DEMO if control is not None and control.value == Mode.DEMO else Mode.DRY_RUN
 
 
-def set_mode(db: Database, value: Mode, *, actor: str, now: datetime, reason: str) -> None:
-    """Only the command line calls this, after the checks of `desk mode demo`."""
+def set_mode(db: Database, value: Mode, *, actor: str, now: datetime, reason: str, account: str = "") -> None:
+    """Only the command line allows orders, after the checks of `desk mode demo` and on one account."""
+    if value is Mode.DEMO:
+        db.set_control(_ACCOUNT, account, actor=actor, now=now, reason=reason)
     db.set_control("mode", value.value, actor=actor, now=now, reason=reason)
+
+
+def confirmed(db: Database, account: str) -> bool:
+    """Is it this account on which a person has allowed orders?"""
+    control = db.control(_ACCOUNT)
+    return bool(account) and control is not None and control.value == account
+
+
+def mark(login: int, server: str) -> str:
+    """An account the way it is recognised again. Two of them may look the same where they are shown."""
+    return hashlib.sha256(f"{login} {server}".encode()).hexdigest()[:16]
 
 
 def kill_files(state_dir: Path) -> list[Path]:

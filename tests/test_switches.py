@@ -29,6 +29,27 @@ def test_mode_follows_the_control_and_nonsense_means_dry_run(db):
     assert switches.mode(db) is Mode.DRY_RUN
 
 
+def test_orders_are_allowed_on_the_confirmed_account_only(db):
+    ours = switches.mark(5_012_345, "Broker-Demo")
+    assert not switches.confirmed(db, ours)
+    switches.set_mode(db, Mode.DEMO, actor="cli", now=NOW, reason="testy zaliczone", account=ours)
+    assert switches.confirmed(db, ours)
+    for login, server in (
+        (5_012_346, "Broker-Demo"),
+        (5_012_445, "Broker-Demo"),
+        (5_012_345, "Broker-Demo2"),
+    ):
+        assert not switches.confirmed(db, switches.mark(login, server))
+    switches.set_mode(db, Mode.DEMO, actor="cli", now=NOW, reason="nie wiadomo gdzie")
+    assert not switches.confirmed(db, ours)
+    assert not switches.confirmed(db, "")
+
+
+def test_the_mark_of_an_account_does_not_show_its_number():
+    assert "5012345" not in switches.mark(5_012_345, "Broker-Demo")
+    assert "Broker" not in switches.mark(5_012_345, "Broker-Demo")
+
+
 def test_kill_switch_works_through_the_database(db, tmp_path):
     assert switches.killed(db, tmp_path) == ""
     switches.kill(db, tmp_path, actor="panel", now=NOW, reason="spread oszalal")
