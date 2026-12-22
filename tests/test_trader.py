@@ -23,7 +23,7 @@ from desk.execution import Executor
 from desk.lab.simulate import FillModel, Minutes, simulate
 from desk.markets import MARKETS
 from desk.quant.bars import from_micros, resample
-from desk.releases import Release, avoid, official, windows
+from desk.releases import FLAT_BEFORE, Release, avoid, official, windows
 from desk.risk import RiskLimits
 from desk.riskbook import RiskBook
 from desk.store.db import Database, iso, parse
@@ -993,11 +993,163 @@ def test_the_day_ends_while_the_history_of_deals_is_silent(two):
     assert two.held() == []
 
 
-def test_the_kill_file_alone_is_enough(rig):
+@pytest.mark.parametrize("name", ["KILL", "KILL.txt"])
+def test_the_kill_file_alone_is_enough(rig, name):
     rig.until(T + timedelta(minutes=5))
-    (rig.ctx.state_dir / switches.KILL_FILE).touch()
+    (rig.ctx.state_dir / name).touch()
     rig.wait(2)
     assert rig.held() == []
+
+
+def no_hours_of_gold(rig: Rig) -> None:
+    rig.api.broken["copy_rates_range"] = -1
+
+
+def a_wrong_clock(rig: Rig) -> None:
+    rig.api.skew = timedelta(minutes=20)
+
+
+@pytest.fixture(params=[no_hours_of_gold, a_wrong_clock])
+def timeless(rig, request) -> Rig:
+    """The terminal has been started anew with gold open, and nobody knows the time of its server."""
+    rig.until(T + timedelta(minutes=5))
+    assert rig.held() == ["XAUUSD"]
+    request.param(rig)
+    rig.api.kill()
+    rig.wait(90)
+    assert "nieznany czas serwera" in rig.beat.detail
+    assert rig.held() == ["XAUUSD"]  # its stop is at the broker, and nothing has to go
+    return rig
+
+
+def heal(rig: Rig) -> None:
+    rig.api.broken.clear()
+    rig.api.skew = timedelta()
+
+
+@pytest.mark.parametrize("why", ["the switch", "the file", "a halt", "the mode"])
+def test_what_must_go_goes_although_nobody_knows_the_time_of_the_server(timeless, why):
+    now = timeless.clock.now()
+    if why == "the switch":
+        timeless.db.set_control("kill", "on", actor="panel", now=now, reason="boje sie")
+    elif why == "the file":
+        (timeless.ctx.state_dir / "KILL").touch()
+    elif why == "a halt":
+        RiskBook(timeless.db, RiskLimits(), Mode.DEMO).halt("audyt", now=now)
+    else:
+        switches.set_mode(timeless.db, Mode.DRY_RUN, actor="cli", now=now, reason="koniec")
+    timeless.wait(61)
+    assert timeless.held() == []
+    [note] = [m for m in timeless.said("warning") if "zamykam" in m]
+    assert "XAUUSD" in note
+    timeless.wait(600)
+    assert len(timeless.api.sent) == 2  # the entry and one closing order
+    assert [m for m in timeless.said("warning") if "zamykam" in m] == [note]
+    # nothing is open that somebody would have to look after
+    assert [a for a in timeless.alarms() if "handel zatrzymany" not in a] == []
+    heal(timeless)
+    timeless.wait(90)
+    assert timeless.trade["state"] == "CLOSED"
+
+
+def test_what_happened_without_the_time_of_the_server_is_over_when_it_is_known_again(make):
+    rig = make()
+    rig.study(trial(Wish()))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=5))
+    a_wrong_clock(rig)
+    rig.api.kill()
+    file = rig.ctx.state_dir / "KILL"
+    file.touch()
+    rig.wait(90)
+    assert rig.held() == []
+    heal(rig)
+    file.unlink()
+    rig.until(T + timedelta(minutes=16))
+    assert rig.held() == ["XAUUSD"]
+    a_wrong_clock(rig)
+    rig.api.kill()
+    rig.wait(180)
+    assert rig.held() == ["XAUUSD"]
+    [alarm] = rig.alarms()
+    assert "XAUUSD" in alarm
+    heal(rig)
+    rig.wait(90)
+    rig.api.lag = 1.5
+    sent = len(rig.api.sent)
+    file.touch()
+    rig.wait(20)
+    assert rig.held() == []
+    assert len(rig.api.sent) == sent + 1
+
+
+@pytest.mark.parametrize("why", ["the plan", "a release"])
+def test_when_the_time_of_one_is_over_all_go_without_the_time_of_the_server(make, why):
+    rig = make()
+    rig.study(
+        trial(Wish(at="10:00", hold="10:30" if why == "the plan" else "15:00"), name="a"),
+        trial(Wish(at="10:00", stop=0.002, hold="15:00"), name="b", market="EURUSD"),
+    )
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=5))
+    if why == "a release":
+        release = Release(T + timedelta(minutes=30) + FLAT_BEFORE, "CPI")
+        with rig.db.write() as con:
+            calendar_feed._add_windows(con, [release], calendar_feed.FED.name, rig.clock.now())
+    no_hours_of_gold(rig)
+    rig.api.kill()
+    rig.until(T + timedelta(minutes=29), every=10)
+    assert sorted(rig.held()) == ["EURUSD", "XAUUSD"]
+    rig.until(T + timedelta(minutes=32), every=10)
+    assert rig.held() == []
+
+
+def test_a_refused_closing_is_repeated_also_without_the_time_of_the_server(timeless):
+    for _ in range(6):
+        timeless.api.script(retcode=10021)
+    (timeless.ctx.state_dir / "KILL").touch()
+    timeless.wait(180)
+    assert timeless.held() == []
+
+
+@pytest.mark.parametrize("function", ["positions_get", "order_send"])
+def test_the_owner_hears_of_a_position_that_does_not_go_without_the_time_of_the_server(timeless, function):
+    timeless.api.broken[function] = -1
+    (timeless.ctx.state_dir / "KILL").touch()
+    timeless.wait(120)
+    assert len([m for m in timeless.said("warning") if "zamykam" in m]) == 1
+    [alarm] = timeless.alarms()
+    assert "XAUUSD" in alarm
+    del timeless.api.broken[function]
+    timeless.wait(5)
+    assert timeless.held() == []
+
+
+def test_nobody_else_loses_a_position_when_the_time_of_the_server_is_unknown(timeless):
+    order = {"action": 1, "symbol": "XAUUSD", "type": 0, "volume": 0.01, "type_filling": 0}
+    assert timeless.api.order_send(order | {"magic": 0, "comment": "", "sl": 3590.0}).retcode == 10009
+    (timeless.ctx.state_dir / "KILL").touch()
+    timeless.wait(61)
+    assert [p.magic for p in timeless.api._open] == [0]
+
+
+def test_who_leaves_without_the_time_of_the_server_leaves_nothing_open(timeless):
+    begun = timeless.clock.now()
+    timeless.trader.leave()
+    assert timeless.held() == []
+    assert timeless.clock.now() - begun <= timedelta(seconds=12)
+    assert "nic nie jest otwarte" in timeless.said("info")[-1]
+    assert timeless.alarms() == []
+
+
+def test_the_owner_hears_of_it_when_nothing_can_be_closed_on_leaving(timeless):
+    timeless.api.terminal["trade_allowed"] = False
+    timeless.trader.leave()
+    [alarm] = timeless.alarms()
+    assert "NIE UDALO SIE" in alarm
+    assert "XAUUSD" in alarm
 
 
 def test_a_halt_closes_everything(rig):
@@ -1412,9 +1564,17 @@ def test_a_clock_that_was_fast_does_not_stretch_the_pause_before_the_next_attemp
     right(fast)
     fast.wait(10)
     assert fast.beat.status == "ok"
-    fast.until(at("16:46"), every=60)
+
+
+def test_in_doubt_a_position_goes_too_early_rather_than_too_late(fast):
+    """By this clock its time is over, and nobody can say whether the clock is wrong or the quotes are."""
+    fast.wait(5)
     assert fast.held() == []
-    assert fast.trade["exit_reason"] == "END_OF_DAY"
+    assert "minal czas pozycji" in fast.said("warning")[-1]
+    right(fast)
+    fast.wait(90)
+    assert fast.trade["state"] == "CLOSED"
+    assert len(fast.api.sent) == 2
 
 
 @pytest.mark.parametrize("wrong", [1, 4])
@@ -2123,7 +2283,8 @@ def test_after_a_restart_with_a_full_disk_the_position_is_closed_too(rig, monkey
     assert rig.clock.now() - began <= timedelta(seconds=140)
 
 
-def test_the_kill_switch_does_not_wait_for_the_database(make, monkeypatch):
+@pytest.mark.parametrize("by", ["the panel", "the Explorer"])
+def test_the_kill_switch_does_not_wait_for_the_database(make, monkeypatch, by):
     rig = make()
     rig.study(trial(Wish(at="10:00")))
     rig.demo()
@@ -2133,6 +2294,9 @@ def test_the_kill_switch_does_not_wait_for_the_database(make, monkeypatch):
 
     def pressed() -> None:
         monkeypatch.setattr(rig.db, "_connection", locked)
+        if by == "the Explorer":
+            (rig.ctx.state_dir / "KILL.txt").touch()
+            return
         with suppress(sqlite3.OperationalError):
             switches.kill(rig.db, rig.ctx.state_dir, actor="panel", now=rig.clock.now(), reason="stop")
 

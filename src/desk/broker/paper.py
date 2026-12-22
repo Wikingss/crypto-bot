@@ -117,7 +117,7 @@ class PaperBroker:
             trade_allowed=True,
         )
 
-    def positions(self) -> list[Position]:
+    def positions(self, *, to_close: bool = False) -> list[Position]:
         return [
             Position(
                 ticket=r["identifier"],

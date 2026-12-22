@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from desk.broker.base import BrokerError
+from desk.broker.base import BrokerError, NoClock
 from desk.clock import (
     MAX_CALIBRATION_ERROR,
     Clock,
@@ -226,7 +226,7 @@ class Mt5Broker:
             self.zone = self._find_zone()
         except (BrokerError, ClockError) as exc:
             self._no_time = f"nieznany czas serwera brokera: {exc}"
-            raise BrokerError(self._no_time, getattr(exc, "code", 0)) from exc
+            raise NoClock(self._no_time, getattr(exc, "code", 0)) from exc
 
     def close(self) -> None:
         if self._api is not None:
@@ -317,7 +317,7 @@ class Mt5Broker:
             and getattr(info, "trade_expert", None) is True,
         )
 
-    def positions(self) -> list[Position]:
+    def positions(self, *, to_close: bool = False) -> list[Position]:
         self.account()
         what = "lista pozycji"
         rows = [
@@ -332,7 +332,12 @@ class Mt5Broker:
         ]
         if strange := [p.type for p in rows if p.type not in _POSITION_SIDES]:
             raise BrokerError(f"{what}: nieznany rodzaj pozycji {strange[0]}")
-        opened = self._moments([p.time_msc for p in rows])
+        try:
+            opened = self._moments([p.time_msc for p in rows])
+        except BrokerError:
+            if not to_close:
+                raise
+            opened = [self._clock.now()] * len(rows)
         return [
             Position(
                 ticket=p.ticket,
@@ -505,6 +510,8 @@ class Mt5Broker:
             order["position"] = int(request.close_ticket)
         if not self.account().is_demo:
             raise BrokerError("rachunek nie jest na pewno kontem demo, niczego nie wyslano")
+        if not self._settings.login:  # it may be the account of another desk
+            raise BrokerError("nie wybrano rachunku, niczego nie wyslano: wpisz login i server w desk.toml")
         if why := request.outdated(price, info.point, self._clock.now()):
             raise BrokerError(why)
         return order

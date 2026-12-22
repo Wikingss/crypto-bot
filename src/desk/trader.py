@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from desk import audit, board, gate, registry, scanner, switches
-from desk.broker.base import Broker, BrokerError
+from desk.broker.base import Broker, BrokerError, NoClock
 from desk.broker.choose import choose
 from desk.broker.mt5 import RES_E_FAIL, RES_E_INTERNAL_FAIL, RES_E_NO_MEMORY, Mt5Broker, masked
 from desk.broker.paper import PaperBroker
@@ -140,6 +140,10 @@ class Trader:
         self._asked: datetime | None = None
         self._lost: datetime | None = None
         self._lost_told = False
+        self._timeless = False
+        """The terminal answers, and only the time of its server is not known."""
+        self._gone: bool | None = None
+        """Is nothing open any more that had to go without that time? The books do not know it yet."""
         self._outage: datetime | None = None
         self._posted: datetime | None = None
         self._seen = datetime.min.replace(tzinfo=UTC)
@@ -155,14 +159,17 @@ class Trader:
                 trouble = self._look(now)
             except BrokerError as exc:
                 trouble = self._cut_off(str(exc))
+                self._timeless = isinstance(exc, NoClock)
                 self._mind_the_terminal(exc, now)
+            if self._timeless:
+                self._close_without_the_time()
             self._watch(trouble, now)
             if trouble:
                 self._post_trouble(trouble)
         except sqlite3.Error:
             # nothing is lost: the next look compares the books with the broker
             self._outage = self._outage or now
-            pressed = (self._ctx.state_dir / switches.KILL_FILE).exists()
+            pressed = bool(switches.kill_files(self._ctx.state_dir))
             if pressed or self._clock.now() - self._outage >= _OUTAGE:
                 raise
         else:
@@ -208,6 +215,7 @@ class Trader:
         if not self._reached:
             self._market.connect()
             self._reached = self._used = True
+            self._timeless, self._gone = False, None
 
     def _compare(self, books: _Books) -> None:
         """Lay the books beside what the broker has."""
@@ -273,9 +281,12 @@ class Trader:
 
     def _unfinished(self, mode: Mode) -> list[str]:
         """Symbols in which something is open or in doubt, by the books alone."""
+        return list(dict.fromkeys(row["symbol"] for row in self._doubtful(mode)))
+
+    def _doubtful(self, mode: Mode) -> list[sqlite3.Row]:
         marks = ", ".join("?" * len(_UNFINISHED))
-        sql = f"SELECT DISTINCT symbol FROM intents WHERE mode = ? AND state IN ({marks}) ORDER BY symbol"  # noqa: S608
-        return [r["symbol"] for r in self._db.query(sql, (mode.value, *_UNFINISHED))]
+        sql = f"SELECT * FROM intents WHERE mode = ? AND state IN ({marks}) ORDER BY symbol"  # noqa: S608
+        return self._db.query(sql, (mode.value, *_UNFINISHED))
 
     def _market_side(self, books: _Books) -> _Day | None:
         """Today's symbols, histories and strategies. Yesterday's stay while something is open in them."""
@@ -368,9 +379,8 @@ class Trader:
     # -- closing ---------------------------------------------------------------------------------
 
     def _close_what_must_go(self, books: _Books, *, leaving: bool) -> None:
-        now, executor, risk = self._clock.now(), books.executor, books.book.state(())
-        killed = switches.killed(self._db, self._ctx.state_dir)
-        why = (_MODE_CHANGE if leaving else "") or killed or risk.halted or risk.over
+        now, executor = self._clock.now(), books.executor
+        why = (_MODE_CHANGE if leaving else "") or self._stopped(books.book)
         held = [h for h in executor.holdings if h.state == "OPEN" and h.position is not None]
         if held and why:
             names = ", ".join(h.symbol for h in held)
@@ -383,10 +393,41 @@ class Trader:
         if closed:
             self._compare(books)
 
+    def _stopped(self, book: RiskBook) -> str:
+        """Why nothing may stay open, or an empty text."""
+        risk = book.state(())
+        return switches.killed(self._db, self._ctx.state_dir) or risk.halted or risk.over
+
+    def _close_without_the_time(self) -> None:
+        """What must go goes also while the time of the server is not known, because closing needs none.
+
+        One reason is enough for all positions. The books learn it as soon as the deals can be read again.
+        """
+        now, rows = self._clock.now(), self._doubtful(Mode.DEMO)
+        if not rows or isinstance(self._market, ReplayMarket):
+            return
+        why = _MODE_CHANGE if self._mode() is not Mode.DEMO else ""
+        why = why or self._stopped(RiskBook(self._db, self._settings.risk, Mode.DEMO))
+        if not why and any(now >= self._leaves(r["market"], parse(r["hold_until"]), now) for r in rows):
+            why = "minal czas pozycji"
+        if not why:
+            return
+        if self._gone is None:
+            names = ", ".join(dict.fromkeys(r["symbol"] for r in rows))
+            text = f"zamykam wszystkie pozycje ({names}) mimo nieznanego czasu serwera brokera: {why}"
+            self._say("risk", text, severity="warning")
+            self._gone = False
+        with suppress(BrokerError):
+            self._gone = not flatten(self._market, self._settings.broker.magic)
+
+    def _leaves(self, market: str, planned: datetime, now: datetime) -> datetime:
+        """By the strategy's plan, or earlier because a release comes that was not known then."""
+        return min((planned, *(w.flat for w in self._added(market, now))))
+
     def _due(self, holding: Holding, now: datetime) -> ExitReason | None:
         """Is it time to leave, by the strategy's plan, before a release or because the day ends?"""
         closes = self._closes(holding.market, trading_day(holding.opened))
-        leaves = min((holding.hold_until, *(w.flat for w in self._added(holding.market, now))))
+        leaves = self._leaves(holding.market, holding.hold_until, now)
         if now < min(closes, leaves):
             return None
         return ExitReason.END_OF_DAY if closes <= leaves else ExitReason.TIME
@@ -587,7 +628,7 @@ class Trader:
         """Wake the owner when nobody has been able to look after the desk for too long."""
         if trouble and is_market_open(now):
             self._lost = self._lost or now
-            held, lasts = self._unfinished(Mode.DEMO), now - self._lost
+            held, lasts = [] if self._gone else self._unfinished(Mode.DEMO), now - self._lost
             if not self._lost_told and lasts >= (_ALARM_HOLDING if held else _ALARM):
                 text = f"od {lasts.total_seconds() / 60:.0f} min nie ma polaczenia z brokerem: {trouble}"
                 if held:
@@ -618,6 +659,11 @@ class Trader:
                 for holding in executor.holdings:
                     executor.close(holding, ExitReason.KILL)
                 trouble = ""
+            except NoClock:  # the books learn it at the next start
+                text = self._flatten()
+                severity = "info" if text == _FLAT else "critical"
+                self._say("system", f"trader zatrzymany, {text}", severity=severity)
+                return
             except BrokerError as exc:  # asked again at once, and after the second time connected anew
                 self._reached, trouble = self._reached and not trouble, f" ({exc})"
             self._clock.sleep(PAUSE / 2)

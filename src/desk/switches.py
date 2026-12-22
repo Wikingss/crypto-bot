@@ -21,6 +21,16 @@ def set_mode(db: Database, value: Mode, *, actor: str, now: datetime, reason: st
     db.set_control("mode", value.value, actor=actor, now=now, reason=reason)
 
 
+def kill_files(state_dir: Path) -> list[Path]:
+    """Every file with the name KILL, whatever its ending and its case.
+
+    The Explorer hides the endings it knows, so what its owner has made and sees as KILL can be KILL.txt.
+    """
+    if not state_dir.is_dir():
+        return []
+    return [p for p in state_dir.iterdir() if p.name.partition(".")[0].strip().upper() == KILL_FILE]
+
+
 def killed(db: Database, state_dir: Path) -> str:
     """Why nothing may be opened, or an empty text. The database or the file alone is enough."""
     control = db.control("kill")
@@ -28,8 +38,8 @@ def killed(db: Database, state_dir: Path) -> str:
         last = db.events(kind="control", ref="kill", limit=1)
         reason = str(last[0].payload.get("reason", "")) if last else ""
         return f"wylacznik awaryjny ({control.actor}): {reason or 'bez podanego powodu'}"
-    if (state_dir / KILL_FILE).exists():
-        return f"wylacznik awaryjny: istnieje plik {KILL_FILE}"
+    if files := kill_files(state_dir):
+        return f"wylacznik awaryjny: istnieje plik {files[0].name}"
     return ""
 
 
@@ -44,7 +54,8 @@ def release(db: Database, state_dir: Path, *, actor: str, now: datetime, reason:
     if not reason.strip():
         raise ValueError("podaj powod wznowienia")
     db.set_control("kill", "off", actor=actor, now=now, reason=reason)
-    (state_dir / KILL_FILE).unlink(missing_ok=True)
+    for file in kill_files(state_dir):
+        file.unlink(missing_ok=True)
 
 
 def experiments(db: Database) -> bool:

@@ -6,7 +6,7 @@ and refusal of arguments of the wrong type. The desk's own adapter runs on it un
 
     clock = ManualClock(datetime(2026, 11, 10, 15, 0, tzinfo=UTC))
     api = FakeMt5(clock)                            # a hedging demo account; gold at 3600.00 / 3600.18
-    broker = Mt5Broker(BrokerSettings(), clock, api)
+    broker = Mt5Broker(CHOSEN, clock, api)          # the settings of an owner who has chosen this account
     broker.connect()
 
 What a test can do to the world outside:
@@ -46,6 +46,7 @@ import numpy as np
 import polars as pl
 
 from desk.clock import SERVER_ZONES, ServerZone, is_market_open
+from desk.config import BrokerSettings
 
 #: Numbers of the real package, taken from its own source file (version 5.0.6231).
 CONSTANTS: dict[str, int] = json.loads(
@@ -152,6 +153,9 @@ _TEXTS = {"symbol", "comment"}
 _LONGEST_TEXT = 29
 
 
+CHOSEN = BrokerSettings(login=5_012_345, server="Broker-Demo")
+
+
 class ManualClock:
     """Time that moves only when a test moves it or the program sleeps."""
 
@@ -207,7 +211,7 @@ class FakeMt5:
         self.skew = timedelta(0)
         """Quotes run ahead of that rule by this much, as if the broker had changed its clock."""
         self.account: dict[str, Any] = dict.fromkeys(AccountInfo._fields, 0) | {
-            "login": 5_012_345,
+            "login": CHOSEN.login,
             "server": "Broker-Demo",
             "name": "Jan",
             "company": "Broker Ltd",

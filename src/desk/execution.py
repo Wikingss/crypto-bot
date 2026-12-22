@@ -562,7 +562,7 @@ def flatten(broker: Broker, magic: int) -> list[str]:
     Every position is tried once. The answer lists what is still open; its stops remain at the broker.
     """
     left = []
-    for position in broker.positions():
+    for position in broker.positions(to_close=True):
         if position.magic == magic:
             answer = broker.send(_closing(f"p{position.identifier}", position, magic))
             if answer.outcome is not Outcome.FILLED:

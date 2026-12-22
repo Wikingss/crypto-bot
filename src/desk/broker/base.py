@@ -24,6 +24,10 @@ class BrokerError(RuntimeError):
         self.code = code
 
 
+class NoClock(BrokerError):
+    """Connected, but the time of the server is not known: only questions without a time are answered."""
+
+
 class Market(Protocol):
     """Read-only side: prices and contract terms."""
 
@@ -56,8 +60,12 @@ class Broker(Market, Protocol):
 
     def account(self) -> Account: ...
 
-    def positions(self) -> list[Position]:
-        """All open positions of the account, also those the desk did not open."""
+    def positions(self, *, to_close: bool = False) -> list[Position]:
+        """All open positions of the account, also those the desk did not open.
+
+        Closing needs no time. Whoever asks for nothing else gets them also while the time of the server is
+        not known, and then `time_open` means nothing.
+        """
 
     def deals(self, start: datetime, end: datetime) -> list[Deal]:
         """Executed deals with start <= time < end, oldest first."""

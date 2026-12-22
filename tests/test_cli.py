@@ -1155,6 +1155,50 @@ def test_without_a_database_nothing_stays_open(desk, home, orphan, monkeypatch, 
     assert timedelta(minutes=2) <= orphan.clock.now() - NOW <= timedelta(minutes=3)
 
 
+def broken_hours(api: FakeMt5) -> None:
+    api.broken["copy_rates_range"] = -1
+
+
+def another_name_for_gold(api: FakeMt5) -> None:
+    api.symbols["GOLD.x"] = api.symbols.pop("XAUUSD") | {"name": "GOLD.x"}
+    api._quotes["GOLD.x"] = api._quotes.pop("XAUUSD")
+    for position in api._open:
+        position.symbol = "GOLD.x"
+
+
+def old_quotes(api: FakeMt5) -> None:
+    api.freeze()
+    api.clock.advance(minutes=30)
+
+
+def a_wrong_clock(api: FakeMt5) -> None:
+    api.skew = timedelta(minutes=20)
+
+
+@pytest.mark.parametrize("trouble", [broken_hours, another_name_for_gold, old_quotes, a_wrong_clock])
+def test_without_a_database_the_time_of_the_server_does_not_matter(desk, orphan, monkeypatch, trouble):
+    """Closing needs a ticket and a price, but no time."""
+    trouble(orphan)
+    spoil(monkeypatch, "damaged", orphan.clock)
+    answer = desk("up", clock=orphan.clock)
+    assert "nic nie jest otwarte" in answer.err
+    assert [p.magic for p in left_open(orphan)] == [0]
+
+
+def test_a_desk_without_an_account_of_its_own_closes_nothing(desk, home, orphan, monkeypatch):
+    """The second copy on a computer may find the positions of the first one in the terminal."""
+    config = home / "config" / "desk.toml"
+    text = config.read_text(encoding="utf-8")
+    assert text.count(f"login = {LOGIN}") == 1
+    config.write_text(text.replace(f"login = {LOGIN}", "login = 0"), encoding="utf-8")
+    spoil(monkeypatch, "damaged", orphan.clock)
+    answer = desk("up", clock=orphan.clock)
+    assert "NIE UDALO SIE" in answer.err
+    assert "nie wybrano rachunku" in answer.err
+    assert len(left_open(orphan)) == 2
+    assert orphan.sent == []
+
+
 def test_a_database_that_comes_back_in_time_costs_no_position(desk, orphan, monkeypatch):
     spoil(monkeypatch, "locked", orphan.clock, heals=3)
     ran: list[Any] = []

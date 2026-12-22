@@ -13,13 +13,13 @@ import pytest
 from polars.testing import assert_frame_equal
 
 from desk.broker import mt5
-from desk.broker.base import BrokerError
+from desk.broker.base import BrokerError, NoClock
 from desk.broker.mt5 import Mt5Broker
 from desk.clock import SERVER_ZONES
 from desk.config import BrokerSettings
 from desk.data.schema import BAR_SCHEMA
 from desk.domain import OrderRequest, Outcome, Position, Side
-from tests.broker.fake_mt5 import CONSTANTS, FakeMt5, ManualClock, TradeRequest
+from tests.broker.fake_mt5 import CHOSEN, CONSTANTS, FakeMt5, ManualClock, TradeRequest
 from tests.quant.market import random_market
 
 NOW = datetime(2026, 11, 10, 15, 0, tzinfo=UTC)  # Tuesday, 10:00 in New York
@@ -28,7 +28,7 @@ SUNDAY = datetime(2026, 11, 8, 12, 0, tzinfo=UTC)
 #: Europe had already changed its clocks, America had not.
 BETWEEN_THE_CLOCK_CHANGES = datetime(2026, 10, 27, 15, 0, tzinfo=UTC)
 
-LOGIN, SERVER = 5_012_345, "Broker-Demo"
+LOGIN, SERVER = CHOSEN.login, CHOSEN.server
 
 
 @pytest.fixture
@@ -42,7 +42,7 @@ def api(clock: ManualClock) -> FakeMt5:
 
 
 def adapter(api: FakeMt5, **settings) -> Mt5Broker:
-    return Mt5Broker(BrokerSettings(**settings), api.clock, api)
+    return Mt5Broker(CHOSEN.model_copy(update=settings), api.clock, api)
 
 
 def connected(api: FakeMt5, **settings) -> Mt5Broker:
@@ -273,7 +273,7 @@ def test_a_terminal_without_an_account_is_not_a_demo_account(api):
     """An answer full of zeros reads like one, because zero is the number of the demo mode."""
     filled = dict(api.account)
     api.account |= {"login": 0, "server": "", "currency": "", "balance": 0.0}
-    broker = adapter(api)
+    broker = adapter(api, login=0, server="")
     with pytest.raises(BrokerError, match="nikt nie jest zalogowany"):
         broker.connect()
     api.account = filled
@@ -282,7 +282,7 @@ def test_a_terminal_without_an_account_is_not_a_demo_account(api):
 
 
 def test_an_account_changed_in_the_terminal_later_is_noticed_everywhere(api):
-    broker = connected(api)  # not pinned: the account found at the start is the one
+    broker = connected(api, login=0, server="")  # not pinned: the account found at the start is the one
     api.account["login"] = 5_019_967
     for name in ("account", "positions", "deals"):
         with pytest.raises(BrokerError, match=r"\*\*\*67.*\*\*\*45"):
@@ -291,7 +291,7 @@ def test_an_account_changed_in_the_terminal_later_is_noticed_everywhere(api):
 
 def test_connecting_again_does_not_change_the_account(api):
     """The terminal updates and restarts itself, and it may come back logged in to another account."""
-    broker = connected(api)
+    broker = connected(api, login=0, server="")
     api.account["login"] = 5_019_967
     with pytest.raises(BrokerError, match=r"\*\*\*67.*\*\*\*45"):
         broker.connect()
@@ -1313,6 +1313,44 @@ def test_a_surprise_while_preparing_an_order_is_a_refusal_and_not_a_crash(api, m
         assert result.outcome is Outcome.REJECTED
         assert "TypeError" in result.message
     assert api.sent == []
+
+
+def test_nothing_leaves_while_no_account_has_been_chosen(api):
+    """It could be the account of another desk on the same computer."""
+    connected(api).send(order())
+    broker = connected(api, login=0, server="")
+    [position] = broker.positions()
+    for request in (order(), closing(position)):
+        for ask in (broker.check, broker.send):
+            answer = ask(request)
+            assert (answer.outcome, answer.code) == (Outcome.REJECTED, 0)
+            assert "nie wybrano rachunku" in answer.message
+    assert len(api.sent) == 1
+
+
+@pytest.mark.parametrize("trouble", ["no history", "a wrong clock"])
+def test_a_position_can_be_closed_while_the_time_of_the_server_is_unknown(api, trouble):
+    connected(api).send(order(sl=3500.0))
+    if trouble == "no history":
+        api.broken["copy_rates_range"] = -1
+    else:
+        api.skew = timedelta(minutes=20)
+    broker = adapter(api)
+    with pytest.raises(NoClock, match="nieznany czas"):
+        broker.connect()
+    with pytest.raises(BrokerError, match="nieznany czas"):
+        broker.positions()
+    [position] = broker.positions(to_close=True)
+    assert broker.send(closing(position)).outcome is Outcome.FILLED
+    assert broker.positions(to_close=True) == []
+
+
+def test_only_the_time_is_unknown_when_only_the_time_is_unknown(api):
+    """Whoever wants to close something has to know whether that makes sense."""
+    api.start_error = -10003
+    with pytest.raises(BrokerError) as caught:
+        connected(api)
+    assert not isinstance(caught.value, NoClock)
 
 
 # -- between the decision and the order ------------------------------------------------------------

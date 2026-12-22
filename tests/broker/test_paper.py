@@ -11,12 +11,11 @@ from desk.broker.base import BrokerError
 from desk.broker.mt5 import Mt5Broker
 from desk.broker.paper import PaperBroker
 from desk.broker.replay import ReplayClock, ReplayMarket
-from desk.config import BrokerSettings
 from desk.data.barstore import BarStore
 from desk.data.schema import BAR_SCHEMA
 from desk.domain import OrderRequest, Outcome, Side
 from desk.store.db import Database
-from tests.broker.fake_mt5 import FakeMt5, ManualClock
+from tests.broker.fake_mt5 import CHOSEN, FakeMt5, ManualClock
 
 #: Wednesday 14 January 2026, 10:00 New York
 T0 = datetime(2026, 1, 14, 15, tzinfo=UTC)
@@ -80,7 +79,7 @@ class Live(World):
         self.clock = ManualClock(T0 + timedelta(seconds=2))
         self.api = FakeMt5(self.clock)
         self.api.add("XAUUSD", 4000.0, spread=40, contract=1.0)
-        self.market = Mt5Broker(BrokerSettings(), self.clock, self.api)
+        self.market = Mt5Broker(CHOSEN, self.clock, self.api)
         self.market.connect()  # learns the server's time from the prices of many days
         self.api.history(symbol, bars(rows, spread=spread))
         self.db = Database(folder / "desk.db")

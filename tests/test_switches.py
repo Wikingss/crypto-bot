@@ -41,6 +41,23 @@ def test_a_file_alone_is_enough_to_stop_the_desk(db, tmp_path):
     assert switches.killed(db, tmp_path) != ""
 
 
+@pytest.mark.parametrize("name", ["KILL.txt", "kill", "Kill.TXT", "KILL.txt.txt", "kill .txt", "KILL."])
+def test_the_file_works_as_the_explorer_makes_it(db, tmp_path, name):
+    """Windows hides the ending of a text document, so its owner sees nothing but KILL."""
+    (tmp_path / name).touch()
+    assert name in switches.killed(db, tmp_path)
+    switches.release(db, tmp_path, actor="cli", now=NOW, reason="sprawdzone")
+    assert switches.killed(db, tmp_path) == ""
+    assert not (tmp_path / name).exists()
+
+
+def test_a_file_with_another_name_stops_nothing(db, tmp_path):
+    for name in ("KILLED", "skill.txt", "kill-switch.md", "desk.kill"):
+        (tmp_path / name).touch()
+    assert switches.killed(db, tmp_path) == ""
+    assert switches.killed(db, tmp_path / "not there yet") == ""
+
+
 def test_a_missing_file_does_not_release_the_switch(db, tmp_path):
     switches.kill(db, tmp_path, actor="panel", now=NOW, reason="x")
     (tmp_path / "KILL").unlink()

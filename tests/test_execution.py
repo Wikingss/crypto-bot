@@ -11,14 +11,13 @@ import pytest
 from desk import execution
 from desk.broker.base import BrokerError
 from desk.broker.mt5 import Mt5Broker
-from desk.config import BrokerSettings
 from desk.domain import Check, ExitReason, Mode, OrderRequest, Side, Signal
 from desk.execution import Executor
 from desk.gate import Verdict
 from desk.risk import RiskLimits
 from desk.riskbook import RiskBook, resume
 from desk.store.db import Database, parse
-from tests.broker.fake_mt5 import FakeMt5, ManualClock
+from tests.broker.fake_mt5 import CHOSEN, FakeMt5, ManualClock
 
 MAGIC = 7
 #: Tuesday 10 November 2026, 10:00:02 New York
@@ -31,7 +30,7 @@ class Rig:
     def __init__(self, folder, *, hedging=True):
         self.clock = ManualClock(START)
         self.api = FakeMt5(self.clock, hedging=hedging)
-        self.broker = Mt5Broker(BrokerSettings(), self.clock, self.api)
+        self.broker = Mt5Broker(CHOSEN, self.clock, self.api)
         self.broker.connect()
         self.db = Database(folder / "desk.db")
         self.book = RiskBook(self.db, RiskLimits(), Mode.DEMO)
