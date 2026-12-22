@@ -84,6 +84,7 @@ CONDITIONS = {
     "same_bet": "Jedna pozycja na ten sam zakład",
     "positions": "Limit otwartych pozycji",
     "trades_today": "Limit transakcji dziennie",
+    "broker": "Kalkulator brokera",
     "money": "Strata według brokera",
     "margin": "Depozyt",
 }

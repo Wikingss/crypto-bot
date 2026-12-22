@@ -194,6 +194,37 @@ def test_an_order_does_not_leave_long_after_its_signal(one):
     assert not one.halted
 
 
+@pytest.mark.parametrize(("seconds", "asked"), [(0, 6), (25, 3)])
+def test_a_terminal_that_stays_silent_is_not_asked_for_ever(one, seconds, asked):
+    """Each question can take long, and meanwhile nobody looks after the other positions."""
+    questions = []
+
+    def silent(request):
+        questions.append(request)
+        one.clock.advance(seconds=seconds)
+        one.api._fail(-10005)
+
+    one.api.order_check = silent
+    one.open()
+    assert len(questions) == asked
+    assert (one.intent["state"], one.intent["code"], one.api.sent) == ("REJECTED", -10005, [])
+    assert not one.halted
+
+
+def test_a_broker_that_refuses_is_not_asked_again(one):
+    questions, check = [], one.api.order_check
+
+    def counted(request):
+        questions.append(request)
+        return check(request)
+
+    one.api.order_check = counted
+    one.api.account["margin_free"] = one.api.account["balance"] = 1.0
+    one.open()
+    assert one.intent["state"] == "REJECTED"
+    assert len(questions) == 1
+
+
 def test_the_intent_is_on_disk_before_the_broker_hears_of_it(one, monkeypatch):
     seen, send = [], one.api.order_send
 

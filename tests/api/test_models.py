@@ -14,7 +14,7 @@ from desk.api import models, queries
 from desk.domain import ExitReason, Mode, Outcome, Side
 from desk.markets import Group
 from desk.quant.regime import Regime
-from tests.test_gate import desk, examine
+from tests.test_gate import CENTS, Silent, desk, examine
 
 
 def values(alias: Any) -> set[Any]:
@@ -43,7 +43,8 @@ def test_the_panel_knows_every_kind_of_market():
 
 def test_every_condition_of_the_gate_has_a_polish_name():
     unusable = desk(risk=replace(desk().risk, balance=math.nan))
-    names = {check.name for verdict in (examine(), examine(unusable)) for check in verdict.checks}
+    verdicts = examine(), examine(unusable), examine(broker=Silent(CENTS))
+    names = {check.name for verdict in verdicts for check in verdict.checks}
     assert names == set(queries.CONDITIONS)
 
 

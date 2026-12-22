@@ -428,6 +428,27 @@ def test_one_failed_write_neither_costs_the_trade_nor_doubles_it(rig, monkeypatc
     assert rig.alarms() == []
 
 
+@pytest.mark.parametrize("question", ["order_calc_profit", "order_calc_margin", "order_check"])
+def test_one_question_without_an_answer_does_not_cost_the_trade(rig, monkeypatch, question):
+    """None of these moves any money, so they can simply be asked again."""
+    rig.until(T - timedelta(seconds=1))
+    answer, silent = getattr(rig.api, question), []
+
+    def once(*args):
+        if silent:
+            return answer(*args)
+        silent.append(question)
+        rig.api._fail(-10005)
+        return None
+
+    monkeypatch.setattr(rig.api, question, once)
+    rig.until(T + timedelta(minutes=1), every=1)
+    assert silent
+    assert rig.held() == ["XAUUSD"]
+    assert len(rig.api.sent) == 1
+    assert rig.alarms() == []
+
+
 def test_while_the_broker_thinks_everybody_can_see_what_the_desk_waits_for(rig, monkeypatch):
     """The answer can take minutes, and the supervisor takes a silent process for a dead one."""
     seen = []
@@ -549,6 +570,47 @@ def test_trouble_with_one_market_does_not_stop_the_others(make):
     states = {row.market: row.state for row in rig.view(board.SymbolsView).rows}
     assert "historie" in states["EURUSD"]
     assert states["XAUUSD"] == ""
+
+
+@pytest.fixture
+def relay(make) -> Rig:
+    """One strategy leaves the DAX after the very bar after which another one wants gold."""
+    rig = make()
+    rig.api.account["balance"] = 10_000.0
+    rig.api.add("GER40", 24000.0, digits=1, contract=1.0, profit="EUR", spread=15)
+    rig.api.history("GER40", still(24000.0, 1.5))
+    first = trial(Wish(at="10:00", leave="10:15", hold="15:00", stop=60.0), name="dax", market="GRXEUR")
+    rig.study(first, trial(Wish(at="10:15", hold="15:00")))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=14), every=1)
+    assert rig.held() == ["GER40"]
+    return rig
+
+
+@pytest.mark.parametrize("lag", [0.0, 0.2, 1.5])
+def test_the_end_of_one_trade_does_not_cost_another_strategy_its_entry(relay, lag):
+    """The terminal shows only a moment later that a position is gone. Until then the books do not agree."""
+    relay.api.lag = lag
+    relay.until(T + timedelta(minutes=16), every=1)
+    assert relay.held() == ["XAUUSD"]
+    assert relay.alarms() == []
+
+
+def test_a_locked_database_does_not_make_the_desk_forget_what_the_strategies_have_said(relay, monkeypatch):
+    """They say it once for each bar, the wish to leave as well as the wish to enter."""
+    note, struck = Executor._set, []
+
+    def locked(self, name, **values):
+        if values.get("state") == "CLOSING" and not struck:
+            struck.append(name)
+            raise sqlite3.OperationalError("database is locked")
+        note(self, name, **values)
+
+    monkeypatch.setattr(Executor, "_set", locked)
+    relay.until(T + timedelta(minutes=16), every=1)
+    assert struck
+    assert relay.held() == ["XAUUSD"]
 
 
 # -- the ordinary ends of a trade ------------------------------------------------------------------

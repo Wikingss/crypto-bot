@@ -98,6 +98,8 @@ class _Day:
     tapes: dict[str, Tape]
     """Those that can be used. One of them is also unread while its beginning is still missing."""
     signals: Signals
+    heard: list[Opinion] = field(default_factory=list)
+    """What the strategies have said and nobody has dealt with yet. They say it once for each bar."""
     wishes: list[Opinion] = field(default_factory=list)
     """Signals that wait for their decision."""
     again: dict[str, datetime] = field(default_factory=dict)
@@ -221,8 +223,6 @@ class Trader:
         if mode is Mode.DRY_RUN and not isinstance(self._market, ReplayMarket):
             self._look_for_forgotten(self._market, magic)
         self._books, self._posted = _Books(mode, broker, book, executor), None
-        if self._day is not None:
-            self._day.wishes.clear()
         return self._books
 
     def _look_for_forgotten(self, market: Broker, magic: int) -> None:
@@ -390,7 +390,9 @@ class Trader:
         for market, tape in day.tapes.items():
             day.pulses.setdefault(market, Pulse()).look(quotes[market], self._clock.now(), tape.awake)
         executor, closed = books.executor, False
-        for opinion in day.signals.listen(entries, quotes, self._clock.now()):
+        day.heard.extend(day.signals.listen(entries, quotes, self._clock.now()))
+        while day.heard:
+            opinion = day.heard[0]
             entry = opinion.entry
             if opinion.error and entry.status != "SUSPENDED":
                 reason = f"blad programu, {opinion.market}: {opinion.error}"
@@ -403,6 +405,7 @@ class Trader:
                     closed = True
             if opinion.signal is not None:
                 day.wishes.append(opinion)
+            del day.heard[0]  # not before: if anything above fails, all of it is done again in a second
         if closed:
             executor.reconcile()
 

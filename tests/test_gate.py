@@ -207,19 +207,22 @@ def test_a_position_that_bets_on_the_same_thing_closes_the_gate():
     assert examine(desk(risk=state), s=signal(side=Side.SHORT)).ok
 
 
-def test_a_broker_that_does_not_answer_is_a_reason_and_not_a_crash():
-    class Silent(Calculator):
-        def loss(self, *_):
-            raise BrokerError("terminal nie odpowiada")
+class Silent(Calculator):
+    def loss(self, *_):
+        raise BrokerError("terminal nie odpowiada")
 
+
+def test_a_broker_that_does_not_answer_is_a_reason_and_not_a_crash():
     verdict = examine(broker=Silent(CENTS))
-    assert failed(verdict) == {"money"}
+    assert failed(verdict) == {"broker"}
     assert "terminal nie odpowiada" in str(verdict.checks)
+    assert verdict.worth_waiting
 
 
 def test_a_waiting_order_gets_another_chance_only_for_reasons_that_pass_by_themselves():
     assert examine(p=place(quote=replace(QUOTE, time=NOW - timedelta(seconds=11)))).worth_waiting
     assert examine(p=place(quote=replace(QUOTE, ask=3600.8))).worth_waiting
+    assert examine(d=desk(doubts=("pozycja nie jest jeszcze zamknieta",))).worth_waiting
     assert not examine(d=desk(killed="stop")).worth_waiting
     both = examine(d=desk(killed="stop"), p=place(quote=replace(QUOTE, ask=3600.8)))
     assert not both.worth_waiting

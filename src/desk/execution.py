@@ -47,6 +47,7 @@ _PAUSES = (2, 5, 10, 30, 60)
 _PAUSE_IN_DOUBT = 10
 #: Slippage, in points, that is accepted when a position has to go.
 _ANY_PRICE = 10_000
+#: How often a question is asked again whose answer may only be late, and the seconds in between.
 _LOOKS, _LOOK_PAUSE = 5, 0.5
 _EXITS = {"SL": ExitReason.STOP, "TP": ExitReason.TARGET}
 _ACTIVE = ("SENT", "UNKNOWN", "OPEN", "CLOSING")
@@ -173,7 +174,7 @@ class Executor:
             magic=self._magic,
         )
         self._busy(f"zlecenie {request.symbol}")
-        answer = self._ask(self._broker.check, request)
+        answer = self._check(signal, request)
         if answer.outcome is Outcome.FILLED:
             self._set(name, state="SENT")
             answer = self._ask(partial(self._send, signal), request)
@@ -189,6 +190,17 @@ class Executor:
         self._note("open", request, answer)
         if answer.outcome is not Outcome.REJECTED:
             self._look_for(name)
+
+    def _check(self, signal: Signal, request: OrderRequest) -> OrderResult:
+        """What the broker thinks of an order. Nothing leaves here, so silence is simply asked again."""
+        answer = self._ask(self._broker.check, request)
+        for _ in range(_LOOKS):
+            silent = answer.code < 0  # it was the terminal that did not answer, not the broker who refused
+            if not silent or self._clock.now() - signal.bar_close > SIGNAL_AGE:
+                break
+            self._clock.sleep(_LOOK_PAUSE)
+            answer = self._ask(self._broker.check, request)
+        return answer
 
     def _send(self, signal: Signal, request: OrderRequest) -> OrderResult:
         """The question before the order and the notes about it can take minutes, and prices move on."""

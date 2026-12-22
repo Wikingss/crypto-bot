@@ -31,7 +31,7 @@ MARGIN = 0.5
 #: Slippage accepted at an entry, as a share of the distance to the stop.
 SLIP = 0.1
 #: Conditions that may pass by themselves within the life of a signal.
-_PASSING = {"quote", "spread"}
+_PASSING = {"quote", "spread", "books", "broker"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,7 +225,7 @@ def _money(
         loss = broker.loss(name, side, volume, price, sl)
         margin = broker.margin(name, side, volume, price)
     except BrokerError as exc:
-        return [Check("money", False, f"kalkulator brokera nie odpowiada: {exc}")]
+        return [Check("broker", False, f"kalkulator brokera nie odpowiada: {exc}")]
     free = MARGIN * desk.account.margin_free
     return [
         Check(
