@@ -1444,6 +1444,15 @@ def test_everybody_can_see_what_the_desk_sees(rig):
     assert rig.clock.now() - rig.beat.time <= timedelta(seconds=5)
 
 
+def test_the_price_of_a_position_without_a_quote_is_unknown(rig):
+    """The price it was opened at says nothing about the price it can be closed at."""
+    rig.until(T + timedelta(minutes=5), every=1)
+    rig.api.broken["symbol_info_tick"] = -4
+    rig.wait(10)
+    [position] = rig.view(board.PositionsView).rows
+    assert (position.entry, position.price) == (3600.18, None)
+
+
 def test_a_clock_that_is_a_little_wrong_does_not_stop_the_desk_in_silence(rig):
     """All signals are refused then, because every price seems to be old."""
     rig.api.skew = -timedelta(seconds=15)

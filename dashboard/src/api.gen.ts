@@ -1865,9 +1865,9 @@ export interface components {
             tp: number | null;
             /**
              * Price
-             * @description Cena, po której pozycję można teraz zamknąć
+             * @description Cena, po której pozycję można teraz zamknąć; null, gdy nie ma notowania
              */
-            price: number;
+            price: number | null;
             /**
              * Profit
              * @description Bieżący wynik

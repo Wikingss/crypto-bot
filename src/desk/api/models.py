@@ -305,7 +305,9 @@ class Position(_Part):
     entry: float = Field(description="Cena otwarcia")
     sl: float | None = Field(description="Stop loss u brokera; null, gdy go nie ma")
     tp: float | None = Field(description="Cel zysku u brokera; null, gdy strategia go nie używa")
-    price: float = Field(description="Cena, po której pozycję można teraz zamknąć")
+    price: float | None = Field(
+        description="Cena, po której pozycję można teraz zamknąć; null, gdy nie ma notowania"
+    )
     profit: float = Field(description="Bieżący wynik")
     r: float = Field(description="Bieżący wynik w R; 1 R to kwota ryzykowana na tej transakcji")
     risk: float = Field(description="Strata, gdy zadziała stop")

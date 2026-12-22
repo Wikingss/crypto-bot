@@ -138,6 +138,12 @@ def test_positions_are_shown_with_missing_stops_as_missing(ctx: Context, client:
     assert row["hold_until"] == "2027-01-05T19:00:00Z"
 
 
+def test_a_price_that_the_trader_does_not_know_is_not_made_up(ctx: Context, client: TestClient):
+    board.post(ctx.db, board.PositionsView(rows=[POSITION.model_copy(update={"price": None})]), NOW)
+    (row,) = client.get("/api/positions").json()["table"]["rows"]
+    assert (row["entry"], row["price"]) == (3600.1, None)
+
+
 def test_orders_whose_fate_is_open_are_listed(ctx: Context, client: TestClient):
     intent(ctx.db)
     intent(ctx.db, NOW)

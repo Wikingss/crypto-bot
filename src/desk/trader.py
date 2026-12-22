@@ -718,7 +718,7 @@ class Trader:
                 entry=p.price_open,
                 sl=p.sl,
                 tp=p.tp,
-                price=quote.exit_price(h.side) if quote else p.price_open,
+                price=quote.exit_price(h.side) if quote else None,
                 profit=p.profit,
                 r=p.profit / h.risk if h.risk else 0.0,
                 risk=h.at_risk,

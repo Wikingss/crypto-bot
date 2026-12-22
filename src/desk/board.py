@@ -104,7 +104,8 @@ class PositionView(_View):
     entry: float
     sl: float
     tp: float
-    price: float
+    price: float | None
+    """At which it could be closed now; None without a quote."""
     profit: float
     r: float
     risk: float

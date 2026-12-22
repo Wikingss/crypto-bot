@@ -3574,9 +3574,16 @@
             "description": "Cel zysku u brokera; null, gdy strategia go nie używa"
           },
           "price": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Price",
-            "description": "Cena, po której pozycję można teraz zamknąć"
+            "description": "Cena, po której pozycję można teraz zamknąć; null, gdy nie ma notowania"
           },
           "profit": {
             "type": "number",
