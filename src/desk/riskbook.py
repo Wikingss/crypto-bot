@@ -11,7 +11,7 @@ import math
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from desk.board import RiskView
@@ -21,6 +21,10 @@ from desk.risk import Exposure, RiskLimits, RiskState, allowance
 from desk.store.db import Database, insert, iso, log, parse
 
 type _Ask = Callable[[str, Sequence[Any]], sqlite3.Row | None]
+
+#: The terminal shows a new balance and the end of the trade behind it one after the other. For so long
+#: nothing may change before money counts as paid in.
+_CALM = timedelta(minutes=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,7 +38,7 @@ class _Look:
     paid_in: float
     """The balance without the results of the desk's own trades."""
     certain: bool
-    """`paid_in` is not off by a trade that has just ended and is not in the books yet."""
+    """`paid_in` is not off by a trade that has just ended, and that the books or the balance lack yet."""
     flat: bool
     """Nothing is open, so `paid_in` does not lack costs that the broker has taken at an entry."""
 
@@ -72,6 +76,8 @@ class RiskBook:
         """Money on the account that the desk leaves alone, because it plays with `RiskLimits.capital`."""
         self._paid_in: float | None = None
         """As it was at the last look."""
+        self._since = datetime.min.replace(tzinfo=UTC)
+        """It has been like that from here on, and the books have agreed with the broker all the time."""
         self._written: datetime | None = None
         """Minute of the last write."""
 
@@ -87,16 +93,17 @@ class RiskBook:
     ) -> None:
         """Take in the account as it is now. Call often: the peak and the halts depend on it.
 
-        `settled` says that after the look before the books agreed with the broker. Money that no trade has
-        earned counts as paid in when both looks have seen it, and the limits then start from the larger
-        account. Until then it is no profit either. Money that is missing counts as lost.
+        `settled` says that the books agreed with the broker when they were last compared. Money that no
+        trade has earned counts as paid in after `_CALM`, and the limits then start from the larger account.
+        Until then it is no profit either. Money that is missing counts as lost.
         """
         if not all(math.isfinite(x) and x > 0 for x in (balance, equity)):
             raise ValueError(f"niepoprawne saldo rachunku: {balance}, kapital {equity}")
         [trades] = self._db.query("SELECT TOTAL(net) AS net FROM intents WHERE mode = ?", (self._mode.value,))
         paid_in = round(balance - trades["net"], 2)  # so that only money can make a difference
-        certain = settled and paid_in == self._paid_in
-        self._paid_in = paid_in
+        if not settled or paid_in != self._paid_in or now < self._since:
+            self._paid_in, self._since = paid_in, now
+        certain = now - self._since >= _CALM
         if (capital := self._limits.capital) is not None:
             account = f"{account}, {capital:.2f}"
         look = _Look(

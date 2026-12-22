@@ -53,7 +53,9 @@ async function calm({ page, server: { url }, clean }) {
   clean();
 }
 
-const settled = (page) => page.waitForFunction(() => !document.body.innerText.includes("Wczytuję"));
+/** Everything has arrived. An empty page is not ready either, only younger. */
+const settled = (page) =>
+  page.waitForFunction(() => /\S/.test(document.body.innerText) && !document.body.innerText.includes("Wczytuję"));
 const daily = (page) =>
   page.evaluate(() => {
     const section = document.querySelector("section:has(.plot)");

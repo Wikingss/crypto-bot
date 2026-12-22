@@ -98,8 +98,11 @@ Każdy musi być spełniony. Nazwy są takie jak w dzienniku i w panelu.
 | `same_bet` | nie ma już pozycji grającej na to samo |
 | `open_risk`, `daily_loss`, `drawdown` | limity z punktu 7, liczone tak, jakby zadziałały wszystkie stopy naraz |
 | `positions`, `trades_today` | limity liczby pozycji i transakcji |
-| `money` | strata przy stopie według kalkulatora brokera zgadza się z naszą co do 5% |
+| `broker` | kalkulator brokera odpowiada (pojawia się tylko, gdy milczy) |
+| `money` | strata przy stopie według tego kalkulatora zgadza się z naszą co do 5% |
 | `margin` | depozyt zajmuje najwyżej połowę wolnych środków |
+
+Gdy przeszkadza tylko coś, co może minąć samo w kilka sekund (`books`, `quote`, `spread`, `broker`), pytanie jest powtarzane, dopóki sygnał żyje. Każda inna odmowa jest ostateczna.
 
 ## 7. Ryzyko
 
@@ -118,7 +121,8 @@ Każdy musi być spełniony. Nazwy są takie jak w dzienniku i w panelu.
 - Na ten sam ruch (metale, indeksy, dolar, jen) otwarta jest najwyżej jedna pozycja w danym kierunku.
 - Limity są w ustawieniach, a górne granice w kodzie. Plik ustawień z większą wartością nie uruchomi programu.
 - Dzień, w którym strata doszła do limitu, jest skończony. Nie otworzy go z powrotem ani powrót kursu, ani restart, ani wpłata, ani zmiana rachunku, ani przestawiony zegar.
-- Wpłata nie jest zyskiem: o tyle samo rosną początek dnia i szczyt. Pieniądze, które znikły poza transakcjami, liczą się jako strata.
+- Wpłata nie jest zyskiem: o tyle samo rosną początek dnia i szczyt. Terminal pokazuje nowe saldo i koniec transakcji jedno po drugim, więc pieniądze, których nie tłumaczy żadna transakcja, są wpłatą dopiero po minucie, w której nic się nie zmieniło, a zapisy zgadzały się z brokerem. Do tego czasu program ich w ogóle nie liczy.
+- Pieniądze, które znikły poza transakcjami, liczą się jako strata.
 - Inny rachunek liczy limity od swojego kapitału. Trwająca blokada zostaje.
 
 ## 8. Kiedy system zamyka i blokuje

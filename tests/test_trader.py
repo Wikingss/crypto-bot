@@ -873,6 +873,59 @@ def test_a_lost_day_does_not_open_again_when_the_price_comes_back(make):
     assert {tuple(reasons(d)) for d in rig.decisions()[1:]} == {("day",)}
 
 
+@pytest.mark.parametrize("lag", [0.0, 0.05, 1.2, 5.0])
+@pytest.mark.parametrize("end", ["by the desk", "at the target"])
+def test_a_profit_is_no_payment(make, end, lag):
+    """The terminal knows the new balance a moment before it knows that the trade has ended. Counted as a
+    payment, every profit would raise the peak twice, until the desk stops for a loss that nobody has had."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00", leave="11:00", target=10.0)))
+    rig.demo()
+    rig.start()
+    rig.until(T)
+    rig.wait(5)
+    assert rig.held() == ["XAUUSD"]
+    rig.api.lag = lag
+    if end == "by the desk":
+        rig.api.price("XAUUSD", 3605.0)
+        rig.until(at("11:00"), every=30)
+    else:
+        rig.api.price("XAUUSD", 3612.0)
+    rig.wait(90)
+    [trade] = rig.trades()
+    assert trade["exit_reason"] == ("SIGNAL" if end == "by the desk" else "TARGET")
+    risk, account = rig.view(board.RiskView), rig.view(board.AccountView)
+    assert account.equity == pytest.approx(1000 + trade["net"])
+    assert trade["net"] > 1
+    assert (risk.day_start, risk.peak) == (1000.0, account.equity)
+    assert not [text for text in rig.said("info") if "przybylo" in text]
+
+
+@pytest.mark.parametrize("wish", [{"leave": "11:00"}, {"hold": "11:00"}, {"target": 10.0}])
+def test_a_profit_is_no_payment_as_long_as_the_books_are_in_doubt(make, wish):
+    """However long that takes: the calm minute counts only while books and broker agree."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00", **wish)))
+    rig.demo()
+    rig.start()
+    rig.until(at("10:30"))
+    if "target" in wish:  # reached at the broker, while the terminal does not say what is open
+        rig.api.broken["positions_get"] = -1
+        rig.api.price("XAUUSD", 3612.0)
+        rig.until(at("11:03"))
+        rig.api.broken.clear()
+    else:  # closed by the desk, and shown as open for minutes
+        rig.api.price("XAUUSD", 3605.0)
+        rig.api.lag = 200.0
+        rig.until(at("11:03"))
+    assert not [text for text in rig.said("info") if "przybylo" in text]
+    rig.wait(180)
+    [trade] = rig.trades()
+    assert trade["state"] == "CLOSED"
+    risk = rig.view(board.RiskView)
+    assert (risk.day_start, risk.peak) == (1000.0, rig.view(board.AccountView).equity)
+
+
 def test_a_deposit_is_not_there_to_be_lost_on_the_same_day(make):
     rig = make()
     rig.study(trial(Wish(at=OFTEN)))

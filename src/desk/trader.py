@@ -181,10 +181,8 @@ class Trader:
         if not self._market.terminal().connected:
             return "terminal nie ma polaczenia z serwerem brokera"
         # the risk book has to know the account before anything can halt it
-        self._read(books, settled=self._settled)
-        self._settled = False
-        books.executor.reconcile()
-        self._settled = not books.executor.doubts
+        self._read(books)
+        self._compare(books)
         leaving = books.mode is not self._mode()
         self._close_what_must_go(books, leaving=leaving)
         entries = registry.entries(self._db)
@@ -203,6 +201,12 @@ class Trader:
         if not self._reached:
             self._market.connect()
             self._reached, self._used, self._mute = True, True, None
+
+    def _compare(self, books: _Books) -> None:
+        """Lay the books beside what the broker has."""
+        self._settled = False  # and it stays so if the broker does not answer
+        books.executor.reconcile()
+        self._settled = not books.executor.doubts
 
     # -- the two sides ---------------------------------------------------------------------------
 
@@ -367,7 +371,7 @@ class Trader:
                 executor.close(holding, reason)
                 closed = True
         if closed:
-            executor.reconcile()
+            self._compare(books)
 
     def _due(self, holding: Holding, now: datetime) -> ExitReason | None:
         """Is it time to leave, by the strategy's plan, before a release or because the day ends?"""
@@ -407,7 +411,7 @@ class Trader:
                 day.wishes.append(opinion)
             del day.heard[0]  # not before: if anything above fails, all of it is done again in a second
         if closed:
-            executor.reconcile()
+            self._compare(books)
 
     def _decide(self, books: _Books, day: _Day, entries: Sequence[Entry]) -> None:
         """Put the wishes before the gate one by one, so that each sees what the one before has opened."""
@@ -496,13 +500,18 @@ class Trader:
 
     # -- looking ---------------------------------------------------------------------------------
 
-    def _read(self, books: _Books, *, settled: bool = False) -> gate.Desk:
+    def _read(self, books: _Books) -> gate.Desk:
         """The account as it is now, for the risk manager and for the gate."""
         terminal, account, now = self._market.terminal(), books.broker.account(), self._clock.now()
         exposures, name = books.executor.exposures(), f"{account.login}@{account.server}"
         try:
             books.book.update(
-                account.balance, account.equity, now, account=name, exposures=exposures, settled=settled
+                account.balance,
+                account.equity,
+                now,
+                account=name,
+                exposures=exposures,
+                settled=self._settled,
             )
         except ValueError as exc:
             raise BrokerError(str(exc)) from exc

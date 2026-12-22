@@ -37,8 +37,8 @@ def open_risk(risk=2.5) -> Exposure:
 
 
 def settled(b: RiskBook, balance: float, now=NOW, **more) -> None:
-    """Two looks one second apart, as the trader takes them while its books agree with the broker."""
-    for second in range(2):
+    """A minute in which nothing changes, while the books of the trader agree with the broker."""
+    for second in (0, 60):
         b.update(balance, balance, now + timedelta(seconds=second), settled=True, **more)
 
 
@@ -269,7 +269,9 @@ def test_money_that_nobody_has_explained_yet_is_not_there_to_be_risked(db):
     b.update(1500.0, 1490.0, NOW + timedelta(minutes=1), settled=True)
     state = b.state(())
     assert (state.balance, state.equity, state.day_start) == (1000.0, 990.0, 1000.0)
-    b.update(1500.0, 1490.0, NOW + timedelta(minutes=1, seconds=1), settled=True)
+    b.update(1500.0, 1490.0, NOW + timedelta(minutes=1, seconds=59), settled=True)
+    assert b.state(()).balance == 1000.0
+    b.update(1500.0, 1490.0, NOW + timedelta(minutes=2), settled=True)
     state = b.state(())
     assert (state.balance, state.equity, state.day_start) == (1500.0, 1490.0, 1500.0)
     [row] = db.query("SELECT balance, equity FROM equity ORDER BY ts DESC LIMIT 1")
@@ -325,6 +327,32 @@ def test_the_result_of_a_trade_is_not_taken_for_a_payment(db):
     state = b.state(())
     assert (state.day_start, state.peak) == (1000.0, 1005.0)
     assert said(db) == []
+
+
+@pytest.mark.parametrize("first", ["the balance", "the trade"])
+def test_a_trade_and_its_money_that_come_apart_are_no_payment(db, first):
+    """The terminal shows the balance and the end of a trade one after the other, in either order."""
+    b = book(db)
+    settled(b, 1000.0)
+    if first == "the trade":
+        ended(db, 5.0)
+    shown = 1005.0 if first == "the balance" else 1000.0
+    for second in range(120, 175):
+        b.update(shown, shown, NOW + timedelta(seconds=second), settled=True)
+    if first == "the balance":
+        ended(db, 5.0)
+    settled(b, 1005.0, NOW + timedelta(minutes=3))
+    state = b.state(())
+    assert (state.equity, state.day_start, state.peak) == (1005.0, 1000.0, 1005.0)
+    assert said(db) == []
+
+
+def test_a_clock_that_was_set_back_does_not_hold_up_a_payment(db):
+    b = book(db)
+    settled(b, 1000.0)
+    b.update(1500.0, 1500.0, NOW + timedelta(minutes=2), settled=True)
+    settled(b, 1500.0, NOW + timedelta(minutes=2) - timedelta(hours=1))
+    assert b.state(()).day_start == 1500.0
 
 
 def test_costs_that_are_taken_at_the_entry_are_no_payment_later(db):
