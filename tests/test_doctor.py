@@ -717,7 +717,7 @@ def test_a_broker_without_a_commission_may_have_it_in_the_spread(desk):
     publish(desk, "EXPERIMENT", markets=["EURUSD"])
     measured(desk, paid={"EURUSD": [0.1] * 24})
     detail = desk.checks()["spreads"].detail
-    assert detail == "zwykly spread, a w nawiasie ten z badania: EURUSD (EURUSD) 8e-05 (7.56e-05)"
+    assert detail == "zwykly spread, a w nawiasie ten z badania: EURUSD (EURUSD) 0.00008 (0.0000756)"
 
 
 def test_without_a_measurement_of_the_study_there_is_nothing_to_compare(desk):

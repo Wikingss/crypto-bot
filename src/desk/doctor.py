@@ -545,9 +545,9 @@ class _Exam:
                 continue
             paid = np.array(known.spreads[market]) + MARKETS[market].commission_bp
             ours, studied = _spreads(bars, paid, since)
-            usual.append(f"{self._name(market)} {ours:.3g} ({studied:.3g})")
+            usual.append(f"{self._name(market)} {_plain(ours)} ({_plain(studied)})")
             if ours > _DEAR * studied:
-                dear.append(f"{self._name(market)} {ours:.3g} zamiast {studied:.3g}")
+                dear.append(f"{self._name(market)} {_plain(ours)} zamiast {_plain(studied)}")
         if dear:
             return (
                 f"uwaga: spread jest zwykle ponad dwa razy wiekszy niz w badaniu: {', '.join(dear)};"
@@ -671,6 +671,11 @@ def _spreads(bars: Bars, paid: Floats, since: int) -> tuple[float, float]:
     last = bars.close_time > since
     hour = (bars.ny_minute[last] - bars.minutes) // 60 % 24  # of its beginning, as the study counts
     return float(np.median(bars.spread[last])), float(np.median(paid[hour] / 1e4 * bars.c[last]))
+
+
+def _plain(price: float) -> str:
+    """Three digits, also of a currency pair, whose spread would get an exponent otherwise."""
+    return np.format_float_positional(price, 3, unique=False, fractional=False, trim="-")
 
 
 def _told(shares: dict[str, float], monthly: float) -> str:
