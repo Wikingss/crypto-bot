@@ -133,13 +133,7 @@ def run(
 def _run_market(job: tuple[BarStore, str, list[tuple[str, Unit]], Period]) -> _Market:
     store, symbol, units, period = job
     market, days = MARKETS[symbol], period.days()
-    warm_up = max(u.strategy.history_days for _, u in units)
-    first, after = _usable(symbol, period.start - timedelta(days=warm_up), period.end + timedelta(days=1))
-    m1 = store.load(market.feed, symbol, *(datetime.combine(d, time(), UTC) for d in (first, after)))
-    if m1.is_empty():
-        raise FileNotFoundError(
-            f"brak danych {symbol} ({market.feed}) w okresie {period.start} - {period.end}"
-        )
+    m1 = prices(store, symbol, period, warm_up=max(u.strategy.history_days for _, u in units))
     minutes, quiet = Minutes.of(m1), windows(official())
     bars = {n: resample(m1, symbol, n) for n in {u.strategy.minutes for _, u in units}}
     del m1
@@ -161,6 +155,16 @@ def _run_market(job: tuple[BarStore, str, list[tuple[str, Unit]], Period]) -> _M
                 count[trial] = by_day(np.ones(len(trades)), trades.day, days)
                 frames.append(_frame(trial, trades))
     return _Market(symbol, np.isin(days, seen).astype(np.float64), daily, number, count, frames)
+
+
+def prices(store: BarStore, symbol: str, period: Period, *, warm_up: int) -> pl.DataFrame:
+    """Minute bars of the period and of so many days before it."""
+    feed = MARKETS[symbol].feed
+    days = _usable(symbol, period.start - timedelta(days=warm_up), period.end + timedelta(days=1))
+    m1 = store.load(feed, symbol, *(datetime.combine(d, time(), UTC) for d in days))
+    if m1.is_empty():
+        raise FileNotFoundError(f"brak danych {symbol} ({feed}) w okresie {period.start} - {period.end}")
+    return m1
 
 
 def _usable(symbol: str, first: date, after: date) -> tuple[date, date]:

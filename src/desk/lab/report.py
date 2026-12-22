@@ -169,7 +169,7 @@ def load(path: Path) -> LabReport | None:
     return LabReport.model_validate_json(path.read_text("utf-8")) if path.exists() else None
 
 
-def save(report: LabReport, path: Path) -> None:
+def save(report: BaseModel, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_suffix(".partial")
     partial.write_text(report.model_dump_json(indent=1) + "\n", encoding="utf-8")

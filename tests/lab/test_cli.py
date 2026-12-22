@@ -9,8 +9,8 @@ import pytest
 
 from desk.context import open_context
 from desk.data.schema import BAR_SCHEMA
-from desk.lab import cli, report, study
-from desk.lab.study import Period
+from desk.lab import cli, report, stops, study
+from desk.lab.study import Period, Study
 from desk.lab.universe import trials
 from desk.markets import MARKETS
 from tests.quant.market import random_market
@@ -41,6 +41,13 @@ def published(ctx) -> report.LabReport:
     found = report.load(ctx.settings.home / "research" / "results.json")
     assert found is not None
     return found
+
+
+def admit(ctx, name: str) -> None:
+    """The published study as if it had let this strategy trade."""
+    found = published(ctx)
+    changed = [t.model_copy(update={"verdict": "EXPERIMENT"}) if t.id == name else t for t in found.trials]
+    report.save(found.model_copy(update={"trials": changed}), ctx.settings.home / "research" / "results.json")
 
 
 def test_research_publishes_every_trial_and_approves_nothing(ctx):
@@ -130,6 +137,58 @@ def test_another_list_of_trials_needs_a_new_research_run(ctx):
     shorter = replace(small(), tested=small().tested[:-1])
     with pytest.raises(cli.LabError, match="lista"):
         cli.holdout(ctx, shorter, reason="koniec badania", workers=1)
+
+
+def test_the_command_measures_what_the_study_has_stored(ctx, monkeypatch):
+    cli.research(ctx, small(), workers=1)
+    cli.holdout(ctx, small(), reason="koniec badania", workers=1)
+    admit(ctx, "noise-be9c-gold")
+    before = published(ctx)
+    monkeypatch.setattr(cli, "run", lambda *_, **__: pytest.fail("the study is not run again"))
+    path = ctx.settings.home / "research" / "stops.json"
+    assert cli.main(["stops"], ctx) == 0
+    first = path.read_bytes()
+    [found] = json.loads(first)["signals"]
+    assert (found["trial"], found["symbol"], set(found["stops"])) == ("noise-be9c-gold", "XAUUSD", {0.4})
+    path.unlink()
+    assert cli.main(["stops"], ctx) == 0
+    assert path.read_bytes() == first
+    assert published(ctx) == before
+    assert ctx.db.one("SELECT count(*) AS n FROM holdout_access")["n"] == 1
+    assert ctx.db.one("SELECT count(*) AS n FROM lab_runs")["n"] == 2
+
+
+def test_a_new_study_brings_its_own_stops(ctx):
+    """Nobody has to remember the command, and the doctor never judges by the study before."""
+    path = ctx.settings.home / "research" / "stops.json"
+    cli.research(ctx, small(), workers=1)
+    assert not path.exists()
+    cli.holdout(ctx, small(), reason="koniec badania", workers=1)
+    assert stops.load(path, published(ctx)) is not None
+
+
+def test_stops_of_another_study_are_not_published(ctx, monkeypatch, capsys):
+    path = ctx.settings.home / "research" / "stops.json"
+
+    def refused() -> str:
+        assert cli.main(["stops"], ctx) == 1
+        assert not path.exists()
+        return capsys.readouterr().err
+
+    assert "desk lab holdout" in refused()  # there is no study at all
+    cli.research(ctx, small(), workers=1)
+    assert "desk lab holdout" in refused()  # the sealed period is still closed
+    cli.holdout(ctx, small(), reason="koniec badania", workers=1)
+    path.unlink()
+    admit(ctx, "noise-be9c-gold")
+    folder = ctx.settings.data_dir / "lab" / "holdout"
+    stored = Study.load(folder)
+    fewer = stored.trades.filter(pl.col("exit_time") != stored.trades["exit_time"].max())
+    Study(stored.ids, stored.days, stored.daily, stored.count, stored.per_trade, fewer).save(folder)
+    assert "innego badania" in refused()
+    stored.save(folder)
+    monkeypatch.setattr(cli, "code_fingerprint", lambda: "inny")
+    assert "innego badania" in refused()
 
 
 def test_the_command_line_asks_for_a_reason(ctx, capsys):

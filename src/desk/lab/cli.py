@@ -16,7 +16,7 @@ import numpy as np
 from desk import registry
 from desk.context import Context
 from desk.data.histdata import SpreadProfile, import_minute_archives, import_tick_archives
-from desk.lab import report
+from desk.lab import report, stops
 from desk.lab.evaluate import evaluate, side_checks
 from desk.lab.report import Opening
 from desk.lab.study import HOLDOUT, RESEARCH, Period, Study, run
@@ -73,6 +73,7 @@ def main(argv: Sequence[str], ctx: Context) -> int:
     sealed.add_argument("--reason", required=True, help="po co otwierasz te dane")
     for command in (load, study, sealed):
         command.add_argument("--workers", type=int, default=2, help="ile procesow naraz")
+    commands.add_parser("stops", help="policz stopy zapisanych transakcji, z nich doctor ocenia brokera")
     args = parser.parse_args(argv)
     plan = Plan(trials(), checks())
     try:
@@ -80,6 +81,8 @@ def main(argv: Sequence[str], ctx: Context) -> int:
             import_archives(ctx, args.folder, workers=args.workers)
         elif args.command == "research":
             research(ctx, plan, workers=args.workers, progress=print)
+        elif args.command == "stops":
+            publish_stops(ctx)
         else:
             plan = replace(plan, holdout=_sealed(ctx, plan))
             holdout(ctx, plan, reason=args.reason, workers=args.workers, progress=print)
@@ -137,6 +140,23 @@ def holdout(
     results = run(ctx.store, (*plan.tested, *plan.aside), plan.holdout, workers=workers, progress=progress)
     results.save(_folder(ctx) / "holdout")
     _publish(ctx, plan, Study.load(_folder(ctx) / "research"), results, openings=openings)
+    publish_stops(ctx)
+
+
+def publish_stops(ctx: Context) -> None:
+    """Measure how far away the stops of the admitted strategies stood in the sealed period.
+
+    Its trades were stored when it was opened. Nothing is run or chosen again, so this is no opening.
+    """
+    study, folder = report.load(_published(ctx)), _folder(ctx) / "holdout"
+    if study is None or not study.openings or not folder.exists():
+        raise LabError("nie ma zapisanych transakcji z danych odlozonych na koniec: desk lab holdout")
+    sealed = Study.load(folder)
+    count = dict(sealed.trades.group_by("trial").len().iter_rows())
+    same = all(t.holdout and t.holdout.trades == count.get(t.id, 0) for t in study.trials)
+    if study.code != code_fingerprint() or not same:
+        raise LabError("zapisane transakcje sa z innego badania niz opublikowane, powtorz: desk lab holdout")
+    report.save(stops.measure(ctx.store, study, sealed), _published(ctx).with_name("stops.json"))
 
 
 def import_archives(ctx: Context, folder: Path, *, workers: int = 2) -> None:
