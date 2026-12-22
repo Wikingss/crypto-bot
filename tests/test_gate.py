@@ -101,6 +101,19 @@ def test_a_short_sells_at_the_bid_with_its_stop_above_and_its_target_below():
     assert (verdict.price, verdict.sl, verdict.tp) == (3600.0, 3610.0, 3580.0)
 
 
+def test_a_spread_that_is_nothing_against_the_stop_is_never_refused():
+    """Some brokers note the smallest spread of a minute, and on a raw account that is often zero."""
+    assert examine(p=place(usual_spread=0.0, quote=replace(QUOTE, ask=3600.2))).ok
+    assert "spread" in failed(examine(p=place(usual_spread=0.0, quote=replace(QUOTE, ask=3600.21))))
+
+
+def test_two_windows_with_one_reason_are_named_once():
+    window = Window(NOW, NOW, NOW + timedelta(minutes=5), "CPI")
+    [check] = [c for c in examine(p=place(windows=(window, window))).checks if c.name == "release"]
+    assert not check.ok
+    assert check.detail.count("CPI") == 1
+
+
 ACCOUNT, TERMINAL, QUOTE = desk().account, desk().terminal, place().quote
 
 

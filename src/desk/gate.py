@@ -20,8 +20,10 @@ from desk.risk import RiskLimits, RiskState, assess
 #: A signal lives this long. Later the price has moved on and the lab knows nothing about the result.
 SIGNAL_AGE = timedelta(seconds=60)
 QUOTE_AGE = timedelta(seconds=10)
-#: Spread allowed at an entry, in multiples of the usual one at this hour.
+#: Spread allowed at an entry, in multiples of the usual one at this hour ...
 SPREAD = 3.0
+#: ... or as a share of the distance to the stop, where it costs next to nothing.
+CHEAP = 0.02
 #: Largest disagreement between the published contract terms and the broker's calculator.
 MONEY = 0.05
 #: Share of the free margin that one position may block.
@@ -143,9 +145,10 @@ def examine(
 def _market(desk: Desk, place: Place, signal: Signal, entry: Entry) -> list[Check]:
     now, spec, quote = desk.now, place.spec, place.quote
     age, last = quote.age(now), min(place.closes, signal.hold_until)
-    limit = SPREAD * place.usual_spread if place.usual_spread is not None else None
+    usual = place.usual_spread
+    limit = None if usual is None else max(SPREAD * usual, CHEAP * signal.stop_distance)
     nearest = spec.stops_level_points * spec.point + quote.spread
-    quiet = [w.reason for w in place.windows if w.start <= now < w.stop]
+    quiet = dict.fromkeys(w.reason for w in place.windows if w.start <= now < w.stop)
     return [
         _strategy(desk, entry),
         Check(
@@ -160,7 +163,7 @@ def _market(desk: Desk, place: Place, signal: Signal, entry: Entry) -> list[Chec
         ),
         Check(
             "spread",
-            limit is not None and quote.spread <= limit,
+            limit is not None and quote.spread <= limit * (1 + 1e-9),
             f"spread {quote.spread:g}, dozwolony {limit:g}"
             if limit is not None
             else "nieznany zwykly spread o tej godzinie",

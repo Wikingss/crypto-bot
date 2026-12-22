@@ -1,0 +1,111 @@
+"""What the desk remembers of one market: its minutes, its usual spread and when its day ends."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+import polars as pl
+
+from desk.broker.base import Market
+from desk.clock import NEW_YORK, flat_deadline, is_session, short_days
+from desk.data.schema import BAR_SCHEMA
+from desk.quant.bars import Bars, resample
+
+#: Read again with every look, because the last minute was not over the time before.
+_OVERLAP = timedelta(minutes=5)
+#: A history may begin this much later than asked for: a weekend, or a holiday next to one.
+_EDGE = timedelta(days=4)
+
+SPREAD_SPAN, SPREAD_NOW = timedelta(days=28), timedelta(minutes=15)
+FEWEST_SPREAD_MINUTES = 300
+
+#: Days from which the hour of the close is learned, and the fewest that say anything.
+_DAYS, _FEWEST_DAYS = 10, 5
+#: Positions are closed this long before the market itself closes.
+_MARGIN = timedelta(minutes=5)
+#: The hours of a market follow the clock of one of these cities.
+_CITIES = (NEW_YORK, ZoneInfo("Europe/Berlin"))
+
+
+class Tape:
+    """Minutes of one symbol from the broker, always up to the last `refresh`."""
+
+    def __init__(self, broker: Market, symbol: str, market: str, *, days: int) -> None:
+        """`market` is the lab's name; `days` is the longest memory of a strategy in this market."""
+        self.symbol, self.market = symbol, market
+        self._broker, self._days = broker, timedelta(days=days)
+        self.minutes = pl.DataFrame(schema=BAR_SCHEMA)
+        """The last one may still be running."""
+        self._bars: dict[int, Bars] = {}
+        self._closes: dict[date, datetime] = {}
+
+    def refresh(self, now: datetime) -> None:
+        known = self.minutes
+        start = known["t"][-1] - _OVERLAP if known.height else now - self._days
+        fresh = self._broker.minutes(self.symbol, start, now + timedelta(minutes=1))
+        kept = known.filter(pl.col("t") < start, pl.col("t") >= now - self._days - timedelta(days=1))
+        self.minutes = pl.concat([kept, fresh], rechunk=True)
+        self._bars.clear()
+        self._closes.clear()
+
+    def bars(self, minutes: int, now: datetime) -> Bars:
+        """Finished signal bars, exactly as the lab makes them."""
+        if minutes not in self._bars:
+            self._bars[minutes] = resample(self.minutes, self.market, minutes, now=now)
+        return self._bars[minutes]
+
+    def covers(self, days: int, now: datetime) -> bool:
+        """Is there enough history for a strategy that looks back so many calendar days?"""
+        return self.minutes.height > 0 and self.minutes["t"][0] <= now - timedelta(days=days) + _EDGE
+
+    def usual_spread(self, now: datetime) -> float | None:
+        """Median of the same New York hour in the last four weeks."""
+        hour = pl.col("t").dt.convert_time_zone(NEW_YORK.key).dt.hour()
+        past = self.minutes.filter(
+            pl.col("t") >= now - SPREAD_SPAN,
+            pl.col("t") < now - SPREAD_NOW,
+            hour == now.astimezone(NEW_YORK).hour,
+        )["sp"]
+        median = past.median() if len(past) >= FEWEST_SPREAD_MINUTES else None
+        return float(median) if isinstance(median, float) else None
+
+    def closes(self, day: date) -> datetime:
+        """When the positions of that trading day have to be gone.
+
+        That is the desk's own deadline, or shortly before the market ends its day. Nobody publishes
+        these hours, so they are read from the last ordinary days. A market can follow the clock of
+        another city, and for a few weeks a year the distance between the clocks is different: the
+        earlier answer counts.
+        """
+        if day not in self._closes:
+            ends = self._ends(day)
+            found = [flat_deadline(day)]
+            if len(ends) >= _FEWEST_DAYS:
+                for city in _CITIES:
+                    clocks = sorted(_since_midnight(end, of, city) for of, end in ends)
+                    # the second earliest: a day torn by an outage is no example
+                    end = datetime.combine(day, time()) + clocks[1]
+                    found.append((end.replace(tzinfo=city) - _MARGIN).astimezone(UTC))
+            self._closes[day] = min(found)
+        return self._closes[day]
+
+    def _ends(self, day: date) -> list[tuple[date, datetime]]:
+        """The end of each of the last ordinary days before `day`."""
+        here = pl.col("t").dt.convert_time_zone(NEW_YORK.key).dt.replace_time_zone(None)
+        of = here.dt.offset_by("7h").dt.date()  # the trading day begins at 17:00
+        last = (
+            self.minutes.filter(of < day, of >= day - timedelta(days=3 * _DAYS))
+            .group_by(of.alias("day"))
+            .agg(pl.col("t").max())
+            .sort("day")
+        )
+        return [
+            (d, t + timedelta(minutes=1))
+            for d, t in last.iter_rows()
+            if is_session(d) and d not in short_days(d.year)
+        ][-_DAYS:]
+
+
+def _since_midnight(moment: datetime, day: date, city: ZoneInfo) -> timedelta:
+    return moment.astimezone(city).replace(tzinfo=None) - datetime.combine(day, time())
