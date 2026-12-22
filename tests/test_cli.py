@@ -27,13 +27,14 @@ import pytest
 from desk import board, cli, context, doctor, registry, supervisor, switches, tryout
 from desk.clock import Clock
 from desk.config import BrokerSettings, load
+from desk.data.barstore import BROKER
 from desk.domain import Check, Mode
 from desk.lab.universe import trials
 from desk.recordings import Recording
 from desk.store.db import Database, iso
 from desk.supervisor import exclusive
 from tests.broker.fake_mt5 import FakeMt5, ManualClock
-from tests.factories import equity, intent
+from tests.factories import decision, equity, intent, work
 from tests.supervisor_doubles import ALERTS, FakeClock, until
 
 NOW = datetime(2027, 1, 5, 15, 0, tzinfo=UTC)  # Tuesday, 10:00 in New York
@@ -936,15 +937,18 @@ def test_everything_after_lab_belongs_to_the_lab(desk, home, monkeypatch, words,
     assert got == [words[1:] if passed is None else passed, home / "var"]
 
 
-@pytest.fixture
-def replayed(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
-    """A trader that has a recording of the year 2026 and wins 2.50 on the first day of a replay."""
+def play(monkeypatch: pytest.MonkeyPatch, feed: str = "") -> list[Any]:
+    """A trader that has a recording of the year 2026 and wins 2.50 on the first day of a replay.
+
+    Its strategy has said something half an hour before.
+    """
     calls: list[Any] = []
 
     def prepare(ctx: Any, *, start: date, days: int) -> Recording:
         if start.year != 2026:
             raise ValueError("nie ma czego odtwarzac")
-        return Recording("", tuple(start + timedelta(days=i) for i in range(days)), ("XAUUSD",), ("Uwaga.",))
+        sessions = tuple(start + timedelta(days=i) for i in range(days))
+        return Recording(feed, sessions, ("XAUUSD",), ("Uwaga.",))
 
     def replay(ctx: Any, recording: Recording, *, speed: float) -> None:
         start, days = recording.sessions[0], len(recording.sessions)
@@ -952,6 +956,7 @@ def replayed(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         moment = datetime.combine(start, NOW.time(), UTC)
         equity(ctx.db, moment - timedelta(days=3), 1000)
         equity(ctx.db, moment, 1000)
+        decision(ctx.db, moment - timedelta(minutes=30), strategy="noise-1")
         intent(ctx.db, moment, net=2.5)
         if days == 1:
             signal.raise_signal(signal.SIGINT)
@@ -960,6 +965,11 @@ def replayed(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
     module(monkeypatch, "desk.trader", prepare=prepare, replay=replay)
     return calls
+
+
+@pytest.fixture
+def replayed(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    return play(monkeypatch)
 
 
 def test_a_replay_has_a_directory_of_its_own_and_ends_with_its_result(desk, home, replayed):
@@ -973,7 +983,40 @@ def test_a_replay_has_a_directory_of_its_own_and_ends_with_its_result(desk, home
     assert f'desk --state "{folder}" serve --port 8001' in before  # while the live panel has its own port
     assert "Wynik dnia: +2.50" in result
     assert f'desk --state "{folder}" report --day' in result
+    assert "ygnal" not in result  # the journal of the desk comes from other prices
     assert not (home / "var" / "desk.db").exists()
+
+
+@pytest.mark.parametrize("days", ["1", "3"])
+def test_a_replay_of_the_brokers_prices_is_laid_beside_the_journal_of_the_desk(desk, db, monkeypatch, days):
+    """One day is interrupted. What the desk has heard after the last moment played is left out."""
+    play(monkeypatch, BROKER)
+    heard = datetime(2026, 6, 1, 14, 30, tzinfo=UTC)
+    work(db, heard - timedelta(hours=1), heard + timedelta(hours=1))
+    decision(db, heard, strategy="noise-1")
+    decision(db, heard + timedelta(minutes=31), strategy="noise-1")
+    answer = desk("replay", "--start", "2026-06-01", "--days", days)
+    assert answer.code == 0
+    _, result = answer.out.split("Wynik dnia: +2.50")
+    assert "Sygnaly zgodne z dziennikiem pracujacego systemu: wspolnych 1." in result
+    assert "z dziennika:" not in result
+
+
+def test_a_replay_says_when_there_is_no_journal_of_the_desk_to_compare_with(desk, home, monkeypatch):
+    play(monkeypatch, BROKER)
+    answer = desk("replay", "--start", "2026-06-01")
+    assert answer.code == 0
+    assert "nie ma z czym porownac" in answer.out
+    assert not (home / "var" / "desk.db").exists()
+
+
+def test_a_replay_tells_a_journal_that_cannot_be_read_from_none(desk, damaged, monkeypatch):
+    play(monkeypatch, BROKER)
+    answer = desk("replay", "--start", "2026-06-01")
+    assert answer.code == 1
+    assert "Wynik dnia: +2.50" in answer.out
+    assert "nie da sie porownac" in answer.err
+    assert f"katalogu {damaged} nie dziala" in answer.err
 
 
 def test_an_interrupted_replay_shows_what_has_been_played(desk, replayed):

@@ -15,6 +15,7 @@ from desk import board, calendar_feed, performance, registry, riskbook, switches
 from desk.broker import paper
 from desk.broker.base import BrokerError
 from desk.broker.mt5 import Mt5Broker
+from desk.comparison import compare
 from desk.config import BrokerSettings, Secrets, Settings
 from desk.context import Context
 from desk.data.barstore import BROKER, BarStore
@@ -23,6 +24,7 @@ from desk.domain import Mode
 from desk.execution import Executor
 from desk.lab.simulate import FillModel, Minutes, simulate
 from desk.markets import MARKETS
+from desk.performance import opening
 from desk.quant.bars import from_micros, resample
 from desk.releases import FLAT_BEFORE, Release, avoid, official, windows
 from desk.risk import RiskLimits
@@ -31,7 +33,7 @@ from desk.store.db import Database, iso, parse
 from desk.trader import Trader
 from tests import wishes
 from tests.broker.fake_mt5 import FakeMt5, ManualClock
-from tests.factories import intent
+from tests.factories import equity, intent
 from tests.quant.market import random_market
 from tests.wishes import Coin, Wish, published, trial
 
@@ -2578,7 +2580,7 @@ def test_a_replay_can_be_told_from_real_trading_and_leaves_nothing_open(recorded
         trader.prepare(recorded, start=date(2026, 10, 13), days=1)
 
 
-def test_the_server_can_replay_the_prices_of_its_own_broker(recorded, monkeypatch):
+def test_the_server_can_replay_the_prices_of_its_own_broker(recorded, monkeypatch, tmp_path):
     """It has no files of the lab, or old ones, and its owner may have had to spell a name of the broker."""
     wish = trial(Wish(hold="17:00"))
     monkeypatch.setattr(registry, "trials", lambda: (wish,))
@@ -2595,6 +2597,13 @@ def test_the_server_can_replay_the_prices_of_its_own_broker(recorded, monkeypatc
     assert min(fills) > prices["ah"].max()
     [*_, first] = recorded.db.events(kind="system")
     assert "notowania brokera" in first.payload["message"]
+    # its journal can be laid beside that of the desk, here one that has heard nothing in this time
+    begin = opening(recording.sessions[0])
+    with Database(tmp_path / "deaf.db") as deaf:
+        equity(deaf, begin, 1000)
+        found = compare(recorded.db.path, deaf.path, begin, begin + timedelta(days=1))
+    assert len(found.alone) == len(recorded.db.events(kind="gate"))
+    assert {(s.market, s.strategy, s.side) for s in found.alone} == {("XAUUSD", wish.id, 1)}
 
 
 @pytest.mark.parametrize(("now", "over"), [("2026-10-12T20:59", 0), ("2026-10-13T20:59", 1)])

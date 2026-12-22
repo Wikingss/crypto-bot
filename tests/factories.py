@@ -60,3 +60,20 @@ def equity(db: Database, moment: datetime, value: float, *, mode: str = "DRY_RUN
             "equity",
             {"mode": mode, "ts": iso(moment), "balance": value, "equity": value, "open_risk": 0.0},
         )
+
+
+def work(db: Database, first: datetime, last: datetime) -> None:
+    """The desk notes its account in every minute from the first to the one before the last."""
+    with db.write() as con:
+        while first < last:
+            row = {"mode": "DRY_RUN", "ts": iso(first), "balance": 1000.0, "equity": 1000.0, "open_risk": 0.0}
+            insert(con, "equity", row)
+            first += timedelta(minutes=1)
+
+
+def decision(
+    db: Database, moment: datetime, *, strategy: str, market: str = "XAUUSD", side: int = 1, ok: bool = True
+) -> None:
+    """The gate has examined the signal of a bar that ended at this moment."""
+    signal = {"strategy": strategy, "market": market, "side": side, "signal_time": iso(moment)}
+    db.log("bramka", "gate", {**signal, "ok": ok, "checks": []}, now=moment + timedelta(seconds=2))

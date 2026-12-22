@@ -500,6 +500,7 @@ def _lab(args: argparse.Namespace) -> int:
 def _replay(args: argparse.Namespace) -> None:
     """Simulated trades must never get into the books of a desk that works."""
     from desk.clock import trading_day
+    from desk.performance import opening
     from desk.recordings import describe
     from desk.reports import daily
     from desk.supervisor import AlreadyRunning, exclusive
@@ -530,6 +531,19 @@ def _replay(args: argparse.Namespace) -> None:
         if last := _played(ctx):
             _say(ctx, f"\n{daily(ctx.db, Mode.DRY_RUN, trading_day(last))}")
             print(f"Inne dni: {this} report --day RRRR-MM-DD")
+            if recording.feed:  # the desk has seen the prices of its broker, and no others
+                _compare(ctx, live, opening(recording.sessions[0]), last + timedelta(minutes=1))
+
+
+def _compare(ctx: Context, live: Path, start: datetime, end: datetime) -> None:
+    """Has the desk that lives there heard the same signals as this replay?"""
+    from desk.comparison import compare, describe
+
+    try:
+        found = compare(ctx.db.path, live / "desk.db", start, end)
+    except sqlite3.Error as exc:
+        raise _Refused(f"sygnalow nie da sie porownac, {_no_database(live, exc)}") from exc
+    _say(ctx, f"\n{describe(found)}")
 
 
 def _played(ctx: Context) -> datetime | None:
