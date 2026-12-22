@@ -18,7 +18,7 @@ from desk.broker.choose import choose
 from desk.broker.mt5 import masked
 from desk.clock import is_market_open
 from desk.context import Context
-from desk.domain import Check, ExitReason, Mode, Quote, Side, Signal, SymbolSpec
+from desk.domain import Account, Check, ExitReason, Mode, Quote, Side, Signal, SymbolSpec
 from desk.execution import Executor, Holding, flatten, intent_id
 from desk.gate import MARGIN, MONEY, QUOTE_AGE, SLIP, Verdict
 from desk.markets import MARKETS, match
@@ -129,20 +129,21 @@ class _Trial:
             raise _Stop("handel automatyczny jest wylaczony: wlacz w terminalu przycisk Algo Trading")
         if not account.trade_allowed:
             raise _Stop(f"na rachunku {shown} programy nie moga handlowac (haslo inwestora?)")
-        self._account, self._book = account, RiskBook(self._db, ctx.settings.risk, Mode.DEMO)
-        self._forget()
+        self._book = RiskBook(self._db, ctx.settings.risk, Mode.DEMO)
+        self._forget(account)
         self._desk = Executor(
             self._db, self._broker, self._book, self._clock, mode=Mode.DEMO, magic=self._magic
         )
         found = self._finish_the_last()
-        self._forget()
+        self._forget(account)
+        self._account = account.without(self._book.beyond)
         return f"konto demo {shown}, saldo {account.balance:.2f} {account.currency}{found}"
 
-    def _forget(self) -> None:
+    def _forget(self, account: Account) -> None:
         """Neither a halt nor a peak that comes from an earlier trial counts."""
         with self._db.write() as con:
             con.execute("DELETE FROM risk_state")
-        self._book.update(self._account.balance, self._account.equity, self._clock.now())
+        self._book.update(account.balance, account.equity, self._clock.now())
 
     def _finish_the_last(self) -> str:
         """Close what an earlier trial has left behind. Any other position is a reason to stop."""

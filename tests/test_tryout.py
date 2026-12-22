@@ -115,6 +115,17 @@ def test_the_account_and_the_costs_are_named(trial):
     assert "-0.06" in trial.told[-1].detail
 
 
+def test_the_trial_plays_with_the_same_part_of_the_account_as_the_desk(trial):
+    risk = trial.ctx.settings.risk.model_copy(update={"capital": 1000.0})
+    trial.ctx = replace(trial.ctx, settings=trial.ctx.settings.model_copy(update={"risk": risk}))
+    trial.api.account["balance"] = 50_000.0
+    assert trial()
+    assert trial.api.sent[0]["sl"] == pytest.approx(3600.18 - 2.25)
+    assert "saldo 50000.00 USD" in trial.told[0].detail
+    trial.api.account["leverage"] = 7
+    assert "depozyt 514.31 USD to za duzo" in trial.refusal("XAUUSD")
+
+
 def test_a_large_account_risks_no_more_than_a_small_one(trial):
     trial.api.account["balance"] = 1_000_000.0
     assert trial()
