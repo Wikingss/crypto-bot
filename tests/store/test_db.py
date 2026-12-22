@@ -136,3 +136,10 @@ def test_backup_is_a_complete_readable_copy(db: Database, tmp_path: Path):
     copy = db.backup(tmp_path / "backup" / "copy.sqlite3")
     with Database(copy) as restored:
         assert restored.events()[0].payload == {"x": 1}
+
+
+def test_the_write_ahead_log_is_not_used(db: Database):
+    # SQLite up to 3.51.2, bundled with every Python that MetaTrader5 supports on Windows, can corrupt a
+    # WAL database when two connections write and checkpoint at the same moment. We have several writers.
+    assert db.query("PRAGMA journal_mode")[0][0] == "truncate"
+    assert db.query("PRAGMA synchronous")[0][0] == 2  # FULL

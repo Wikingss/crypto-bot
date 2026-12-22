@@ -1,4 +1,10 @@
-"""SQLite access. One file, WAL mode, short transactions, any number of readers."""
+"""SQLite access: one file, short transactions, several processes.
+
+The classic rollback journal is used instead of the write-ahead log. Every Python that the
+MetaTrader5 package supports on Windows ships an SQLite with a known WAL bug that can corrupt the
+file when two connections write at the same moment (fixed in 3.51.3), and the desk has several
+writers. With a handful of small writes per second the slower journal costs nothing.
+"""
 
 from __future__ import annotations
 
@@ -84,7 +90,7 @@ class Database:
         if con is None:
             con = sqlite3.connect(self.path, timeout=15, isolation_level=None, check_same_thread=False)
             con.row_factory = sqlite3.Row
-            con.execute("PRAGMA journal_mode = WAL")
+            con.execute("PRAGMA journal_mode = TRUNCATE")
             # FULL: an order intent must survive a power cut, otherwise a restart could resend it
             con.execute("PRAGMA synchronous = FULL")
             con.execute("PRAGMA foreign_keys = ON")

@@ -67,6 +67,18 @@ def test_evening_bars_belong_to_the_next_trading_day():
     assert bars.day[0] == datetime(2026, 1, 15).toordinal()  # noqa: DTZ001
 
 
+def test_minutes_count_from_midnight_of_the_trading_day_and_are_negative_the_evening_before():
+    # 18:15 in New York on the 14th opens the session of the 15th: 5 h 45 min before its midnight
+    bars = resample(m1(utc(2026, 1, 14, 23, 0), [1.0] * 15), "X", 15)
+    assert bars.ny_minute[0] == -(5 * 60 + 45)
+    assert bars.ldn_minute[0] == -45
+
+
+def test_london_minutes_shift_when_only_america_has_changed_its_clock():
+    bars = resample(m1(utc(2026, 3, 18, 7, 45), [1.0] * 15), "X", 15)
+    assert (bars.ldn_minute[0], bars.ny_minute[0]) == (8 * 60, 4 * 60)
+
+
 def test_prefix_returns_the_past_only():
     bars = resample(m1(utc(2026, 1, 14, 10, 0), [float(i) for i in range(60)]), "X", 15)
     head = bars.prefix(2)

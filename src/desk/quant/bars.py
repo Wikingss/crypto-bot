@@ -36,7 +36,7 @@ class Bars:
     c: Floats
     spread: Floats
     ny_minute: Ints
-    """Minute of the day in New York at the bar's close (17:00 is 1020)."""
+    """Bar's close in New York, in minutes since midnight of the trading day; negative the evening before."""
     ldn_minute: Ints
     day: Ints
     """Ordinal of the trading day, which starts at 17:00 New York on the previous evening."""
@@ -73,11 +73,15 @@ def resample(m1: pl.DataFrame, symbol: str, minutes: int, *, now: datetime | Non
     if now is not None:
         frame = frame.filter(pl.col("close") <= now)
     opened = pl.col("t").dt.convert_time_zone("America/New_York").dt.replace_time_zone(None)
-    ny, ldn = (pl.col("close").dt.convert_time_zone(z) for z in ("America/New_York", "Europe/London"))
     day = opened.dt.offset_by("7h").dt.date()
+
+    def since_midnight(zone: str) -> pl.Expr:
+        wall = pl.col("close").dt.convert_time_zone(zone).dt.replace_time_zone(None)
+        return (wall - day.cast(pl.Datetime("us"))).dt.total_minutes()
+
     frame = frame.with_columns(
-        (ny.dt.hour().cast(pl.Int64) * 60 + ny.dt.minute()).alias("ny_minute"),
-        (ldn.dt.hour().cast(pl.Int64) * 60 + ldn.dt.minute()).alias("ldn_minute"),
+        since_midnight("America/New_York").alias("ny_minute"),
+        since_midnight("Europe/London").alias("ldn_minute"),
         (day.cast(pl.Int32).cast(pl.Int64) + 719_163).alias("day"),  # to Python's date ordinal
         (day.dt.weekday().cast(pl.Int64) - 1).alias("weekday"),
     )
