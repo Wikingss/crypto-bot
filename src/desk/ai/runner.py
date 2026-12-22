@@ -63,7 +63,8 @@ def _ideas(now: datetime) -> datetime | None:
 @dataclass(frozen=True, slots=True)
 class Role:
     name: str
-    run: Callable[[RoleContext, Model, datetime], int | None]
+    run: Callable[[RoleContext, Model, datetime], int | str]
+    """Returns the number of its report, or for the journal why nobody was asked."""
     due: Callable[[datetime], datetime | None]
     """Since when the role has had something to do, or None outside of its hours."""
 
@@ -130,8 +131,11 @@ class Runner:
         self._busy()
         report, reason, text = None, "", ""
         try:
-            report = role.run(self._reach, model, now)
-            text = "nie bylo nic do zrobienia" if report is None else f"raport {report}"
+            done = role.run(self._reach, model, now)
+            if isinstance(done, int):
+                report, text = done, f"raport {done}"
+            else:
+                text = done
         except AiUnavailable as exc:
             reason, text = exc.reason, str(exc)
         except Exception as exc:  # noqa: BLE001 - a mistake in one role must not stop the others

@@ -58,12 +58,21 @@ def pauses(db) -> list[tuple[datetime, datetime]]:
 
 # -- a normal morning ----------------------------------------------------------------------------
 
+NOTHING_NEW = "w sprawdzonych zrodlach nie ma nowych ogloszen"
+
 
 def test_without_anything_new_nobody_is_asked(db):
     web = Web(dict.fromkeys((FED, SPEECHES, ECB, BEA), feed()))
     model, claude = asked(db)
-    assert researcher.run(RoleContext(Settings(), db, web.client), model, NOW) is None
+    assert researcher.run(RoleContext(Settings(), db, web.client), model, NOW) == NOTHING_NEW
     assert (claude.requests, tables(db)["ai_calls"], tables(db)["ai_reports"]) == ([], [], [])
+
+
+def test_announcements_that_fit_in_no_question_are_not_called_old(db):
+    ctx = morning(db, entry("Notice", "\u4f1a" * 6000, date=FRESH))
+    model, claude = asked(db)
+    why = researcher.run(ctx, model, NOW)
+    assert (why, claude.requests) == ("nowe ogloszenia nie mieszcza sie w jednym pytaniu do modelu", [])
 
 
 def test_the_report_keeps_what_was_said_where_it_comes_from_and_who_answered(db):
@@ -120,7 +129,7 @@ def test_an_announcement_is_used_once(db):
     ctx = morning(db)
     model, claude = asked(db, message(briefing()))
     assert researcher.run(ctx, model, NOW) == 1
-    assert researcher.run(ctx, model, NOW + timedelta(days=1)) is None
+    assert researcher.run(ctx, model, NOW + timedelta(days=1)) == NOTHING_NEW
     assert len(claude.requests) == 1
 
 

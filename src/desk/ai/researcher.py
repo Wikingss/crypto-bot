@@ -80,11 +80,14 @@ class Briefing(BaseModel):
     windows: list[Pause]
 
 
-def run(ctx: RoleContext, model: Model, now: datetime) -> int | None:
-    """Read what is new and store the briefing. None when there is nothing new."""
-    items = _affordable(collect(ctx.http, ctx.db, now))
+def run(ctx: RoleContext, model: Model, now: datetime) -> int | str:
+    """Read what is new and store the briefing. Returns its number, or why nobody was asked."""
+    found = collect(ctx.http, ctx.db, now)
+    if not found:
+        return "w sprawdzonych zrodlach nie ma nowych ogloszen"
+    items = _affordable(found)
     if not items:
-        return None
+        return "nowe ogloszenia nie mieszcza sie w jednym pytaniu do modelu"
     answer = model.ask(
         ROLE,
         SYSTEM,

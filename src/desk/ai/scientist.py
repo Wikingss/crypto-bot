@@ -93,15 +93,17 @@ class Ideas(BaseModel):
 type _Key = tuple[str, frozenset[tuple[str, Any]]]
 
 
-def run(ctx: RoleContext, model: Model, now: datetime) -> int | None:
-    """Ask for ideas. None without a report of the lab, or while enough ideas wait for a decision."""
+def run(ctx: RoleContext, model: Model, now: datetime) -> int | str:
+    """Ask for ideas. Returns the number of the report, or why nobody was asked."""
     earlier = ctx.db.query(
         "SELECT payload, status, note FROM proposals WHERE kind = ? ORDER BY id DESC", (KIND,)
     )
     free = MAX_OPEN - sum(row["status"] == "NEW" for row in earlier)
     lab = _published(ctx.settings.home / "research" / "results.json")
-    if lab is None or not lab.trials or free <= 0:
-        return None
+    if lab is None or not lab.trials:
+        return "nie ma wynikow badan strategii (research/results.json)"
+    if free <= 0:
+        return f"{MAX_OPEN} propozycje czekaja na decyzje: desk proposals"
     answer = model.ask(
         ROLE,
         SYSTEM,

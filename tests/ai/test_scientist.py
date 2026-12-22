@@ -112,28 +112,29 @@ def proposal(db, family="noise", status="NEW", note="", **params) -> None:
         insert(con, "proposals", row | {"payload": dumps(payload), "status": status, "note": note})
 
 
-# -- when there is nothing to do -----------------------------------------------------------------
+# -- when nobody is asked, and why ---------------------------------------------------------------
+
+NO_RESULTS = "nie ma wynikow badan strategii (research/results.json)"
 
 
 def test_without_a_published_report_there_is_nothing_to_think_about(tmp_path, db):
     model, claude = asked(db)
     with httpx.Client() as http:
-        assert scientist.run(RoleContext(Settings(home=tmp_path), db, http), model, SATURDAY) is None
-    assert claude.requests == []
+        why = scientist.run(RoleContext(Settings(home=tmp_path), db, http), model, SATURDAY)
+    assert (why, claude.requests) == (NO_RESULTS, [])
 
 
 def test_a_report_without_trials_is_nothing_to_think_about_either(tmp_path, ctx, db):
     save(published().model_copy(update={"trials": []}), tmp_path / "research" / "results.json")
     model, claude = asked(db)
-    assert scientist.run(ctx, model, SATURDAY) is None
-    assert claude.requests == []
+    assert (scientist.run(ctx, model, SATURDAY), claude.requests) == (NO_RESULTS, [])
 
 
 @pytest.mark.parametrize("damage", [b"", b"{", b'{"created": "2026-12-22"}', b"\xff\xfe"])
-def test_a_damaged_report_is_said_and_costs_nothing(tmp_path, ctx, db, damage):
+def test_a_report_that_cannot_be_read_is_said_and_costs_nothing(tmp_path, ctx, db, damage):
     (tmp_path / "research" / "results.json").write_bytes(damage)
     model, claude = asked(db)
-    with pytest.raises(AiUnavailable, match="raport z badan strategii jest uszkodzony") as failed:
+    with pytest.raises(AiUnavailable, match="badan strategii jest uszkodzony albo z innej wersji") as failed:
         scientist.run(ctx, model, SATURDAY)
     assert (failed.value.reason, claude.requests) == ("lab_report", [])
 
@@ -142,7 +143,7 @@ def test_ideas_do_not_pile_up_while_nobody_decides(ctx, db):
     for n in range(3):
         proposal(db, band=3.0 + n)
     model, claude = asked(db)
-    assert scientist.run(ctx, model, SATURDAY) is None
+    assert scientist.run(ctx, model, SATURDAY) == "3 propozycje czekaja na decyzje: desk proposals"
     assert claude.requests == []
 
 

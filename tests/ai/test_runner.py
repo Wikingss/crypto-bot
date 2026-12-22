@@ -39,6 +39,7 @@ from tests.ai.test_scientist import idea, ideas, published
 from tests.factories import equity, intent
 
 EVENING = datetime(2027, 1, 5, 22, 0, tzinfo=UTC)
+SATURDAY = datetime(2027, 1, 9, 14, 0, tzinfo=UTC)
 BRIEFING = message(briefing())
 
 
@@ -169,13 +170,22 @@ def test_every_run_leaves_one_entry_with_its_cost(office):
     }
     # the audit of Monday, on which nothing happened
     (audit,) = desk.runs("auditor")
-    assert (audit["message"], audit["ok"], audit["report"]) == (
-        "auditor: nie bylo nic do zrobienia",
-        True,
-        None,
+    assert (audit["ok"], audit["report"]) == (True, None)
+    assert audit["message"] == (
+        "auditor: w dzienniku sesji 2027-01-04 nie ma transakcji, decyzji ani problemow do sprawdzenia"
     )
     assert (audit["call"], audit["model"], audit["cost_usd"]) == (None, None, 0)
     assert {e.severity for e in desk.db.events(kind="ai")} == {"info"}
+
+
+def test_the_next_saturday_names_the_ideas_that_still_wait_for_a_decision(office, tmp_path):
+    save(published(), tmp_path / "research" / "results.json")
+    desk = office(message(ideas(*(idea(band=band) for band in (2.0, 2.5, 3.0)))), now=SATURDAY)
+    desk.step(times=3)
+    assert desk.step(SATURDAY + timedelta(days=7), times=3).status == "ok"
+    first, second = desk.runs("scientist")
+    assert (first["report"], second["report"]) == (1, None)
+    assert second["message"] == "scientist: 3 propozycje czekaja na decyzje: desk proposals"
 
 
 # -- after a restart -----------------------------------------------------------------------------
@@ -411,7 +421,7 @@ def test_without_the_internet_there_is_one_warning_and_not_one_for_every_source(
     desk = office(web=Web({}))
     desk.step(times=3)
     (event,) = db.events(kind="ai", min_severity="warning")
-    assert event.payload["message"].startswith("researcher: zadne zrodlo wiadomosci nie odpowiada: brak pol")
+    assert event.payload["message"].startswith("researcher: nie udalo sie odczytac zadnego zrodla wiadomosci")
 
 
 @pytest.mark.parametrize(
@@ -434,7 +444,6 @@ def test_the_key_is_never_written_down(office, db, answer):
 # -- tried again ---------------------------------------------------------------------------------
 
 QUARTER = timedelta(minutes=15)
-SATURDAY = datetime(2027, 1, 9, 14, 0, tzinfo=UTC)
 NO_ROUTE = [httpx2.ConnectError("no route")] * 3  # the first attempt and two repetitions of the SDK
 
 
@@ -447,7 +456,7 @@ def test_a_moment_without_the_internet_costs_a_quarter_of_an_hour_and_not_the_br
         beat = desk.step(NOW + timedelta(seconds=seconds))
     (run,) = desk.runs("researcher")  # one entry, and not one every ten seconds
     assert run["message"] == (
-        "researcher: zadne zrodlo wiadomosci nie odpowiada: brak polaczenia, ConnectError,"
+        "researcher: nie udalo sie odczytac zadnego zrodla wiadomosci: brak polaczenia, ConnectError,"
         " sprobuje ponownie o 13:15"  # in Poland, where it is 13:00
     )
     assert (beat.status, beat.detail) == ("degraded", run["message"])

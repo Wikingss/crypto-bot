@@ -188,11 +188,18 @@ def test_a_source_that_fails_is_reported_and_the_others_are_still_read(db, page)
     assert len(web.requests) == 4  # no redirect was followed and nothing was asked twice
 
 
-def test_a_day_on_which_no_source_answers_is_not_a_quiet_day(db):
-    with pytest.raises(AiUnavailable, match="zadne zrodlo wiadomosci nie odpowiada") as failed:
-        collect(Web({}).client, db, NOW)
+@pytest.mark.parametrize(
+    ("page", "why"),
+    [
+        (httpx.ConnectError("unreachable"), "brak polaczenia, ConnectError"),
+        (httpx.Response(403, text="Forbidden"), "kod 403"),  # they do answer
+    ],
+)
+def test_a_day_on_which_no_source_can_be_read_is_not_a_quiet_day(db, page, why):
+    with pytest.raises(AiUnavailable) as failed:
+        collect(Web(dict.fromkeys(recorded(), page)).client, db, NOW)
+    assert str(failed.value) == f"nie udalo sie odczytac zadnego zrodla wiadomosci: {why}"
     assert failed.value.reason == "sources"
-    assert str(failed.value).endswith(": brak polaczenia, ConnectError")
     assert warnings(db) == []  # whoever asked tells it, once and not four times
 
 

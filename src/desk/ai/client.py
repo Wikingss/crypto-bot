@@ -41,8 +41,8 @@ REASONS = {
     "overloaded": "dostawca modelu jest przeciazony",
     "server": "blad po stronie dostawcy modelu",
     "request": "dostawca modelu nie przyjal zapytania",
-    "sources": "zadne zrodlo wiadomosci nie odpowiada",
-    "lab_report": "raport z badan strategii jest uszkodzony",
+    "sources": "nie udalo sie odczytac zadnego zrodla wiadomosci",
+    "lab_report": "raport z badan strategii jest uszkodzony albo z innej wersji programu",
 }
 #: These pass by themselves, so the same question may well be answered a little later.
 PASSING = frozenset({"timeout", "connection", "rate_limit", "overloaded", "server", "sources"})

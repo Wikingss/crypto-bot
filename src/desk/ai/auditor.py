@@ -111,8 +111,8 @@ def _session_before(day: date) -> date:
     return day if is_session(day) else _session_before(day)
 
 
-def run(ctx: RoleContext, model: Model, now: datetime) -> int | None:
-    """Audit the last session. None when nothing happened in it."""
+def run(ctx: RoleContext, model: Model, now: datetime) -> int | str:
+    """Audit the last session. Returns the number of the report, or why nobody was asked."""
     db, session = ctx.db, last_session(now)
     # from audit to audit, so that a night, a weekend or a holiday belongs to the session after it
     start, end = due(_session_before(session)), due(session)
@@ -129,7 +129,7 @@ def run(ctx: RoleContext, model: Model, now: datetime) -> int | None:
     ]
     trouble = [e for e in problems(db, start, end) if e.kind != "ai"]
     if not (trades or decisions or trouble):
-        return None
+        return f"w dzienniku sesji {session} nie ma transakcji, decyzji ani problemow do sprawdzenia"
 
     mode = switches.mode(db)
     period = performance.days(db, mode, session, _SESSIONS)

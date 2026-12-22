@@ -88,7 +88,9 @@ def test_a_day_without_decisions_trades_and_problems_needs_no_audit(ctx, db):
     db.log("trader", "system", {"message": "start"}, now=NOON)
     db.log("agents", "ai", {"message": "zrodlo Fed pominiete"}, now=NOON, severity="warning")
     model, claude = asked(db)
-    assert auditor.run(ctx, model, DUE) is None
+    assert auditor.run(ctx, model, DUE) == (
+        "w dzienniku sesji 2027-01-05 nie ma transakcji, decyzji ani problemow do sprawdzenia"
+    )
     assert (claude.requests, tables(db)["ai_calls"]) == ([], [])
 
 

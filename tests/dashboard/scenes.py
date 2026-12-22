@@ -443,8 +443,8 @@ def agents(ctx: Context, now: datetime = NOW - timedelta(minutes=70)) -> None:
             (auditor.run, audit, auditor.ROLE),
             (scientist.run, ideas, scientist.ROLE),
         ):
-            number = work(role, Told(ctx, answer), now)
-            text = f"{name}: raport {number}" if number else f"{name}: nie bylo nic do zrobienia"
+            done = work(role, Told(ctx, answer), now)
+            text = f"{name}: raport {done}" if isinstance(done, int) else f"{name}: {done}"
             ctx.db.log("agents", "ai", {"message": text, "ok": True}, now=now, ref=name)
 
 
