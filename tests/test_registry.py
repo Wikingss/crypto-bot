@@ -106,6 +106,13 @@ def test_every_change_is_in_the_journal(db):
     assert found == [("audytor", "SUSPENDED", "critical"), ("rejestr", "APPROVED", "info")]
 
 
+def test_a_suspension_can_be_read_by_somebody_who_knows_no_statuses(db):
+    registry.sync(db, report(gold="APPROVED"), now=NOW)
+    registry.suspend(db, GOLD.id, actor="audytor", now=NOW, reason="wyniki gorsze od badania")
+    [event, *_] = db.events(kind="strategy", ref=GOLD.id)
+    assert event.payload["message"] == f"strategia {GOLD.id} wstrzymana: wyniki gorsze od badania"
+
+
 def test_results_of_other_code_do_not_count(db):
     registry.sync(db, report(code="stary-kod", gold="APPROVED"), now=NOW)
     [entry] = registry.entries(db)

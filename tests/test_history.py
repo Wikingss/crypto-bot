@@ -86,6 +86,42 @@ def test_after_the_first_look_only_the_last_minutes_are_asked_for(market):
     assert finished.equals(whole)
 
 
+def test_a_long_history_is_read_in_pieces_the_newest_first(market):
+    """The terminal may have to download it for minutes, and open positions cannot wait that long."""
+    feed = Feed(market)
+    made = Tape(feed, "GOLD.x", "XAUUSD", days=45)  # type: ignore[arg-type]
+    assert not made.load(NOW)
+    assert (made.covers(20, NOW), made.covers(45, NOW)) == (True, False)
+    while not made.load(NOW):
+        pass
+    assert len(feed.asked) == 2
+    assert made.covers(45, NOW)
+    assert made.minutes.equals(tape(market).minutes)
+
+
+def test_a_history_that_begins_late_is_loaded_all_the_same(market):
+    young = market.filter(pl.col("t") >= NOW - timedelta(days=15))
+    made = Tape(Feed(young), "GOLD.x", "XAUUSD", days=200)  # type: ignore[arg-type]
+    pieces = 1
+    while not made.load(NOW):
+        pieces += 1
+    assert pieces == 2  # the second one is empty, and nothing older is asked for
+    assert made.minutes.height
+    assert not made.covers(200, NOW)
+
+
+def test_time_goes_on_while_the_history_is_being_read(market):
+    feed = Feed(market)
+    feed.now = NOW - timedelta(minutes=30)
+    made = Tape(feed, "GOLD.x", "XAUUSD", days=45)  # type: ignore[arg-type]
+    made.load(feed.now)
+    feed.now = NOW
+    made.load(NOW)
+    made.refresh(NOW)
+    whole = market.filter(pl.col("t") >= made.minutes["t"][0], pl.col("t") < NOW)
+    assert made.minutes.filter(pl.col("t") < NOW).equals(whole)
+
+
 def test_old_minutes_are_forgotten(market):
     feed = Feed(market)
     feed.now = NOW - timedelta(days=10)

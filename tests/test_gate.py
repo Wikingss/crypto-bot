@@ -169,6 +169,19 @@ def test_an_experiment_trades_in_a_dry_run_and_on_demo_only_when_switched_on():
     assert examine(desk(experiments=True), e=entry("EXPERIMENT")).ok
 
 
+def test_a_closed_gate_gives_its_reasons_in_words():
+    """The panel and the phone show them without the names of the conditions."""
+    broken = desk(
+        terminal=replace(TERMINAL, connected=False, trade_allowed=False), account=replace(ACCOUNT, login=1)
+    )
+    reasons = {c.name: c.detail for c in gate.standing(broken) if not c.ok}
+    assert reasons == {
+        "demo_account": "to nie jest rachunek demonstracyjny wpisany w konfiguracji",
+        "connection": "terminal nie ma polaczenia z brokerem",
+        "trading_allowed": "handel automatyczny jest wylaczony, w terminalu albo na rachunku",
+    }
+
+
 def test_a_dry_run_needs_a_live_connection_but_no_permission_to_trade():
     paper = replace(ACCOUNT, login=0, server="symulacja", is_demo=False)
     d = desk(mode=Mode.DRY_RUN, account=paper, terminal=replace(TERMINAL, trade_allowed=False))

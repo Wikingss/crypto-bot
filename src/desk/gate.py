@@ -96,7 +96,8 @@ def standing(desk: Desk) -> list[Check]:
     live, account = desk.mode is Mode.DEMO, desk.account
     login, server = desk.pinned
     ours = bool(login) and (account.login, account.server) == (login, server)
-    allowed = account.trade_allowed and desk.terminal.trade_allowed
+    linked = desk.terminal.connected
+    allowed = not live or (account.trade_allowed and desk.terminal.trade_allowed)
     return [
         Check("kill", not desk.killed, desk.killed or "wylacznik awaryjny nie jest wcisniety"),
         Check(
@@ -108,8 +109,20 @@ def standing(desk: Desk) -> list[Check]:
             if live
             else "DRY RUN, zlecenia nie opuszczaja programu",
         ),
-        Check("connection", desk.terminal.connected, "polaczenie terminala z brokerem"),
-        Check("trading_allowed", not live or allowed, "zgoda rachunku i terminala na handel automatyczny"),
+        Check(
+            "connection",
+            linked,
+            "terminal ma polaczenie z brokerem" if linked else "terminal nie ma polaczenia z brokerem",
+        ),
+        Check(
+            "trading_allowed",
+            allowed,
+            "handel automatyczny jest wlaczony"
+            if live and allowed
+            else "handel automatyczny jest wylaczony, w terminalu albo na rachunku"
+            if live
+            else "DRY RUN nie potrzebuje zgody na handel",
+        ),
         Check(
             "books",
             not desk.doubts,

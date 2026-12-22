@@ -16,6 +16,8 @@ from desk.quant.bars import Bars, resample
 _OVERLAP = timedelta(minutes=5)
 #: A history may begin this much later than asked for: a weekend, or a holiday next to one.
 _EDGE = timedelta(days=4)
+#: The terminal downloads what it lacks, which can take a minute for each such piece.
+_PIECE = timedelta(days=28)
 
 SPREAD_SPAN, SPREAD_NOW = timedelta(days=28), timedelta(minutes=15)
 FEWEST_SPREAD_MINUTES = 300
@@ -40,12 +42,27 @@ class Tape:
         self._bars: dict[int, Bars] = {}
         self._closes: dict[date, datetime] = {}
 
+    def load(self, now: datetime) -> bool:
+        """Read one more piece of the past, the newest first. True when there is nothing more to read."""
+        goal = now - self._days
+        end = self.minutes["t"][0] if self.minutes.height else now + timedelta(minutes=1)
+        start = max(end - _PIECE, goal)
+        if start < end:
+            piece = self._broker.minutes(self.symbol, start, end)
+            self._keep(piece, self.minutes)
+            return start == goal or piece.is_empty()
+        return True
+
     def refresh(self, now: datetime) -> None:
+        """Read what has happened since the last look, and forget what is too old."""
         known = self.minutes
         start = known["t"][-1] - _OVERLAP if known.height else now - self._days
         fresh = self._broker.minutes(self.symbol, start, now + timedelta(minutes=1))
         kept = known.filter(pl.col("t") < start, pl.col("t") >= now - self._days - timedelta(days=1))
-        self.minutes = pl.concat([kept, fresh], rechunk=True)
+        self._keep(kept, fresh)
+
+    def _keep(self, *parts: pl.DataFrame) -> None:
+        self.minutes = pl.concat(parts, rechunk=True)
         self._bars.clear()
         self._closes.clear()
 

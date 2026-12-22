@@ -17,6 +17,13 @@ from desk.lab.universe import Trial, trials
 from desk.quant.strategy import code_fingerprint
 from desk.store.db import Database, dumps, insert, iso, log
 
+_WORDS = {
+    "APPROVED": "dopuszczona",
+    "EXPERIMENT": "dopuszczona jako eksperyment",
+    "SUSPENDED": "wstrzymana",
+    "RETIRED": "wycofana",
+}
+
 
 class RegistryError(RuntimeError):
     """The request makes no sense for the strategy's present status."""
@@ -157,5 +164,6 @@ def _set(
         "UPDATE strategies SET status = ?, reason = ?, updated = ? WHERE id = ?",
         (status, reason, iso(now), strategy_id),
     )
-    payload = {"strategy": strategy_id, "status": status, "reason": reason}
+    text = f"strategia {strategy_id} {_WORDS[status]}: {reason or 'bez podanego powodu'}"
+    payload = {"strategy": strategy_id, "status": status, "reason": reason, "message": text}
     log(con, actor, "strategy", payload, now=now, ref=strategy_id, severity=severity)
