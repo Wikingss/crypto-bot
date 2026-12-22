@@ -98,15 +98,15 @@ def main(argv: Sequence[str] | None = None, clock: Clock | None = None) -> int:
 def _config(given: Path | None) -> Path:
     """The settings file, which also tells where the desk lives.
 
-    A missing one is refused. Otherwise a wrong directory would quietly get an empty desk of its own,
-    and the kill switch of that one stops nothing.
+    The project that this program is installed for comes first, wherever the command is typed. A missing file
+    is refused. Otherwise a wrong directory would quietly get an empty desk of its own, and the kill switch
+    of that one stops nothing.
     """
-    places = [given] if given else [CONFIG, Path(sys.prefix).parent / CONFIG]
-    for path in places:
+    for path in [given] if given else [Path(sys.prefix).parent / CONFIG, CONFIG]:
         if path.is_file():
             return path.resolve()
     raise _Refused(
-        f"nie ma pliku ustawien {places[0]} (katalog {Path.cwd()}):"
+        f"nie ma pliku ustawien {given or CONFIG} (katalog {Path.cwd()}):"
         " przejdz do katalogu projektu albo dodaj --config PLIK przed poleceniem"
     )
 

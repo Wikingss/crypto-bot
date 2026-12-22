@@ -205,6 +205,20 @@ def test_the_command_finds_the_project_of_its_own_environment(home, tmp_path_fac
     assert (home / "var" / "desk.db").exists()
 
 
+def test_a_second_copy_of_the_project_does_not_get_the_command_of_the_first(
+    home, db, tmp_path_factory, monkeypatch, capsys
+):
+    """Otherwise `desk kill`, typed there, stops a desk that never ran while the real one goes on trading."""
+    copy = tmp_path_factory.mktemp("druga-kopia")
+    (copy / "config").mkdir()
+    (copy / "config" / "desk.toml").write_text("", encoding="utf-8")
+    monkeypatch.chdir(copy)
+    monkeypatch.setattr(sys, "prefix", str(home / ".venv"))
+    assert cli.main(["kill"], clock=FakeClock(NOW)) == 0
+    assert switches.killed(db, home / "var")
+    assert [p.name for p in copy.iterdir()] == ["config"]
+
+
 def test_broken_settings_are_named_without_a_traceback(desk, home):
     (home / "config" / "desk.toml").write_text("[risk]\nper_trade = 0.5\n", encoding="utf-8")
     answer = desk("status")

@@ -51,7 +51,15 @@ function Confirm-WayBack([string] $Reason) {
     Confirm-Equal $good (Invoke-Git $root rev-parse, HEAD) 'version after the way back'
     Confirm-Equal $settings ([IO.File]::ReadAllText($config)) 'settings after the way back'
     Confirm-Equal $state (Get-DeskState) 'task after the way back'
-    Confirm-Text (Invoke-Program $shim status) 'Stan z '
+    Confirm-DeskAlive
+}
+
+function Test-DeskAlive([string] $Status) { $Status -match 'znak zycia sprzed' -and $Status -notmatch 'nie zglosil|MILCZY' }
+
+function Confirm-DeskAlive {
+    <# The command desk means the desk it was installed with, also here, in the directory of another copy. #>
+    if (-not $desktop) { return }  # then an update leaves it stopped
+    Confirm-True (Test-DeskAlive (Invoke-Program $shim status)) 'every process has given a sign of life'
 }
 
 function Wait-Until([string] $What, [scriptblock] $Condition) {
@@ -129,10 +137,9 @@ try {
         Start-Process -FilePath $action.Execute -ArgumentList $action.Arguments -WorkingDirectory $action.WorkingDirectory
     }
     Wait-Until 'every process has given a sign of life' {
-        $status = @(& $python -m desk --config $config status) -join "`n"
-        $status -match 'znak zycia sprzed' -and $status -notmatch 'nie zglosil|MILCZY'
+        Test-DeskAlive (@(& $python -m desk --config $config status) -join "`n")
     }
-    Invoke-Program $shim status | Out-Null
+    Confirm-True (Test-DeskAlive (Invoke-Program $shim status)) 'the command desk shows the desk that it was installed with'
     foreach ($address in '', 'api/overview') {
         $answer = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:8000/$address"
         Confirm-Equal 200 $answer.StatusCode "the panel at /$address"
