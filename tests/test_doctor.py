@@ -9,6 +9,7 @@ import sqlite3
 import struct
 import sys
 import threading
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
@@ -796,6 +797,19 @@ def test_a_risk_that_is_halved_after_losses_is_told(trading):
     assert "limit na transakcje 1.21 USD, polowa zwyklego, bo system stracil juz polowe" in symbols
 
 
+def test_a_loss_that_is_still_open_counts_and_does_not_halve_the_risk(trading):
+    trading.api.account["balance"] = 50_000.0
+    trading.start()
+    trading.until(T)
+    trading.wait(5)
+    [position] = trading.api._open
+    trading.api.price("XAUUSD", position.sl + 0.5)
+    trading.wait(3)
+    account, symbols = beside(trading)
+    assert account.endswith("system gra kwota 1000.00")
+    assert symbols.endswith("limit na transakcje 2.49 USD")
+
+
 def test_money_paid_in_belongs_to_the_desk_and_that_deserves_a_look(trading):
     """The owner of a small account follows the advice of the doctor. `capital` does not stop that money."""
     trading.api.account["balance"] = 640.0
@@ -950,6 +964,22 @@ def test_a_short_history_tells_how_to_lengthen_it(desk, days, found):
 def test_two_hundred_days_of_history_are_enough(desk):
     desk.api.first_bar = NOW - timedelta(days=200)
     assert desk.failures() == {}
+
+
+def test_the_terminal_gives_the_bars_of_every_market_once_and_no_more_than_needed(desk):
+    """It may have to download them first, and three checks look at them."""
+    publish(desk, "EXPERIMENT", markets=["XAUUSD", "SPXUSD"])
+    measured(desk, XAUUSD=[0.4, 0.4], SPXUSD=[0.4, 0.4])
+    desk.api.add("US500", 6000.0)
+    asked, whole = Counter[str](), desk.api.copy_rates_range
+
+    def count(symbol, timeframe, *period):
+        asked[symbol] += timeframe == CONSTANTS["TIMEFRAME_M1"]
+        return whole(symbol, timeframe, *period)
+
+    desk.api.copy_rates_range = count
+    assert desk.failures() == {}
+    assert asked == {"XAUUSD": 8, "US500": 2}  # four weeks at a time
 
 
 def keep_minutes(desk: Desk, days: int) -> None:
