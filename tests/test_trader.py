@@ -917,6 +917,27 @@ def test_when_the_books_cannot_be_written_the_positions_are_closed_without_them(
     assert timedelta(seconds=115) <= rig.clock.now() - broken <= timedelta(seconds=140)
 
 
+def test_the_kill_switch_does_not_wait_for_the_database(make, monkeypatch):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+
+    def locked(*_):
+        raise sqlite3.OperationalError("database is locked")
+
+    def pressed() -> None:
+        monkeypatch.setattr(rig.db, "_connection", locked)
+        with suppress(sqlite3.OperationalError):
+            switches.kill(rig.db, rig.ctx.state_dir, actor="panel", now=rig.clock.now(), reason="stop")
+
+    moment = T + timedelta(minutes=2)
+    alarm_clock(rig, moment, pressed)
+    with pytest.raises(sqlite3.OperationalError):
+        trader.run(rig.ctx, rig.market())
+    assert rig.held() == []
+    assert rig.clock.now() - moment <= timedelta(seconds=5)
+
+
 def test_a_short_outage_of_the_database_is_waited_out(make, monkeypatch):
     rig = make()
     rig.study(trial(Wish(at="10:00")))

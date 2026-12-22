@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import traceback
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import closing, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
@@ -120,7 +120,8 @@ class Trader:
         except sqlite3.Error:
             # nothing is lost: the next look compares the books with the broker
             self._outage = self._outage or now
-            if self._clock.now() - self._outage >= _OUTAGE:
+            pressed = (self._ctx.state_dir / switches.KILL_FILE).exists()
+            if pressed or self._clock.now() - self._outage >= _OUTAGE:
                 raise
         else:
             self._outage = None
@@ -689,4 +690,4 @@ def replay(ctx: Context, *, start: date, days: int, speed: float) -> None:
     desk.leave()
 
 
-__all__ = ["Mapping", "Trader", "learn", "load", "replay", "run"]
+__all__ = ["Trader", "learn", "load", "replay", "run"]
