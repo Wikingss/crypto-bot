@@ -153,6 +153,14 @@ class Line(H11Protocol):
         super().handle_events()
         self._watch()
 
+    def send_400_response(self, msg: str) -> None:
+        """A question that ends in nonsense has its answer already, or is about to get it. A second one would
+        be an error of ours, with a long trace in the log."""
+        if self.conn.our_state is h11.IDLE:
+            super().send_400_response(msg)
+        else:
+            self.transport.abort()
+
     def pause_writing(self) -> None:
         super().pause_writing()
         self._watch()

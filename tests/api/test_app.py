@@ -1032,6 +1032,20 @@ def test_whoever_asks_wrongly_writes_nothing_into_the_log(
     assert "".join(capfd.readouterr()) == ""
 
 
+def test_a_request_that_ends_in_nonsense_writes_nothing_into_the_log(
+    ctx: Context, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+):
+    # nothing is answered faster than a foreign name, so the answer meets the nonsense
+    asked = b"POST / HTTP/1.1\r\nHost: evil.example\r\nTransfer-Encoding: chunked\r\n\r\n"
+    with serving(ctx, monkeypatch) as (port, _), lines(port, 2) as (at_once, answered):
+        at_once.sendall(asked + b"nonsense\r\n")
+        answered.sendall(asked)
+        assert answer(answered) == 421
+        answered.sendall(b"nonsense\r\n")
+        assert all(hung_up(line) for line in (at_once, answered))
+    assert "".join(capfd.readouterr()) == ""
+
+
 def test_a_request_that_trickles_in_does_not_keep_its_line(ctx: Context, monkeypatch: pytest.MonkeyPatch):
     with serving(ctx, monkeypatch) as (port, server), lines(port, 1) as (line,):
         assert until(lambda: server.server_state.connections)
