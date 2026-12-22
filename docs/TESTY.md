@@ -7,7 +7,7 @@ Stan na 22 grudnia 2026. Co z tego wynika dla właściciela i czego nikt jeszcze
 | Co | Gdzie | Wynik |
 |---|---|---|
 | Testy programu | Windows Server 2025 i Ubuntu 24.04 | @WIN@ i @LIN@, wszystkie przeszły |
-| Testy panelu | Ubuntu 24.04 | 82, wszystkie przeszły |
+| Testy panelu | Ubuntu 24.04 | 85, wszystkie przeszły |
 | Testy skryptów instalacyjnych | Windows PowerShell 5.1 na Windows Server 2022 i 2025 | 90, wszystkie przeszły |
 | Prawdziwa instalacja: dwa razy z rzędu, praca, aktualizacja, dwie zepsute wersje, zabezpieczenie serwera, odinstalowanie | Windows Server 2022 i 2025 | przeszła |
 | Kontrola typów i stylu | Windows i Linux | bez uwag |
@@ -20,18 +20,19 @@ Testy nie potrzebują MetaTradera, internetu ani klucza API. Brokera udaje w nic
 
 | Część | Testów | Przykłady |
 |---|---|---|
-| Połączenie z MetaTraderem | 557 | złe i puste odpowiedzi, utrata połączenia, zegar serwera, rachunek prawdziwy zamiast demo |
-| Dane, kalendarz, wybór rynków | 459 | dziury w notowaniach, zmiana czasu, święta, inny termin publikacji |
-| Model językowy | 422 | odpowiedzi zepsute, sprzeczne i zmyślone, limity kosztów, ponowienia |
-| Serwer panelu | 368 | każda liczba ma źródło i czas, wyłącznik awaryjny |
-| Strategie i laboratorium | 274 | żadna strategia nie widzi przyszłości, koszty, statystyka |
-| Kontrola przed startem i zlecenie próbne | 203 | co zatrzymuje, a co tylko ostrzega |
-| Polecenia `desk` | 156 | każde polecenie i każda odmowa |
-| Nadzorca i alarmy | 147 | procesy, które padły, zawisły albo nie chcą się skończyć |
-| Pętla handlowa | 146 | te same transakcje co w badaniu, restart w dowolnej chwili, limity |
-| Zlecenia | 113 | podwójne wysłanie, częściowa realizacja, brak odpowiedzi |
-| Limity ryzyka i bramka | 109 | każdy warunek osobno i losowe ciągi transakcji |
-| Reszta | 216 | baza, dziennik, raporty, ustawienia, granice między częściami |
+| Połączenie z MetaTraderem | 559 | złe i puste odpowiedzi, utrata połączenia, zegar serwera, rachunek prawdziwy zamiast demo |
+| Dane, kalendarz, wybór rynków | 495 | dziury i błędne ceny w notowaniach, zmiana czasu, święta, inny termin publikacji |
+| Model językowy | 461 | odpowiedzi zepsute, sprzeczne i zmyślone, limity kosztów, ponowienia |
+| Serwer panelu | 391 | każda liczba ma źródło i czas, wyłącznik awaryjny, setki milczących połączeń |
+| Strategie i laboratorium | 312 | żadna strategia nie widzi przyszłości, koszty, statystyka, sfałszowana ocena strategii |
+| Kontrola przed startem i zlecenie próbne | 234 | co zatrzymuje, a co tylko ostrzega, za drogi broker |
+| Pętla handlowa | 228 | te same transakcje co w badaniu, restart w dowolnej chwili, limity |
+| Polecenia `desk` | 172 | każde polecenie i każda odmowa |
+| Nadzorca i alarmy | 149 | procesy, które padły, zawisły albo nie chcą się skończyć |
+| Zlecenia | 124 | podwójne wysłanie, częściowa realizacja, brak odpowiedzi, spóźniona cena |
+| Limity ryzyka i bramka | 118 | każdy warunek osobno i losowe ciągi transakcji |
+| Rachunek papierowy i odtwarzanie | 96 | te same zasady co na demo, sygnały obok dziennika |
+| Reszta | 345 | baza, dziennik, raporty, ustawienia, granice między częściami |
 
 **Czy te testy coś łapią?** Sprawdzałem to, psując program celowo na kilkaset sposobów, na przykład zmieniając „mniej” na „nie więcej” albo usuwając jeden warunek. Tam, gdzie testy niczego nie zauważyły, dopisałem brakujące.
 
@@ -60,13 +61,14 @@ Największa pojedyncza różnica to 0,074 R.
 
 Cały system, ze wszystkimi procesami, pracował w trybie demo ze sztucznym terminalem, a osobny program psuł mu otoczenie. Trzeci program, niezależny, co 5 sekund porównywał zapisy systemu z tym, co ma broker.
 
-| | Pierwsza próba | Druga próba |
-|---|---|---|
-| Czas | 95 minut | @T2@ |
-| Zakłócenia | 57 | @N2@ |
-| Rodzaje | procesy zabijane i zamrażane, zawieszony terminal, brak połączenia, stojące ceny, zablokowana baza, zgubione odpowiedzi brokera, wyłącznik awaryjny | te same oraz terminal zamknięty i terminal, który nie wpuszcza programu |
-| Zlecenia | 30 | @O2@ |
-| Naruszenia: podwójne zlecenie, pozycja bez stopu, przekroczony limit, pozycja nieznana systemowi | 0 | @V2@ |
+| | Pierwsza próba | Druga próba | Trzecia próba, gotowa wersja |
+|---|---|---|---|
+| Czas | 95 minut | 91 minut | @T3@ |
+| Zakłócenia | 57 | 44 | @N3@ |
+| Zlecenia | 30 | 70 | @O3@ |
+| Naruszenia: podwójne zlecenie, pozycja bez stopu, przekroczony limit, pozycja nieznana systemowi | 0 | 0 | @V3@ |
+
+Zakłócenia to: procesy zabijane i zamrażane, terminal zawieszony, zamknięty albo taki, który nikogo nie wpuszcza, brak połączenia, stojące ceny, zablokowana baza, zgubione i spóźnione odpowiedzi brokera, wyłącznik awaryjny z panelu i z pliku. W trzeciej próbie terminal pokazywał też nowe pozycje dopiero po chwili, tak jak prawdziwy.
 
 W pierwszej próbie strata doszła do limitu dnia i system odmówił wszystkich 41 następnych wejść. Raz zatrzymał się sam, bo spóźnione zlecenie zamykające otworzyło pozycję w drugą stronę: rozpoznał ją, zamknął w sekundę i wysłał alarm.
 
@@ -76,7 +78,9 @@ Sygnały w tych próbach były losowe, żeby było ich dużo. Wynik w dolarach n
 
 21 losowych rynków z awariami, wpłatami, wypłatami i restartami, razem 83 668 kroków. Każdą z ponad 23 000 decyzji ocenił drugi, osobno napisany sędzia. Ani razu system nie pozwolił na coś, czego sędzia zabraniał.
 
-Osobno jeden dzień z czterema strategiami powtórzono setki razy. Za każdym razem w innym miejscu nie udawało się jedno pytanie do terminala albo jeden zapis w bazie, program ginął albo ktoś kazał mu się zatrzymać. Żadne zlecenie nie wyszło dwa razy i nigdy nie zostawała otwarta pozycja bez opieki.
+Same limity ryzyka przeszły 6000 losowych przebiegów: z ponad 31 000 zleceń żadne przyjęte nie wyszło ponad limit.
+
+Osobno jeden dzień z czterema strategiami powtórzono setki razy. Za każdym razem w innym miejscu nie udawało się jedno pytanie do terminala albo jeden zapis w bazie, program ginął albo ktoś kazał mu się zatrzymać. Żadne zlecenie nie wyszło dwa razy i nigdy nie zostawała otwarta pozycja bez opieki. Ostatni przegląd dołożył 970 przebiegów jednej minuty, w której jedna pozycja ma się zamknąć, a dwie otworzyć, w tym 450 z dwiema albo trzema awariami naraz.
 
 ### Prawdziwe rzeczy
 
@@ -93,9 +97,12 @@ Ten sam przebieg z terminalem potrafi więcej, gdy w ustawieniach repozytorium (
 
 Każdą część po napisaniu przejrzał ktoś inny niż autor, z poleceniem, żeby ją zepsuł. Najważniejsze cztery części (zlecenia, pętla, limity, badanie) przeszły to dwa razy: drugi recenzent próbował obalić ustalenia pierwszego i szukał dalej. Autorzy i recenzenci to agenci AI, nie ludzie.
 
-Znaleźli razem około 200 błędów. Najgroźniejsze, wszystkie naprawione:
+Na koniec pięciu nowych recenzentów sprawdziło całość jeszcze raz: zgodność z planem, instrukcje, bezpieczeństwo, pieniądze i pętlę handlową. Każdą większą naprawę po nich obejrzał następny.
 
-- Wpłata na rachunek wyłączała limit straty dnia.
+Znaleźli razem ponad 250 błędów i braków. Najgroźniejsze, wszystkie naprawione:
+
+- Wpłata na rachunek wyłączała limit straty dnia, a system mógł wziąć własny zysk za wpłatę.
+- Gdy baza albo terminal stanęły między decyzją a zleceniem, zlecenie wychodziło po nowej cenie, ale ze starą wielkością.
 - Gdy broker nie pokazywał historii transakcji, wyłącznik awaryjny nie zamykał pozostałych pozycji.
 - Po świątecznym piątku pozycja na DAX-ie zostawała na weekend.
 - Tabela zarobków opisywała inny zestaw strategii niż ten, który będzie działał na demo.

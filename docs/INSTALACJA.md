@@ -174,7 +174,7 @@ Przeczytaj też linie z `uwaga`. Najważniejsza jest `symbols`. Mówi, jaka czę
 | W linii `symbols` | Co znaczy |
 |---|---|
 | `zloto 50% sygnalow` | przy połowie sygnałów na złocie najmniejsza pozycja mieści się w limicie, resztę system odrzuci |
-| `razem okolo 14 transakcji miesiecznie` | mniej więcej tylu transakcji się spodziewaj, jeśli sygnałów będzie tyle co w latach 2024–2026 |
+| `razem okolo 14 sygnalow miesiecznie` | tyle sygnałów w miesiącu zmieści się na koncie, jeśli będzie ich tyle co w latach 2024–2026; transakcji będzie trochę mniej, bo część zatrzymają inne zasady |
 | `wiec system nie zawrze zadnej transakcji` | najmniejsza pozycja jest wszędzie za duża |
 | `broker nie ma: …` | system nie znalazł tego rynku; jeśli broker nazywa go inaczej, wpisz tę nazwę w `desk.toml` |
 | `nie wiadomo: …` | broker nie podał warunków albo historii tego rynku, powód stoi w nawiasie; otwórz wykres M1 tego rynku, odczekaj kilka minut i powtórz `desk doctor` |
