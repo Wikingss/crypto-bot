@@ -6,6 +6,7 @@
 param([hashtable] $FakeWorld = @{}, $FakeCalls = (New-Object 'Collections.Generic.List[string]'))
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$ErrorView = 'NormalView'  # errors look in PowerShell 7 as they do in 5.1, so both find the same faults
 . (Join-Path $PSScriptRoot 'assertions.ps1')
 
 $Repository = Split-Path (Split-Path $PSScriptRoot)

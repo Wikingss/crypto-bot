@@ -92,4 +92,5 @@ jobs:
       - name: Run the scripts against a make-believe Windows
         run: ./tests/deploy/run.ps1
       - name: Install, start, update, harden and remove the desk for real
+        if: ${{ !cancelled() }} # a failed test above says nothing about this one
         run: ./tests/deploy/on-windows.ps1

@@ -277,7 +277,7 @@ Test 'a program that writes to stderr has not failed, and what it says is easy t
     $run = Invoke-Script install.ps1
     Confirm-Equal 1 $run.Code
     Confirm-Text $run.Text '(?m)^stderr of icacls '  # a line of its own, without the frame that PowerShell draws around errors
-    Confirm-True ($run.Text -notmatch 'Write-Error|CategoryInfo') 'no noise'
+    Confirm-True ($run.Text -notmatch '(?s)stderr of icacls .*CategoryInfo') 'and nothing of that frame after it'
 }
 
 Test 'a desk that ends right after its start is reported' {
