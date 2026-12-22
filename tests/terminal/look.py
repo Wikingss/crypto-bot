@@ -34,6 +34,7 @@ def say(*words):
 
 
 def picture(name):
+    """The desktop. Not once an account is logged in: its number and its owner's name may stand there."""
     script = [
         "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
         "-File", str(HERE / "picture.ps1"), "-Name", name,
@@ -204,7 +205,6 @@ def log_in(login, password, server):
 
 def with_account(login, password, server):
     if not log_in(login, password, server):
-        picture("login")
         return 1
     questions()
     # an ordinary window of the terminal that waits for a person: Tools, Options

@@ -13,6 +13,8 @@ jobs:
     name: A real MetaTrader 5 terminal
     runs-on: windows-2025
     timeout-minutes: 30
+    env:
+      WITH_ACCOUNT: ${{ secrets.MT5_LOGIN != '' }}
     defaults:
       run:
         shell: powershell
@@ -31,5 +33,6 @@ jobs:
           MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
           MT5_PASSWORD: ${{ secrets.MT5_PASSWORD }}
           MT5_SERVER: ${{ secrets.MT5_SERVER }}
+      # GitHub hides the secrets in words, but not in a picture.
       - run: tests/terminal/picture.ps1
-        if: failure()
+        if: failure() && env.WITH_ACCOUNT == 'false'
