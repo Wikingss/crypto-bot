@@ -66,6 +66,26 @@ CREATE TABLE intents (
 ) STRICT;
 CREATE INDEX intents_state ON intents (mode, state);
 
+-- The simulated account of DRY_RUN. One row is one position, open while `time_close` is empty.
+CREATE TABLE paper (
+    identifier  INTEGER PRIMARY KEY,
+    symbol      TEXT NOT NULL,
+    side        INTEGER NOT NULL CHECK (side IN (1, -1)),
+    volume      REAL NOT NULL,
+    price_open  REAL NOT NULL,
+    sl          REAL NOT NULL,
+    tp          REAL NOT NULL,
+    time_open   TEXT NOT NULL,
+    magic       INTEGER NOT NULL,
+    comment     TEXT NOT NULL,
+    checked     TEXT NOT NULL,
+    time_close  TEXT,
+    price_close REAL,
+    profit      REAL NOT NULL DEFAULT 0,
+    costs       REAL NOT NULL DEFAULT 0,
+    reason      TEXT
+) STRICT;
+
 CREATE TABLE equity (
     mode      TEXT NOT NULL,
     ts        TEXT NOT NULL,

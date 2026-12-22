@@ -74,6 +74,13 @@ class Assessment:
         return all(c.ok for c in self.checks)
 
 
+def allowance(state: RiskState, limits: RiskLimits) -> float:
+    """Money that one new trade may risk now."""
+    capital = min(state.balance, state.equity)
+    eased = state.peak - capital >= EASE_FROM * limits.drawdown * state.peak
+    return limits.per_trade * capital * (EASED_RISK if eased else 1.0)
+
+
 def assess(
     state: RiskState, limits: RiskLimits, spec: SymbolSpec, stop_distance: float, *, bet: str
 ) -> Assessment:
@@ -82,9 +89,7 @@ def assess(
     if not all(math.isfinite(x) and x > 0 for x in numbers):
         return Assessment(0.0, 0.0, (Check("numbers", False, "niepoprawny stan rachunku albo stop loss"),))
 
-    capital = min(state.balance, state.equity)
-    eased = state.peak - capital >= EASE_FROM * limits.drawdown * state.peak
-    budget = limits.per_trade * capital * (EASED_RISK if eased else 1.0)
+    capital, budget = min(state.balance, state.equity), allowance(state, limits)
     volume = spec.volume_for(budget, stop_distance)
     risk = volume * spec.loss_per_lot(stop_distance)
     open_risk = sum(max(e.risk, 0.0) for e in state.exposures)

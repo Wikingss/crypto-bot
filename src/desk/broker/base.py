@@ -27,6 +27,10 @@ class BrokerError(RuntimeError):
 class Market(Protocol):
     """Read-only side: prices and contract terms."""
 
+    def connect(self) -> None: ...
+
+    def close(self) -> None: ...
+
     def terminal(self) -> Terminal: ...
 
     def symbols(self) -> Sequence[str]:
@@ -49,10 +53,6 @@ class Market(Protocol):
 
 class Broker(Market, Protocol):
     """The full interface, including the account."""
-
-    def connect(self) -> None: ...
-
-    def close(self) -> None: ...
 
     def account(self) -> Account: ...
 
