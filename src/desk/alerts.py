@@ -1,0 +1,209 @@
+"""Messages to the owner's phone.
+
+The journal is the outbox: whoever notices trouble writes a `critical` event, and only the supervisor
+sends. A message can therefore be late but not lost; when the desk dies between the answer of the
+service and the note of it, the message comes twice.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+import httpx
+
+from desk.reports import describe, discreet, local
+from desk.store.db import Database, Event, dumps, iso, parse
+
+#: Most messages in any `WINDOW`. A phone that rings all night gets switched off.
+LIMIT = 10
+WINDOW = timedelta(minutes=10)
+#: Beginning of `ref` of a journal entry that goes to the phone although it is no alarm.
+PHONE = "phone:"
+TIMEOUT = httpx.Timeout(5)
+
+_KEY = "alerts"
+_LENGTH = 800
+
+
+def passed(since: datetime, now: datetime, span: timedelta) -> bool:
+    """Has this much time gone by? Nobody waits for a time that a corrected clock has taken back."""
+    return not since <= now < since + span
+
+
+@dataclass
+class Backoff:
+    """Growing pauses between attempts: 5, 10, 20 ... at most 300 seconds."""
+
+    failures: int = 0
+    last: datetime | None = None
+
+    def failed(self, now: datetime) -> None:
+        self.failures += 1
+        self.last = now
+
+    def reset(self) -> None:
+        self.failures, self.last = 0, None
+
+    @property
+    def pause(self) -> timedelta:
+        return timedelta(seconds=min(5 * 2 ** (self.failures - 1), 300) if self.failures else 0)
+
+    def ready(self, now: datetime) -> bool:
+        return self.last is None or passed(self.last, now, self.pause)
+
+
+class Address:
+    """A service outside the desk. Every outage is journalled once, without the address: it is a secret."""
+
+    def __init__(self, db: Database, http: httpx.Client, url: str, name: str, *, denial: str = "") -> None:
+        """`denial` in the body of an answer means a refusal although the status says success."""
+        self._db, self._http, self._name, self._denial = db, http, name, denial
+        self.url = url.strip()
+        self._backoff = Backoff()
+        self._down = False
+
+    def ready(self, now: datetime) -> bool:
+        return bool(self.url) and self._backoff.ready(now)
+
+    def call(self, method: str, **request: Any) -> str:
+        """What went wrong, or an empty text."""
+        try:
+            answer = self._http.request(method, self.url, timeout=TIMEOUT, **request)
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            return type(exc).__name__
+        if not answer.is_success:
+            return f"kod {answer.status_code}"
+        return "adres nieznany" if self._denial and self._denial in answer.text else ""
+
+    def attempt(self, now: datetime, method: str, **request: Any) -> bool:
+        """Call, and keep account of outages."""
+        problem = self.call(method, **request)
+        if problem:
+            self._backoff.failed(now)
+        else:
+            self._backoff.reset()
+        if bool(problem) is not self._down:
+            text = (
+                f"{self._name}: nie dochodzi ({problem}), ponawiam"
+                if problem
+                else f"{self._name}: znowu dochodzi"
+            )
+            severity = "warning" if problem else "info"
+            self._db.log("supervisor", "system", {"message": text}, now=now, severity=severity)
+            self._down = bool(problem)
+        return not problem
+
+
+class Alerts:
+    def __init__(self, db: Database, http: httpx.Client, url: str, *, hide: Sequence[str] = ()) -> None:
+        self._db = db
+        self._phone = Address(db, http, url, "powiadomienie na telefon")
+        self._hide = (*hide, self._phone.url)
+        self._position: int | None = None
+        """Last event that needs no sending any more; `None` until it was read."""
+        self._sent: list[datetime] = []
+        self._unsaved = False
+
+    def say(self, text: str, *, urgent: bool = False) -> bool:
+        """Send at once, past the journal and the limit: for a moment in which the journal is out of reach."""
+        return bool(self._phone.url) and not self._phone.call("POST", **self._message(text, urgent=urgent))
+
+    def flush(self, now: datetime) -> None:
+        """Deliver what waits in the journal; cheap enough to be called every few seconds."""
+        position = self._load()
+        if self._unsaved:
+            self._save(now)
+        if self._phone.url and not self._free(now):
+            return
+        newest = int(self._db.query("SELECT COALESCE(MAX(id), 0) FROM events")[0][0])
+        waiting = self._waiting(position, newest)
+        if waiting and not self._phone.url:
+            self._moved(newest, now)
+            return
+        while waiting:
+            free = self._free(now)
+            if not free:
+                return
+            batch = waiting if free == 1 else waiting[:1]
+            text, urgent = _wording(batch, now)
+            if not self._phone.attempt(now, "POST", **self._message(text, urgent=urgent)):
+                return
+            self._sent.append(now)
+            self._moved(batch[-1].id, now)
+            waiting = waiting[len(batch) :]
+        self._position = newest
+
+    def _free(self, now: datetime) -> int:
+        """How many messages may leave now."""
+        self._sent = [t for t in self._sent if not passed(t, now, WINDOW)]
+        return LIMIT - len(self._sent) if self._phone.ready(now) else 0
+
+    def _waiting(self, after: int, newest: int) -> list[Event]:
+        rows = self._db.query(
+            "SELECT * FROM events WHERE id > ? AND id <= ? AND (severity = 'critical' OR ref LIKE ?)"
+            " ORDER BY id",
+            (after, newest, PHONE + "%"),
+        )
+        return [
+            Event(
+                r["id"],
+                parse(r["ts"]),
+                r["actor"],
+                r["kind"],
+                r["severity"],
+                r["ref"],
+                json.loads(r["payload"]),
+            )
+            for r in rows
+        ]
+
+    def _message(self, text: str, *, urgent: bool) -> dict[str, Any]:
+        text = discreet(text, self._hide)
+        if len(text) > _LENGTH:
+            text = text[: _LENGTH - 3] + "..."
+        headers = {"Content-Type": "text/plain; charset=utf-8", "Title": "Trading desk"}
+        if urgent:
+            headers |= {"Title": "Trading desk: ALARM", "Priority": "urgent"}
+        return {"content": text.encode(), "headers": headers}
+
+    # -- position ----------------------------------------------------------------------------
+
+    def _load(self) -> int:
+        if self._position is None:
+            row = self._db.one("SELECT value FROM controls WHERE key = ?", (_KEY,))
+            try:
+                stored = json.loads(row["value"]) if row else {}
+                self._sent = [parse(t) for t in stored.get("sent", [])]
+                self._position = int(stored.get("event", 0))
+            except (ValueError, TypeError, AttributeError):
+                self._position = 0  # an alarm that comes twice is better than one that never comes
+        return self._position
+
+    def _moved(self, position: int, now: datetime) -> None:
+        # in memory first: a database that refuses the note must not make the phone ring again
+        self._position, self._unsaved = position, True
+        self._save(now)
+
+    def _save(self, now: datetime) -> None:
+        value = dumps({"event": self._position, "sent": [iso(t) for t in self._sent]})
+        with self._db.write() as con:
+            con.execute(
+                "INSERT INTO controls(key, value, ts, actor) VALUES (?, ?, ?, 'supervisor')"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value, ts = excluded.ts",
+                (_KEY, value, iso(now)),
+            )
+        self._unsaved = False
+
+
+def _wording(batch: Sequence[Event], now: datetime) -> tuple[str, bool]:
+    last = batch[-1]
+    text = describe(last)
+    if last.severity == "critical":
+        text = f"{local(last.ts, now)} {text}"
+    if len(batch) > 1:
+        text = f"i {len(batch)} kolejnych, ostatni: {text}"
+    return text, any(e.severity == "critical" for e in batch)

@@ -1,0 +1,1071 @@
+"""The supervisor: processes come back, hanging ones are replaced, silence outside means trouble."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+import psutil
+import pytest
+
+from desk import board, supervisor, switches
+from desk.alerts import PHONE
+from desk.config import BrokerSettings, Secrets
+from desk.context import Context
+from desk.domain import Mode
+from desk.store.db import Database, insert, iso
+from desk.supervisor import AlreadyRunning, Supervisor, exclusive, left_behind
+from tests.factories import equity, intent
+from tests.supervisor_doubles import ALERTS, Desk, FakeChild, FakeClock, RunningClock, until
+
+NOW = datetime(2027, 1, 5, 15, 0, tzinfo=UTC)  # Tuesday, 10:00 in New York
+EVENING = datetime(2027, 1, 5, 22, 0, tzinfo=UTC)  # the trading day ends
+
+
+@pytest.fixture
+def db(tmp_path: Path) -> Iterator[Database]:
+    with Database(tmp_path / "desk.db") as database:
+        database.query("PRAGMA synchronous = OFF")  # hours of the desk in seconds; no power cut to survive
+        yield database
+
+
+@pytest.fixture
+def desk(db: Database, tmp_path: Path) -> Iterator[Desk]:
+    found = Desk(db, tmp_path, NOW)
+    yield found
+    found.http.close()
+
+
+# -- starting and restarting -----------------------------------------------------------------------
+
+
+def test_all_processes_start_at_once(desk):
+    desk.step()
+    assert [c.name for c in desk.born] == ["trader", "collector", "agents", "api"]
+    desk.run(60)
+    assert len(desk.born) == 4
+
+
+def test_a_process_that_keeps_dying_is_restarted_with_growing_pauses(desk):
+    desk.step()
+    pauses = []
+    for _ in range(9):
+        dead = desk["trader"]
+        dead.code = 1
+        desk.step(1)
+        died = desk.clock.now()
+        while desk["trader"] is dead:
+            desk.step(1)
+        pauses.append((desk["trader"].born - died).total_seconds())
+    assert pauses == [5, 10, 20, 40, 80, 160, 300, 300, 300]
+    assert desk.lives("api") == 1
+
+
+def test_after_ten_quiet_minutes_the_next_pause_is_short_again(desk):
+    desk.step()
+    for _ in range(4):
+        desk["trader"].code = 1
+        desk.run(60)
+    desk.run(600)
+    lives, messages = desk.lives("trader"), len(desk.internet.messages)
+    desk["trader"].code = 1
+    desk.step()
+    desk.step()
+    assert desk.lives("trader") == lives + 1
+    desk.run(700)
+    assert len(desk.internet.messages) == messages  # one death is nothing to call anybody about
+
+
+def test_a_program_that_cannot_be_started_does_not_stop_the_others(desk):
+    desk.fails_to_start["trader"] = FileNotFoundError(2, "nie ma takiego pliku")
+    desk.run(30)
+    assert {c.name for c in desk.born} == {"collector", "agents", "api"}
+    assert "nie ma takiego pliku" in desk.journal()[0]
+    del desk.fails_to_start["trader"]
+    desk.run(30)
+    assert desk.lives("trader") == 1
+
+
+def test_the_owner_is_woken_when_a_process_dies_again_and_again_and_told_when_it_is_over(desk):
+    desk.step()
+    for _ in range(3):
+        desk["collector"].code = 7
+        desk.run(45)
+    assert len(desk.journal("critical")) == 1
+    assert "zbieranie notowan" in desk.journal("critical")[0]
+    assert "kod 7" in desk.journal("critical")[0]
+    assert len(desk.internet.messages) == 1
+    desk["collector"].code = 7
+    desk.run(200)
+    assert len(desk.internet.messages) == 1  # one alarm for one trouble
+    assert len(desk.journal()) == 3  # and no new line for every further attempt
+    desk.run(700)
+    assert len(desk.internet.messages) == 2
+    assert "znowu pracuje" in desk.internet.messages[1]
+    assert desk.internet.requests[-1].headers.get("Priority") is None
+
+
+def test_a_single_death_is_a_warning_with_the_last_words_of_the_process(desk, tmp_path):
+    desk.step()
+    log = tmp_path / "logs" / "trader.log"
+    with log.open("a", encoding="utf-8") as file:
+        file.write("Traceback\nBrokerError: terminal nie odpowiada na rachunku 51234567\n\n")
+    desk["trader"].code = 1
+    desk.step()
+    (message,) = desk.journal()
+    assert "BrokerError: terminal nie odpowiada" in message
+    assert "51234567" not in message
+    assert desk.internet.messages == []
+
+
+def test_a_log_does_not_grow_without_limit(desk, tmp_path, monkeypatch):
+    monkeypatch.setattr(supervisor, "LOG_SIZE", 1000)
+    log = tmp_path / "logs" / "trader.log"
+    log.parent.mkdir()
+    for text in ("najstarsze", "stare"):
+        log.write_text(text * 1000, encoding="utf-8")
+        if desk.born:
+            desk["trader"].code = 1
+        desk.run(15)
+    assert log.with_suffix(".old").read_text(encoding="utf-8").startswith("stare")
+    assert log.stat().st_size < 1000
+    assert sorted(p.name for p in log.parent.iterdir() if "trader" in p.name) == ["trader.log", "trader.old"]
+
+
+def test_words_of_an_earlier_life_are_not_quoted(desk, tmp_path):
+    desk.step()
+    with (tmp_path / "logs" / "trader.log").open("a", encoding="utf-8") as file:
+        file.write("stary blad\n")
+    desk["trader"].code = 1
+    desk.run(20)
+    desk["trader"].code = 1
+    desk.step()
+    assert "ostatni komunikat: stary blad" in desk.journal()[0]
+    assert "komunikat" not in desk.journal()[1]
+
+
+# -- hanging processes -----------------------------------------------------------------------------
+
+
+def test_a_silent_process_is_stopped_and_replaced_and_the_others_are_left_alone(desk):
+    desk.run(30)
+    old = desk["trader"]
+    old.silent = True
+    desk.run(60)
+    assert old.code is None
+    desk.run(30)
+    assert old.asked
+    assert not old.killed
+    assert desk["trader"] is not old
+    assert [desk.lives(n) for n in ("trader", "collector", "agents", "api")] == [2, 1, 1, 1]
+    assert "nie daje znaku zycia" in desk.journal()[0]
+
+
+def test_a_process_that_ignores_the_request_is_killed(desk):
+    desk.run(30)
+    old = desk["api"]
+    old.silent, old.polite = True, False
+    desk.run(180)
+    assert old.killed
+    assert desk["api"] is not old
+
+
+def test_a_hanging_trader_that_cannot_be_stopped_gets_no_second_one_beside_it(desk):
+    desk.run(30)
+    pings = desk.internet.pings
+    desk["trader"].silent = desk["trader"].immortal = True
+    desk["trader"].polite = False
+    desk.run(600)
+    assert desk["trader"].killed
+    assert desk.lives("trader") == 1
+    (alarm,) = desk.journal("critical")
+    assert "handel" in alarm
+    assert "nie daje sie zatrzymac" in alarm
+    assert desk.internet.pings <= pings + 1
+
+
+def test_a_predecessor_that_cannot_be_stopped_keeps_the_new_one_from_starting(desk, monkeypatch):
+    old = FakeChild("trader", 7, NOW)
+    old.polite, old.immortal = False, True
+    monkeypatch.setattr(supervisor, "left_behind", lambda command: [old] if command[-1] == "trader" else [])
+    desk.run(120)
+    assert old.killed
+    assert desk.lives("trader") == 0  # two traders would double every order
+    assert desk.lives("api") == 1
+    assert "poprzedni proces nie daje sie zatrzymac" in desk.journal()[0]
+    old.code = -9
+    desk.run(400)
+    assert desk.lives("trader") == 1
+
+
+def test_a_busy_trader_is_left_alone_for_five_minutes(desk):
+    desk.run(30)
+    old = desk["trader"]
+    old.silent = True
+    board.beat(desk.db, "trader", desk.clock.now(), status="busy")
+    desk.run(295)
+    assert not old.asked
+    desk.run(30)
+    assert old.asked
+
+
+def test_a_starting_process_gets_five_minutes_for_its_first_sign_of_life(desk):
+    desk.step()
+    slow = desk["trader"]
+    slow.silent = True
+    # the last sign of its predecessor, before the desk was restarted
+    board.beat(desk.db, "trader", desk.clock.now() - timedelta(hours=1))
+    desk.run(290)
+    assert not slow.asked
+    desk.run(40)
+    assert slow.asked
+
+
+def test_a_computer_that_slept_does_not_lose_its_processes(desk):
+    for _ in range(2):  # what was in doubt after the first night is not held against anybody in the second
+        desk.run(30)
+        desk.beats = False
+        desk.step(8 * 3600)  # the first look after waking up: every sign of life is old
+        desk.beats = True
+    desk.run(120)
+    assert len(desk.born) == 4
+    assert desk.journal() == []
+
+
+@pytest.mark.parametrize("hours", [-3, 3])
+def test_a_corrected_clock_does_not_cost_a_process(desk, hours):
+    desk.run(30)
+    desk.beats = False
+    desk.step(hours * 3600)
+    desk.beats = True
+    desk.run(600)
+    assert len(desk.born) == 4
+    assert desk.journal() == []
+
+
+def test_a_doubt_begins_again_when_the_clock_is_set_back(desk):
+    desk.run(30)
+    desk["trader"].silent = True
+    while board.beats(desk.db)["supervisor"].status == "ok":
+        desk.step()
+    desk.step(-3600)
+    desk["trader"].silent = False
+    desk.run(60)
+    assert not desk["trader"].asked
+    assert len(desk.born) == 4
+
+
+def test_a_process_that_was_just_started_survives_a_clock_set_back(desk):
+    desk.step()
+    for child in desk.born:
+        child.silent = True
+    desk.step(-3 * 3600)
+    desk.run(60)
+    for child in desk.born:
+        child.silent = False
+    desk.run(60)
+    assert len(desk.born) == 4
+
+
+# -- the database does not answer ------------------------------------------------------------------
+
+
+@pytest.fixture
+def locked(desk, tmp_path):
+    """Another program holds the database, so that nobody can read or write."""
+    desk.db.query("PRAGMA busy_timeout = 1")
+    other = sqlite3.connect(tmp_path / "desk.db", isolation_level=None)
+    yield other
+    other.close()
+
+
+def test_without_a_database_nobody_is_killed_and_the_owner_hears_of_it_once(desk, locked, caplog):
+    desk.run(30)
+    desk.beats = False
+    pings = desk.internet.pings
+    locked.execute("BEGIN EXCLUSIVE")
+    desk.run(900)
+    assert len(desk.born) == 4
+    assert desk.internet.pings == pings
+    assert len(desk.internet.messages) == 1
+    assert "baza" in desk.internet.messages[0]
+    locked.execute("ROLLBACK")
+    desk.beats = True
+    desk.run(120)
+    assert desk.internet.pings > pings
+    assert len(desk.born) == 4
+    assert any("baza" in text for text in desk.journal())
+    assert "Traceback" not in caplog.text
+
+
+def test_an_outage_is_told_as_soon_as_the_phone_can_be_reached(desk, locked):
+    desk.run(30)
+    desk.beats = False
+    locked.execute("BEGIN EXCLUSIVE")
+    desk.internet.answer = httpx.ConnectError("brak sieci")
+    desk.run(120)
+    desk.internet.answer = 200
+    desk.run(10)
+    assert len(desk.internet.messages) == 1
+
+
+def test_a_few_failed_looks_are_no_outage(desk, locked):
+    desk.run(30)
+    locked.execute("BEGIN IMMEDIATE")
+    desk.beats = False
+    desk.run(20)
+    locked.execute("ROLLBACK")
+    desk.beats = True
+    desk.run(60)
+    assert desk.internet.messages == []
+
+
+def test_a_dead_process_is_replaced_even_while_the_database_is_out(desk, locked):
+    desk.run(30)
+    desk.beats = False
+    locked.execute("BEGIN EXCLUSIVE")
+    desk["trader"].code = 1
+    desk.run(30)
+    assert desk.lives("trader") == 2
+
+
+# -- the outside watchdog --------------------------------------------------------------------------
+
+
+def test_the_outside_service_hears_from_a_healthy_desk_every_minute(desk):
+    desk.run(600)
+    assert 9 <= desk.internet.pings <= 11
+    assert desk.internet.messages == []
+
+
+def quiet_desk(desk: Desk) -> None:
+    """Healthy for a minute; what follows in a test must be the only reason for silence."""
+    desk.run(70)
+    assert desk.internet.pings >= 1
+    desk.internet.pings = 0
+
+
+def test_no_ping_while_the_kill_switch_is_on(desk, tmp_path):
+    quiet_desk(desk)
+    (tmp_path / "KILL").touch()
+    desk.run(300)
+    assert desk.internet.pings == 0
+    (tmp_path / "KILL").unlink()
+    desk.run(10)
+    assert desk.internet.pings == 1
+
+
+def test_no_ping_while_the_risk_manager_has_stopped_trading(desk):
+    quiet_desk(desk)
+    row = {"mode": "DRY_RUN", "day": "2027-01-05", "day_start_equity": 1.0, "high_water": 1.0}
+    with desk.db.write() as con:
+        insert(con, "risk_state", {**row, "halted": "obsuniecie", "updated": iso(NOW)})
+    desk.run(300)
+    assert desk.internet.pings == 0
+    switches.set_mode(desk.db, Mode.DEMO, actor="cli", now=NOW, reason="x")  # the halt is of the other mode
+    desk.run(10)
+    assert desk.internet.pings == 1
+
+
+@pytest.mark.parametrize("name", ["trader", "collector", "agents", "api"])
+def test_no_ping_while_any_process_is_missing(desk, name):
+    quiet_desk(desk)
+    desk.fails_to_start[name] = FileNotFoundError(2, "brak")
+    desk[name].code = 1
+    desk.run(300)
+    assert desk.internet.pings == 0
+
+
+def test_no_ping_before_every_process_has_spoken(desk):
+    board.beat(desk.db, "agents", NOW)  # a sign of the previous life proves nothing about this one
+    desk.step()
+    desk["agents"].silent = True
+    desk.run(200)
+    assert desk.internet.pings == 0
+
+
+def test_no_ping_while_a_process_is_silent(desk):
+    quiet_desk(desk)
+    desk["trader"].silent = True
+    desk["trader"].polite = False
+    desk.run(60)
+    pings = desk.internet.pings
+    desk.run(20)
+    assert desk.internet.pings == pings
+
+
+@pytest.mark.parametrize("answer", [500, httpx.ConnectError("brak sieci")])
+def test_a_failed_ping_is_retried_and_noted_once_without_its_address(desk, answer):
+    quiet_desk(desk)
+    desk.internet.answer = answer
+    desk.run(600)
+    notes = desk.journal()
+    assert len(notes) == 1
+    assert "tajny" not in notes[0]
+    desk.internet.answer = 200
+    desk.run(310)
+    assert desk.internet.pings >= 1
+
+
+def test_one_lost_ping_is_made_up_for_within_seconds(desk):
+    desk.run(30)
+    desk.internet.answer = 500
+    while desk.journal() == []:
+        desk.step()
+    pings, desk.internet.answer = desk.internet.pings, 200
+    desk.run(10)  # the next regular one is due in a minute, and by then the outside service may ring
+    assert desk.internet.pings == pings + 1
+
+
+def test_a_mistyped_ping_address_is_noticed_although_the_service_says_ok(desk):
+    desk.internet.body = b"OK (not found)"  # what healthchecks.io answers to an unknown identifier
+    desk.run(120)
+    assert any("adres nieznany" in text for text in desk.journal())
+
+
+def test_without_a_ping_address_nothing_is_called(db, tmp_path):
+    bare = Desk(db, tmp_path, NOW)
+    from desk.config import Secrets
+    from desk.context import Context
+    from desk.supervisor import Supervisor
+
+    ctx = Context(bare.ctx.settings, Secrets(), db, bare.ctx.store, bare.clock, tmp_path)
+    bare.supervisor = Supervisor(ctx, bare.commands, spawn=bare.spawn, http=bare.http)
+    bare.run(300)
+    assert bare.internet.requests == []
+    assert bare.journal() == []
+
+
+# -- own life --------------------------------------------------------------------------------------
+
+
+def test_the_supervisor_shows_its_own_sign_of_life(desk):
+    desk.run(60)
+    beat = board.beats(desk.db)["supervisor"]
+    assert beat.alive(desk.clock.now())
+    assert (beat.status, beat.detail) == ("ok", "")
+    assert beat.pid > 0
+    desk["agents"].code = 1
+    desk.step()
+    beat = board.beats(desk.db)["supervisor"]
+    assert beat.status == "degraded"
+    assert "agenci AI" in beat.detail
+
+
+def test_a_surprise_in_one_part_stops_the_ping_and_nothing_else(desk, monkeypatch):
+    desk.run(30)
+    pings = desk.internet.pings
+
+    def broken(*_: object) -> None:
+        raise ZeroDivisionError("niespodzianka")
+
+    monkeypatch.setattr("desk.supervisor.performance.days", broken)
+    equity(desk.db, NOW, 1000)
+    desk.clock.time = EVENING + timedelta(minutes=10)
+    desk["trader"].code = 1
+    desk.run(120)
+    assert desk.lives("trader") == 2
+    alarms = desk.journal("critical")
+    assert len(alarms) == 1
+    assert "ZeroDivisionError" in alarms[0]
+    assert len(desk.internet.messages) == 1
+    assert desk.internet.pings == pings
+
+
+def test_a_surprise_that_comes_back_is_told_again(desk, monkeypatch):
+    def broken(*_: object) -> None:
+        raise ZeroDivisionError("niespodzianka")
+
+    desk.run(30)
+    for _ in range(2):
+        with monkeypatch.context() as patch:
+            patch.setattr(supervisor, "halted", broken)
+            desk.run(120)
+        desk.run(120)
+    assert len(desk.journal("critical")) == 2
+
+
+def test_a_surprise_is_logged_without_secrets(desk, monkeypatch, caplog):
+    def broken(*_: object) -> None:
+        raise ValueError(f"unknown url type: {ALERTS}")
+
+    monkeypatch.setattr("desk.supervisor.Alerts.flush", broken)
+    desk.step()
+    assert "Traceback" in caplog.text
+    assert "unknown url type" in caplog.text
+    assert "tajny" not in caplog.text + str(desk.journal())
+
+
+# -- once a day ------------------------------------------------------------------------------------
+
+
+def copies(folder: Path) -> list[str]:
+    return sorted(p.name for p in (folder / "backup").iterdir())
+
+
+def test_after_the_session_the_owner_gets_one_summary(desk):
+    equity(desk.db, NOW, 1000)
+    intent(desk.db, NOW, net=3.2)
+    desk.run(60)
+    assert desk.internet.messages == []
+    desk.clock.time = EVENING
+    desk.run(60)
+    assert desk.internet.messages == []  # late settlements still belong to the day
+    desk.run(900)
+    (message,) = desk.internet.messages
+    assert message.startswith("SYMULACJA, wtorek 05.01.2027")
+    assert "+3.20" in message
+    (request,) = [r for r in desk.internet.requests if str(r.url) == ALERTS]
+    assert "Priority" not in request.headers  # nobody has to get up for it
+
+
+def test_a_day_that_the_trader_ended_early_is_summed_up_as_well(desk):
+    equity(desk.db, NOW, 1000)
+    lost = {"message": "strata dnia 2 procent, dzis nic juz nie otworze"}
+    desk.db.log("trader", "risk", lost, now=NOW, ref=f"{PHONE}day:2027-01-05", severity="warning")
+    desk.clock.time = EVENING + timedelta(hours=1)
+    desk.run(60)
+    first, summary = desk.internet.messages
+    assert first == lost["message"]
+    assert summary.startswith("SYMULACJA, wtorek 05.01.2027")
+    assert lost["message"] in summary  # among the problems of the day
+
+
+def test_a_restart_brings_no_second_summary_and_a_long_pause_only_the_last_one(db, tmp_path):
+    equity(db, NOW - timedelta(days=7), 1000)
+    told = []
+    for _ in range(3):  # the computer was off for days and is then restarted twice
+        restarted = Desk(db, tmp_path, datetime(2027, 1, 10, 12, 0, tzinfo=UTC))  # Sunday
+        restarted.run(30)
+        told += restarted.internet.messages
+    assert [m.splitlines()[0] for m in told] == ["SYMULACJA, piatek 08.01.2027"]
+    assert len(db.events(ref="copy:2027-01-08")) == 1
+
+
+def test_a_desk_without_results_sends_no_summary(desk):
+    desk.clock.time = EVENING + timedelta(hours=1)
+    desk.run(60)
+    assert desk.internet.messages == []
+
+
+def test_every_session_leaves_a_checked_copy_of_the_database(desk, tmp_path):
+    desk.db.log("trader", "order", {"message": "kupno"}, now=NOW)
+    desk.clock.time = EVENING + timedelta(hours=1)
+    desk.run(60)
+    assert copies(tmp_path) == ["desk-2027-01-05.db"]
+    with Database(tmp_path / "backup" / "desk-2027-01-05.db") as copy:
+        assert copy.verify_journal() == 1
+    assert desk.journal() == []
+    assert "wpisow w dzienniku: 1" in desk.journal("info")[-1]
+
+
+def test_the_last_fourteen_copies_are_kept_and_other_files_are_not_touched(desk, tmp_path):
+    folder = tmp_path / "backup"
+    folder.mkdir()
+    for day in range(1, 31):
+        (folder / f"desk-2026-12-{day:02d}.db").touch()
+    (folder / "desk-2026-01-01-120000.db").touch()  # made by hand
+    (folder / "notatki.txt").touch()
+    desk.clock.time = EVENING + timedelta(hours=1)
+    desk.run(60)
+    kept = copies(tmp_path)
+    assert kept[:1] == ["desk-2026-01-01-120000.db"]
+    assert kept[-1] == "notatki.txt"
+    assert kept[1:-1] == [f"desk-2026-12-{day:02d}.db" for day in range(18, 31)] + ["desk-2027-01-05.db"]
+
+
+def tampered(db: Database) -> None:
+    db.log("trader", "order", {"message": "sprzedaz"}, now=NOW)
+    with db.write() as con:
+        con.execute("DROP TRIGGER events_no_update")
+        con.execute("UPDATE events SET payload = '{}' WHERE id = 1")
+
+
+def test_a_journal_that_was_edited_wakes_the_owner_and_spares_the_good_copies(desk, tmp_path):
+    folder = tmp_path / "backup"
+    folder.mkdir()
+    good = [f"desk-2026-12-{day:02d}.db" for day in range(17, 31)]
+    for name in good:
+        (folder / name).touch()
+    tampered(desk.db)
+    desk.clock.time = EVENING + timedelta(hours=1)
+    desk.run(60)
+    (alarm,) = desk.journal("critical")
+    assert "dziennik zmieniony poza programem" in alarm
+    assert len(desk.internet.messages) == 1
+    assert copies(tmp_path) == [*good, "desk-2027-01-05-uszkodzona.db"]
+
+
+def test_damage_that_the_journal_does_not_show_wakes_the_owner_too(desk, tmp_path):
+    with sqlite3.connect(tmp_path / "desk.db") as other:
+        other.execute("PRAGMA writable_schema = ON")
+        other.execute("DELETE FROM sqlite_schema WHERE name = 'events_ref'")  # its pages belong to nobody
+    other.close()
+    # the evidence cannot be kept, as on Windows while the file is still open
+    (tmp_path / "backup" / "desk-2027-01-05-uszkodzona.db").mkdir(parents=True)
+    desk.clock.time = EVENING + timedelta(hours=1)
+    desk.run(60)
+    (alarm,) = desk.journal("critical")
+    assert "baza danych jest uszkodzona" in alarm
+
+
+def test_the_rubbish_of_an_interrupted_copy_is_no_damage(desk, tmp_path):
+    (tmp_path / "backup").mkdir()
+    (tmp_path / "backup" / "desk-2027-01-05.part").write_bytes(bytes(8192))  # after a power cut
+    desk.clock.time = EVENING + timedelta(hours=1)
+    desk.run(60)
+    assert desk.journal() == []
+    assert copies(tmp_path) == ["desk-2027-01-05.db"]
+
+
+def test_a_copy_that_sqlite_cannot_write_is_no_damage(desk, tmp_path):
+    (tmp_path / "backup" / "desk-2027-01-05.part-journal").mkdir(parents=True)  # in the way of its own file
+    desk.clock.time = EVENING + timedelta(hours=1)
+    desk.run(60)
+    (warning,) = desk.journal()
+    assert "nie udalo sie zrobic kopii bazy" in warning
+    assert desk.journal("critical") == []
+    assert copies(tmp_path) == ["desk-2027-01-05.part-journal"]
+
+
+def test_a_copy_that_cannot_be_made_is_reported_and_the_desk_works_on(desk, tmp_path):
+    (tmp_path / "backup").write_text("plik w miejscu katalogu", encoding="utf-8")
+    desk.clock.time = EVENING + timedelta(hours=1)
+    desk.run(120)
+    assert any("kopi" in text for text in desk.journal())
+    assert desk.internet.pings >= 1
+    assert len(desk.born) == 4
+
+
+def test_a_disk_that_is_almost_full_wakes_the_owner(desk, monkeypatch):
+    monkeypatch.setattr("desk.supervisor.SPACE", 10**18)
+    desk.clock.time = EVENING + timedelta(hours=1)
+    desk.run(60)
+    assert "dysk" in desk.journal("critical")[0]
+
+
+# -- stopping --------------------------------------------------------------------------------------
+
+
+def test_stopping_asks_all_at_once_and_kills_who_does_not_listen(desk):
+    desk.run(30)
+    desk["agents"].polite = False
+    started = desk.clock.now()
+    desk.supervisor.stop()
+    assert all(c.asked for c in desk.born)
+    assert [c.name for c in desk.born if c.killed] == ["agents"]
+    assert desk.clock.now() - started < timedelta(seconds=30)
+
+
+def test_stopping_with_an_open_position_on_the_demo_account_reaches_the_phone(desk):
+    desk.run(30)
+    intent(desk.db, mode="DEMO", state="UNKNOWN")  # left from before the simulation was chosen
+    desk.supervisor.stop()
+    (message,) = desk.internet.messages
+    assert "otwarte pozycje: 1" in message
+    assert "stop loss" in message
+
+
+def test_a_position_that_the_trader_closes_while_leaving_wakes_nobody(desk, monkeypatch):
+    switches.set_mode(desk.db, Mode.DEMO, actor="cli", now=NOW, reason="x")
+    desk.run(30)
+    trader, trade = desk["trader"], intent(desk.db, mode="DEMO")
+
+    def leave() -> None:
+        with desk.db.write() as con:
+            con.execute("UPDATE intents SET state = 'CLOSED' WHERE id = ?", (trade,))
+        trader.code = 0
+
+    monkeypatch.setattr(trader, "ask", leave)
+    desk.supervisor.stop()
+    assert desk.internet.messages == []
+    assert desk.journal("info")[-1] == "desk zatrzymany"
+
+
+def test_a_process_that_nothing_can_stop_is_counted_once(real, desk, worker, tmp_path, monkeypatch):
+    monkeypatch.setattr(supervisor, "PATIENCE", 0.4)
+    command, started = worker("stubborn"), []
+
+    def spawn(*given: Any) -> Any:
+        started.append(supervisor.spawn(*given))
+        return started[-1]
+
+    found = Supervisor(real, {"trader": command}, spawn=spawn, http=desk.http)
+    found.step()
+    until(lambda: pids(tmp_path))
+    (child,) = started
+    there = {child.pid, *(p.pid for p in left_behind(command))}  # on Windows also the launcher of Python
+    with monkeypatch.context() as patch:  # as if the system refused
+        patch.setattr(supervisor._Started, "kill", lambda _: None)
+        patch.setattr(supervisor._Found, "ask", lambda _: None)
+        patch.setattr(supervisor._Found, "kill", lambda _: None)
+        found.stop()
+    (alarm,) = desk.journal("critical")
+    assert alarm.endswith(f"dzialaja: {len(there)}")
+    child.kill()
+    until(lambda: child.poll() is not None)
+
+
+def test_stopping_a_simulation_wakes_nobody(desk):
+    desk.run(30)
+    intent(desk.db)
+    desk.supervisor.stop()
+    assert desk.internet.messages == []
+
+
+# -- real processes --------------------------------------------------------------------------------
+
+WORKER = """
+import os, signal, sys, time
+from pathlib import Path
+
+folder, manner = Path(sys.argv[1]), sys.argv[2]
+
+def bye(*_):
+    (folder / f"bye-{os.getpid()}").touch()
+    sys.exit(0)
+
+request = getattr(signal, "SIGBREAK", signal.SIGTERM)
+signal.signal(request, bye if manner == "polite" else signal.SIG_IGN)
+print("gotowy", flush=True)
+(folder / f"pid-{os.getpid()}").touch()
+for _ in range(2000):  # not for ever, in case that a test fails and forgets it
+    time.sleep(0.05)
+"""
+
+
+@pytest.fixture
+def real(desk: Desk) -> Iterator[Context]:
+    """A context in which waiting takes real time; whatever a test starts is ended with it."""
+    yield replace(desk.ctx, clock=RunningClock(NOW))
+    for process in psutil.Process().children(recursive=True):
+        with contextlib.suppress(psutil.NoSuchProcess):  # one of them may take others with it
+            process.kill()
+            process.wait(10)
+
+
+@pytest.fixture
+def worker(tmp_path: Path) -> Callable[[str], list[str]]:
+    script = tmp_path / "worker.py"
+    script.write_text(WORKER, encoding="utf-8")
+    return lambda manner: [sys.executable, str(script), str(tmp_path), manner]
+
+
+def pids(folder: Path, word: str = "pid") -> set[int]:
+    return {int(p.name.split("-")[1]) for p in folder.glob(f"{word}-*")}
+
+
+def test_a_real_process_is_asked_first_and_says_goodbye(real, desk, worker, tmp_path):
+    found = Supervisor(real, {"trader": worker("polite")}, http=desk.http)
+    found.step()
+    until(lambda: pids(tmp_path))
+    if (
+        sys.platform != "win32"
+    ):  # Ctrl+C in a window goes to a whole group, and only the supervisor may get it
+        assert {os.getpgid(p) for p in pids(tmp_path)} == pids(tmp_path)
+    found.stop()
+    assert pids(tmp_path, "bye") == pids(tmp_path)
+    assert left_behind(worker("polite")) == []
+    log = (tmp_path / "logs" / "trader.log").read_text(encoding="utf-8")
+    assert "gotowy" in log
+
+
+WINDOWLESS = """
+import sys, time
+from pathlib import Path
+from desk import supervisor
+from desk.clock import SystemClock
+
+folder, command = Path(sys.argv[1]), sys.argv[2:]
+child = supervisor.spawn(command, folder / "trader.log", folder)
+while not list(folder.glob("pid-*")):
+    time.sleep(0.05)
+sys.exit(len(supervisor.end([child], SystemClock())))
+"""
+
+
+def test_a_supervisor_without_a_window_asks_first_too(real, worker, tmp_path):
+    python = Path(sys.executable)
+    if (
+        sys.platform == "win32"
+    ):  # the scheduled task starts this one, and it can ask only on a foreign console
+        python = python.with_name("pythonw.exe")
+    script = tmp_path / "windowless.py"
+    script.write_text(WINDOWLESS, encoding="utf-8")
+    done = subprocess.run([python, script, tmp_path, *worker("polite")], timeout=60)
+    assert done.returncode == 0
+    assert pids(tmp_path, "bye") == pids(tmp_path) != set()
+
+
+def test_a_real_process_that_ignores_the_request_does_not_survive(real, desk, worker, tmp_path, monkeypatch):
+    monkeypatch.setattr(supervisor, "PATIENCE", 1.0)
+    found = Supervisor(real, {"trader": worker("stubborn")}, http=desk.http)
+    found.step()
+    until(lambda: pids(tmp_path))
+    found.stop()
+    assert pids(tmp_path, "bye") == set()
+    # on Windows the launcher of Python takes the real one with it, a moment later
+    until(lambda: not any(psutil.pid_exists(p) for p in pids(tmp_path)))
+
+
+def test_the_survivor_of_a_crashed_supervisor_goes_before_the_new_one_starts(real, desk, worker, tmp_path):
+    command = worker("polite")
+    old = supervisor.spawn(command, tmp_path / "old.log", tmp_path)  # nobody looks after this one any more
+    until(lambda: pids(tmp_path))
+    found = Supervisor(real, {"trader": command}, http=desk.http)
+    found.step()
+    assert old.poll() is not None
+    until(lambda: len(pids(tmp_path)) == 2)
+    assert left_behind(command)
+    assert "przetrwal" in desk.journal()[0]
+    found.stop()
+
+
+def test_a_process_of_another_desk_is_not_touched(real, desk, worker, tmp_path):
+    other = supervisor.spawn([*worker("polite"), "obcy"], tmp_path / "other.log", tmp_path)
+    until(lambda: pids(tmp_path))
+    found = Supervisor(real, {"trader": worker("polite")}, http=desk.http)
+    found.step()
+    found.stop()
+    assert other.poll() is None
+    assert left_behind([sys.executable]) == []  # a bare program name says nothing about whose it is
+    other.kill()
+    until(lambda: other.poll() is not None)
+
+
+def test_the_last_words_of_a_real_process_are_quoted(real, desk, tmp_path):
+    command = [sys.executable, "-c", "raise SystemExit('brak pliku z ustawieniami')", str(tmp_path)]
+    found = Supervisor(real, {"trader": command}, http=desk.http)
+    found.step()
+    until(lambda: found.step() or desk.journal())
+    assert "kod 1" in desk.journal()[0]
+    assert "brak pliku z ustawieniami" in desk.journal()[0]
+    found.stop()
+
+
+def test_the_log_has_every_word_at_once_and_in_any_alphabet(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONIOENCODING", "ascii")  # like a window that cannot show Polish letters
+    monkeypatch.delenv("PYTHONUNBUFFERED", raising=False)
+    log = tmp_path / "trader.log"
+    command = [sys.executable, "-c", "import time; print('zażółć'); time.sleep(60)"]
+    child = supervisor.spawn(command, log, tmp_path)
+    try:
+        until(lambda: "zażółć" in log.read_text(encoding="utf-8"))
+    finally:
+        child.kill()
+        until(lambda: child.poll() is not None)
+
+
+def test_a_process_starts_even_when_its_log_cannot_be_written(real, desk, worker, tmp_path):
+    (tmp_path / "logs").write_text("plik w miejscu katalogu", encoding="utf-8")
+    found = Supervisor(real, {"trader": worker("polite")}, http=desk.http)
+    found.step()
+    until(lambda: pids(tmp_path))
+    found.stop()
+
+
+# -- only one supervisor ---------------------------------------------------------------------------
+
+
+class Interrupted(RunningClock):
+    """The owner presses Ctrl+C while the supervisor waits for its next look."""
+
+    def sleep(self, seconds: float) -> None:
+        if seconds == supervisor.STEP:
+            raise KeyboardInterrupt
+        super().sleep(seconds)
+
+
+@pytest.fixture
+def alone(real: Context) -> Context:
+    """For `run`, which makes a client of its own: nobody to call, and one look is enough."""
+    return replace(real, clock=Interrupted(NOW), secrets=Secrets())
+
+
+def test_a_second_supervisor_is_refused(alone, tmp_path, monkeypatch):
+    monkeypatch.setattr(supervisor, "commands", lambda *_: {})
+    with (
+        exclusive(tmp_path / "supervisor.lock", alone.clock),
+        pytest.raises(AlreadyRunning, match="nadzorca"),
+    ):
+        supervisor.run(alone)
+    with exclusive(tmp_path / "supervisor.lock", alone.clock):
+        pass
+
+
+def test_a_lock_of_a_dying_process_is_waited_for(tmp_path):
+    clock = FakeClock(NOW)
+    first = exclusive(tmp_path / "trader.lock", clock)
+    first.__enter__()
+    clock.on_sleep = lambda: (
+        first.__exit__(None, None, None) if clock.now() > NOW + timedelta(seconds=3) else None
+    )
+    with exclusive(tmp_path / "trader.lock", clock, patience=10):
+        assert clock.now() - NOW < timedelta(seconds=5)
+
+
+HOLDER = """
+import sys, time
+from pathlib import Path
+from desk.clock import SystemClock
+from desk.supervisor import exclusive
+
+with exclusive(Path(sys.argv[1]), SystemClock()):
+    print("mam", flush=True)
+    time.sleep(60)
+"""
+
+
+def test_the_lock_is_free_after_its_holder_was_killed(tmp_path):
+    path = tmp_path / "supervisor.lock"
+    command = [sys.executable, "-c", HOLDER, str(path)]
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as holder:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == b"mam"
+        with pytest.raises(AlreadyRunning), exclusive(path, RunningClock(NOW)):
+            pass
+        holder.kill()
+    with exclusive(path, RunningClock(NOW), patience=10):
+        pass
+
+
+def test_an_interrupted_supervisor_takes_its_processes_with_it(alone, worker, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        supervisor, "commands", lambda *_: {"trader": worker("polite"), "api": worker("stubborn")}
+    )
+    monkeypatch.setattr(supervisor, "PATIENCE", 1.0)
+    with pytest.raises(KeyboardInterrupt):
+        supervisor.run(alone)
+    assert left_behind(worker("polite")) + left_behind(worker("stubborn")) == []
+    said = [e.payload["message"] for e in reversed(alone.db.events(kind="system"))]
+    assert (said[0], said[-1]) == ("desk uruchomiony", "desk zatrzymany")
+    with exclusive(tmp_path / "supervisor.lock", alone.clock):
+        pass
+
+
+# -- the terminal ----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def terminal(tmp_path: Path) -> Iterator[Callable[[str], subprocess.Popen[bytes]]]:
+    """Starts a copy of a small system program that waits for its input, as if it were MetaTrader."""
+    windows = sys.platform == "win32"
+    source = Path(os.environ["COMSPEC"] if windows else str(shutil.which("cat")))
+    started: list[subprocess.Popen[bytes]] = []
+
+    def start(folder: str) -> subprocess.Popen[bytes]:
+        program = tmp_path / folder / "terminal64.exe"
+        program.parent.mkdir(exist_ok=True)
+        if not program.exists():
+            shutil.copy(source, program)
+        command: Sequence[str] = [str(program), "/k"] if windows else [str(program)]
+        started.append(subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL))
+        return started[-1]
+
+    yield start
+    for process in started:
+        process.kill()
+        process.communicate()
+
+
+def hangs(desk: Desk) -> None:
+    """The trader stops answering and is replaced; afterwards the new one works."""
+    lives, desk["trader"].silent = desk.lives("trader"), True
+    while desk.lives("trader") == lives:
+        desk.step()
+    desk.run(30)
+
+
+def test_the_terminal_is_closed_when_the_trader_hangs_again_within_an_hour(db, tmp_path, terminal):
+    ours, other = terminal("MT5"), terminal("Inny terminal")
+    program = str(tmp_path / "MT5" / "terminal64.exe")
+    desk = Desk(db, tmp_path, NOW, broker={"terminal": program})
+    desk.clock.on_sleep = lambda: time.sleep(0.01)  # a real program needs real time to go
+    desk.run(30)
+    hangs(desk)
+    assert ours.poll() is None
+    assert desk.journal("critical") == []
+    hangs(desk)
+    assert ours.wait(5) is not None
+    assert other.poll() is None
+    (alarm,) = desk.journal("critical")
+    assert "zamknieto tez program MetaTrader" in alarm
+    desk.http.close()
+
+
+def test_a_terminal_that_does_not_run_is_called_missing(desk):
+    desk.run(30)
+    hangs(desk)
+    hangs(desk)
+    (alarm,) = desk.journal("critical")
+    assert "nie znaleziono programu MetaTrader" in alarm
+
+
+def test_a_terminal_that_cannot_be_closed_is_not_called_missing(db, tmp_path, terminal, monkeypatch):
+    ours = terminal("MT5")
+    monkeypatch.setattr(supervisor._Found, "ask", lambda _: None)  # as if the system refused
+    monkeypatch.setattr(supervisor._Found, "kill", lambda _: None)
+    desk = Desk(db, tmp_path, NOW, broker={"terminal": str(tmp_path / "MT5" / "terminal64.exe")})
+    desk.run(30)
+    hangs(desk)
+    hangs(desk)
+    assert ours.poll() is None
+    (alarm,) = desk.journal("critical")
+    assert "program MetaTrader nie daje sie zamknac" in alarm
+    desk.http.close()
+
+
+def test_two_hangs_far_apart_or_of_another_process_leave_the_terminal_alone(db, tmp_path, terminal):
+    ours = terminal("MT5")
+    desk = Desk(db, tmp_path, NOW, broker=BrokerSettings(terminal=str(tmp_path / "MT5" / "terminal64.exe")))
+    desk.run(30)
+    hangs(desk)
+    desk.run(3700)
+    hangs(desk)
+    for _ in range(3):
+        desk["collector"].silent = True
+        desk.run(400)
+    assert desk.lives("collector") > 2
+    assert ours.poll() is None
+    desk.http.close()
+
+
+# -- command lines ---------------------------------------------------------------------------------
+
+
+def test_the_processes_are_started_with_full_paths(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    found = supervisor.commands(Path("config/desk.toml"), Path("var"))
+    assert {name: line[-1] for name, line in found.items()} == {
+        "trader": "run",
+        "collector": "collect",
+        "agents": "agents",
+        "api": "serve",
+    }
+    assert set(found) | {"supervisor"} == set(board.SILENCE)
+    for line in found.values():
+        assert line[1:-1] == [
+            "-m",
+            "desk",
+            "--config",
+            str(tmp_path / "config" / "desk.toml"),
+            "--state",
+            str(tmp_path / "var"),
+        ]
+
+
+def test_a_supervisor_without_a_window_starts_the_ordinary_python(monkeypatch):
+    monkeypatch.setattr(sys, "executable", str(Path("/venv") / "pythonw.exe"))
+    line = supervisor.commands(Path("config/desk.toml"), Path("var"))["trader"]
+    assert Path(line[0]).name == "python.exe"

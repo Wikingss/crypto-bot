@@ -1,0 +1,671 @@
+"""Keeps the desk running unattended: starts its processes, replaces dead and hanging ones, tells the owner.
+
+This is a process of its own because the MetaTrader5 library holds Python's global lock while it waits
+for the terminal: a trader whose terminal hangs cannot notice anything itself, not even in a thread.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import os
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import traceback
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from functools import partial
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from typing import IO, Protocol
+
+import httpx
+import psutil
+
+from desk import board, performance, switches
+from desk.alerts import PHONE, Address, Alerts, Backoff, passed
+from desk.clock import Clock, is_session, trading_day
+from desk.context import DEFAULT_CONFIG, Context
+from desk.domain import Mode
+from desk.reports import LABELS, alive, daily, discreet, halted, private, unsettled
+from desk.store.db import Database, JournalBroken, iso
+
+#: Every process of the desk and the command that runs it.
+WORKERS = {"trader": "run", "collector": "collect", "agents": "agents", "api": "serve"}
+
+STEP = 5.0
+#: Seconds that a process gets to finish by itself. On Windows a sleeping Python learns of the request
+#: only when it wakes up, and the processes sleep for up to ten seconds.
+PATIENCE = 15.0
+#: Silence counts only if it lasts until a second look: after a sleep of the whole computer, or a
+#: correction of its clock, every sign of life is old.
+DOUBT = timedelta(seconds=15)
+QUIET = timedelta(minutes=10)
+#: Deaths in a row, without quiet minutes in between, that wake the owner.
+ALARM = 3
+HANGS = timedelta(hours=1)
+PING = timedelta(seconds=60)
+OUTAGE = timedelta(seconds=30)
+#: The last trades of a day are settled within minutes after its end.
+SETTLED = timedelta(minutes=5)
+COPIES = 14
+SPACE = 2 * 1024**3
+LOG_SIZE = 5_000_000
+
+_PAUSE = 0.2
+_PAGE = "=== start"
+_log = logging.getLogger(__name__)
+
+
+class AlreadyRunning(RuntimeError):
+    """Another process does this job in the same state directory."""
+
+
+class Damaged(RuntimeError):
+    """The database or its journal cannot be trusted any more."""
+
+
+class Child(Protocol):
+    @property
+    def pid(self) -> int: ...
+
+    def poll(self) -> int | None:
+        """Exit code, or `None` while the process runs."""
+
+    def ask(self) -> None:
+        """Request to finish. The process may ignore it."""
+
+    def kill(self) -> None: ...
+
+
+type Spawn = Callable[[Sequence[str], Path, Path], Child]
+
+
+# -- the two systems -------------------------------------------------------------------------------
+
+if sys.platform == "win32":
+    import ctypes
+    import msvcrt
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    def _has_console() -> bool:
+        return bool(_kernel32.GetConsoleProcessList((ctypes.c_uint32 * 1)(), 1))
+
+    def _creation_flags() -> int:
+        """A group of its own, so that Ctrl+Break can be addressed to this process alone.
+
+        With a console the child shares it. Without one it would open a window, unless told not to.
+        The priority is set because scheduled tasks run below normal and hand that down.
+        """
+        window = 0 if _has_console() else subprocess.CREATE_NO_WINDOW
+        return subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.NORMAL_PRIORITY_CLASS | window
+
+    def _ask(process: subprocess.Popen[bytes]) -> None:
+        """Ctrl+Break reaches only processes on the sender's own console, so visit theirs if we have none."""
+        visiting = not _has_console() and bool(_kernel32.AttachConsole(process.pid))
+        try:
+            process.send_signal(signal.CTRL_BREAK_EVENT)
+        finally:
+            if visiting:
+                _kernel32.FreeConsole()
+
+    def _lock(file: IO[bytes]) -> bool:
+        file.seek(0)
+        try:
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+
+    def _unlock(file: IO[bytes]) -> None:
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+
+else:
+    import fcntl
+
+    def _creation_flags() -> int:
+        return 0
+
+    def _ask(process: subprocess.Popen[bytes]) -> None:
+        process.terminate()
+
+    def _lock(file: IO[bytes]) -> bool:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        return True
+
+    def _unlock(file: IO[bytes]) -> None:
+        fcntl.flock(file, fcntl.LOCK_UN)
+
+
+@contextmanager
+def exclusive(path: Path, clock: Clock, patience: float = 0.0) -> Iterator[None]:
+    """Hold a lock file. The system frees it when the holder dies, however it dies; the file means nothing."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("ab") as file:
+        for _ in range(round(patience / _PAUSE)):
+            if _lock(file):
+                break
+            clock.sleep(_PAUSE)
+        else:
+            if not _lock(file):
+                name = LABELS.get(path.stem, path.stem)
+                raise AlreadyRunning(f"{name}: proces juz dziala w katalogu {path.parent}")
+        try:
+            yield
+        finally:
+            _unlock(file)
+
+
+# -- processes -------------------------------------------------------------------------------------
+
+
+class _Started:
+    """A process of ours."""
+
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        self._process, self.pid = process, process.pid
+
+    def poll(self) -> int | None:
+        return self._process.poll()
+
+    def ask(self) -> None:
+        _ask(self._process)
+
+    def kill(self) -> None:
+        self._process.kill()
+
+
+class _Found:
+    """A process that somebody else started. On Windows it cannot be asked, only ended."""
+
+    def __init__(self, process: psutil.Process) -> None:
+        self._process, self.pid = process, process.pid
+
+    def poll(self) -> int | None:
+        try:
+            gone = not self._process.is_running() or self._process.status() == psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            gone = True
+        except psutil.AccessDenied:
+            gone = False
+        return 0 if gone else None
+
+    def ask(self) -> None:
+        self._process.terminate()
+
+    def kill(self) -> None:
+        self._process.kill()
+
+
+def spawn(command: Sequence[str], log: Path, cwd: Path) -> Child:
+    """Start a process that writes to a file, so that it needs neither a window nor a living parent."""
+    environment = os.environ | {
+        "PYTHONIOENCODING": "utf-8:backslashreplace",
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONFAULTHANDLER": "1",
+    }
+    with log.open("ab") as output:
+        return _Started(
+            subprocess.Popen(  # noqa: S603 - the commands are our own
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                cwd=cwd,
+                env=environment,
+                start_new_session=True,
+                creationflags=_creation_flags(),
+            )
+        )
+
+
+def left_behind(command: Sequence[str]) -> list[Child]:
+    """Processes that run exactly this command and that nobody looks after: survivors of a crash.
+
+    The program itself is not compared. In a virtual environment on Windows it is a small launcher that
+    runs the real Python with the same arguments, and both have to go.
+    """
+    arguments = list(command[1:])
+    if not arguments:
+        return []
+    running = psutil.process_iter(["cmdline"])
+    return [_Found(p) for p in running if (p.info["cmdline"] or [])[1:] == arguments]
+
+
+def end(children: Sequence[Child], clock: Clock) -> list[Child]:
+    """Ask all of them to finish, wait, then use force. Returns those that are still there."""
+    for child in children:
+        with contextlib.suppress(OSError, psutil.Error):
+            child.ask()
+    left = _wait(children, clock, PATIENCE)
+    for child in left:
+        with contextlib.suppress(OSError, psutil.Error):
+            child.kill()
+    return _wait(left, clock, PATIENCE)
+
+
+def _wait(children: Sequence[Child], clock: Clock, seconds: float) -> list[Child]:
+    # sleeps are counted, not measured: the clock may be corrected meanwhile
+    for _ in range(round(seconds / _PAUSE)):
+        if all(c.poll() is not None for c in children):
+            break
+        clock.sleep(_PAUSE)
+    return [c for c in children if c.poll() is None]
+
+
+def close_terminal(program: Path, clock: Clock) -> str:
+    """Close every copy of this one program file, other terminals stay open. Says what came of it."""
+    found: list[Child] = []
+    for process in psutil.process_iter(["exe"]):
+        with contextlib.suppress(OSError):
+            if process.info["exe"] and os.path.samefile(process.info["exe"], program):
+                found.append(_Found(process))
+    if not found:
+        return "nie znaleziono programu MetaTrader"
+    stays = end(found, clock)
+    return "program MetaTrader nie daje sie zamknac" if stays else "zamknieto tez program MetaTrader"
+
+
+def _new_page(log: Path, now: datetime) -> Path:
+    """Mark the beginning of a life, so that nobody takes the last words of an earlier one for new.
+
+    Returns the file to write to: nowhere if the log is out of reach, a process matters more than its log.
+    """
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):  # on Windows a file that somebody reads cannot be moved
+            if log.stat().st_size > LOG_SIZE:
+                log.replace(log.with_suffix(".old"))
+        with log.open("a", encoding="utf-8") as file:
+            file.write(f"{_PAGE} {iso(now)}\n")
+    except OSError:
+        return Path(os.devnull)
+    return log
+
+
+def _last_words(log: Path) -> str:
+    try:
+        with log.open("rb") as file:
+            file.seek(max(0, file.seek(0, os.SEEK_END) - 4096))
+            tail = file.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+    lines = [line.strip() for line in tail.splitlines() if line.strip()]
+    return lines[-1][:200] if lines and not lines[-1].startswith(_PAGE) else ""
+
+
+# -- the database ----------------------------------------------------------------------------------
+
+
+def checked_copy(db: Database, target: Path) -> int:
+    """Copy the live database and check the copy. Returns the number of journal entries.
+
+    The live file itself is not checked: that takes long, and a long read keeps the trader from writing.
+    A copy that fails is kept under another name and `Damaged` says what is wrong.
+    """
+    part = target.with_suffix(".part")
+    part.unlink(missing_ok=True)  # SQLite refuses to write over what a power cut may have left there
+    count, problem = 0, ""
+    try:
+        db.backup(part)
+        with Database(part) as copy:
+            count = copy.verify_journal()
+            verdict = str(copy.query("PRAGMA integrity_check(1)")[0][0])
+            problem = "" if verdict == "ok" else f"baza danych jest uszkodzona: {verdict}"
+    except JournalBroken as exc:
+        problem = str(exc)
+    except sqlite3.OperationalError:  # no space or no access, which says nothing about the database
+        part.unlink(missing_ok=True)
+        raise
+    except sqlite3.DatabaseError as exc:
+        problem = f"baza danych jest uszkodzona: {exc}"
+    if problem:
+        with contextlib.suppress(OSError):  # the alarm matters more than the evidence
+            part.replace(target.with_stem(f"{target.stem}-uszkodzona"))
+        raise Damaged(problem)
+    part.replace(target)
+    return count
+
+
+def _prune(folder: Path) -> None:
+    """Keep the youngest daily copies. Damaged ones are counted apart: they must not push out a good one."""
+    for pattern in ("desk-????-??-??.db", "desk-????-??-??-uszkodzona.db"):
+        for old in sorted(folder.glob(pattern))[:-COPIES]:
+            with contextlib.suppress(OSError):
+                old.unlink()
+
+
+def last_session(now: datetime) -> date:
+    """The latest trading day that is over."""
+    day = trading_day(now) - timedelta(days=1)
+    while not is_session(day):
+        day -= timedelta(days=1)
+    return day
+
+
+# -- the supervisor --------------------------------------------------------------------------------
+
+
+@dataclass
+class _Life:
+    """One process from its start to its end."""
+
+    child: Child
+    started: datetime
+    doubt: datetime | None = None
+    """Since when it has looked silent."""
+
+
+@dataclass
+class _Worker:
+    name: str
+    command: tuple[str, ...]
+    log: Path
+    life: _Life | None = None
+    backoff: Backoff = field(default_factory=Backoff)
+    hangs: list[datetime] = field(default_factory=list)
+
+    @property
+    def label(self) -> str:
+        return LABELS.get(self.name, self.name)
+
+    def works(self, beats: Mapping[str, board.Beat], now: datetime) -> bool:
+        """Has this very process, not a predecessor, given a sign of life lately?"""
+        beat = beats.get(self.name)
+        return self.spoke(beat) and beat is not None and alive(beat, now)
+
+    def spoke(self, beat: board.Beat | None) -> bool:
+        return self.life is not None and beat is not None and beat.time >= self.life.started
+
+
+class Supervisor:
+    def __init__(
+        self,
+        ctx: Context,
+        commands: Mapping[str, Sequence[str]],
+        spawn: Spawn = spawn,
+        http: httpx.Client | None = None,
+    ) -> None:
+        http = http or httpx.Client()
+        self._ctx, self._spawn, self._hide = ctx, spawn, private(ctx)
+        self._workers = [
+            _Worker(name, tuple(command), ctx.state_dir / "logs" / f"{name}.log")
+            for name, command in commands.items()
+        ]
+        self._alerts = Alerts(ctx.db, http, ctx.secrets.alert_url, hide=self._hide)
+        # healthchecks.io says "OK (not found)" to an address with a typing error
+        self._watchdog = Address(
+            ctx.db, http, ctx.secrets.ping_url, "sygnal dla straznika z zewnatrz", denial="not found"
+        )
+        self._pinged: datetime | None = None
+        self._surprises: set[str] = set()
+        self._outage: datetime | None = None
+        self._outage_told = False
+        self._summed: date | None = None
+        self._copied: date | None = None
+
+    def step(self) -> None:
+        """Look after everything once. Trouble in one part does not keep the others from being done."""
+        errors: list[sqlite3.Error] = []
+        beats: dict[str, board.Beat] = {}
+        attempt = partial(self._attempt, errors)
+        readable = attempt("odczyt znakow zycia", lambda: beats.update(board.beats(self._ctx.db)))
+        fine = [
+            attempt(w.label, partial(self._look_after, w, beats if readable else None)) for w in self._workers
+        ]
+        fine.append(attempt("znak zycia nadzorcy", self._beat))
+        if not errors:
+            fine.append(attempt("podsumowanie dnia", self._summarise))
+            fine.append(attempt("kopia bazy", self._copy))
+            fine.append(attempt("alarmy", lambda: self._alerts.flush(self._now())))
+        if all(fine) and not errors:
+            attempt("sygnal na zewnatrz", self._ping)
+        self._judge_database(errors)
+
+    def stop(self) -> None:
+        """End every process of the desk."""
+        end([w.life.child for w in self._workers if w.life is not None], self._ctx.clock)
+        # the system also knows a process whose start was interrupted half way
+        left = end([c for w in self._workers for c in left_behind(w.command)], self._ctx.clock)
+        for worker in self._workers:
+            worker.life = None
+        self._attempt([], "pozegnanie", partial(self._farewell, len(left)))
+
+    # -- processes ---------------------------------------------------------------------------
+
+    def _look_after(self, worker: _Worker, beats: Mapping[str, board.Beat] | None) -> None:
+        now, life = self._now(), worker.life
+        if life is None:
+            if worker.backoff.ready(now):
+                self._start(worker)
+            return
+        life.started = min(life.started, now)  # the clock was set back: the sign of life will be older too
+        code = life.child.poll()
+        if code is not None:
+            self._ended(worker, f"proces zakonczyl sie sam (kod {code})")
+        elif beats is None:
+            pass  # without the database nobody can say who is silent
+        elif worker.works(beats, now):
+            life.doubt = None
+            if worker.backoff.failures and passed(life.started, now, QUIET):
+                self._recovered(worker)
+        elif worker.spoke(beats.get(worker.name)) or passed(life.started, now, board.BUSY):
+            if life.doubt is None or now < life.doubt:
+                life.doubt = now
+            if passed(life.doubt, now, DOUBT):
+                self._replace(worker, life)
+
+    def _start(self, worker: _Worker) -> None:
+        """Never beside an older copy: two traders on one account would double every order."""
+        if survivors := left_behind(worker.command):
+            if end(survivors, self._ctx.clock):
+                self._ended(worker, "poprzedni proces nie daje sie zatrzymac")
+                return
+            self._tell("warning", f"{worker.label}: zatrzymano proces, ktory przetrwal poprzedniego nadzorce")
+        now = self._now()
+        log = _new_page(worker.log, now)
+        try:
+            child = self._spawn(worker.command, log, self._ctx.settings.home)
+        except OSError as exc:
+            self._ended(worker, f"nie da sie uruchomic ({exc.strerror or exc})")
+        else:
+            worker.life = _Life(child, now)
+
+    def _ended(self, worker: _Worker, what: str, *, alarm: bool = False) -> None:
+        worker.life = None
+        worker.backoff.failed(self._now())
+        times = worker.backoff.failures
+        if times > ALARM and not alarm:
+            return  # the owner knows
+        words = _last_words(worker.log)
+        quote = f"; ostatni komunikat: {words}" if words else ""
+        again = f"; ponowny start za {worker.backoff.pause.total_seconds():.0f} s"
+        self._tell(
+            "critical" if alarm or times == ALARM else "warning", f"{worker.label}: {what}{quote}{again}"
+        )
+
+    def _replace(self, worker: _Worker, life: _Life) -> None:
+        if end([life.child], self._ctx.clock):
+            raise RuntimeError("proces nie daje znaku zycia i nie daje sie zatrzymac")
+        now = self._now()
+        worker.hangs = [t for t in worker.hangs if not passed(t, now, HANGS)] + [now]
+        what, again = "proces nie daje znaku zycia, zatrzymany", False
+        if worker.name == "trader" and len(worker.hangs) > 1:
+            # a new trader would hang on the same terminal
+            closed = close_terminal(Path(self._ctx.settings.broker.terminal), self._ctx.clock)
+            what, again = f"{what} drugi raz w ciagu godziny; {closed}", True
+        self._ended(worker, what, alarm=again)
+
+    def _recovered(self, worker: _Worker) -> None:
+        alarmed = worker.backoff.failures >= ALARM
+        worker.backoff.reset()
+        if alarmed:
+            self._tell("info", f"{worker.label}: znowu pracuje", ref=f"{PHONE}{worker.name}")
+
+    # -- signs of life -----------------------------------------------------------------------
+
+    def _beat(self, status: str = "", detail: str = "") -> None:
+        idle = [w.label for w in self._workers if w.life is None or w.life.doubt is not None]
+        if not status:
+            status, detail = ("degraded", f"nie pracuje: {', '.join(idle)}") if idle else ("ok", "")
+        board.beat(self._ctx.db, "supervisor", self._now(), status=status, detail=detail, pid=os.getpid())
+
+    def _ping(self) -> None:
+        """Tell the outside service that all is well; its alarm goes off when these calls stop."""
+        now, db = self._now(), self._ctx.db
+        if not self._watchdog.ready(now) or not (self._pinged is None or passed(self._pinged, now, PING)):
+            return
+        beats = board.beats(db)
+        stopped = switches.killed(db, self._ctx.state_dir) or halted(db, switches.mode(db))
+        well = not stopped and all(w.works(beats, now) for w in self._workers)
+        if well and self._watchdog.attempt(now, "GET"):
+            self._pinged = now
+
+    # -- once a day --------------------------------------------------------------------------
+
+    def _summarise(self) -> None:
+        now, db = self._now(), self._ctx.db
+        if (day := last_session(now - SETTLED)) == self._summed:
+            return
+        mode, ref = switches.mode(db), f"{PHONE}summary:{day}"
+        if performance.days(db, mode, day, 1) and not db.events(ref=ref, limit=1):
+            db.log("supervisor", "system", {"message": daily(db, mode, day)}, now=now, ref=ref)
+        self._summed = day
+
+    def _copy(self) -> None:
+        now, db = self._now(), self._ctx.db
+        if (day := last_session(now - SETTLED)) == self._copied:
+            return
+        ref, folder = f"copy:{day}", self._ctx.state_dir / "backup"
+        if not db.events(ref=ref, limit=1):
+            self._beat("busy", "kopia i kontrola bazy")
+            severity = "info"
+            try:
+                text = (
+                    f"kopia bazy zapisana, wpisow w dzienniku: {checked_copy(db, folder / f'desk-{day}.db')}"
+                )
+            except Damaged as exc:
+                severity, text = "critical", f"{exc}; dobre kopie sa w katalogu {folder}"
+            except (OSError, sqlite3.Error) as exc:
+                severity, text = "warning", f"nie udalo sie zrobic kopii bazy: {exc}"
+            _prune(folder)
+            db.log("supervisor", "system", {"message": text}, now=now, ref=ref, severity=severity)
+            if (free := shutil.disk_usage(self._ctx.state_dir).free) < SPACE:
+                self._tell("critical", f"dysk jest prawie pelny, wolne {free / 1024**3:.1f} GB")
+        self._copied = day
+
+    # -- trouble -----------------------------------------------------------------------------
+
+    def _attempt(self, errors: list[sqlite3.Error], name: str, action: Callable[[], None]) -> bool:
+        """Do one part. Whatever goes wrong is told once, and the supervisor lives on."""
+        try:
+            action()
+        except sqlite3.Error as exc:
+            errors.append(exc)
+            return False
+        except Exception as exc:  # noqa: BLE001 - nobody restarts the supervisor in the middle of the night
+            if name not in self._surprises:
+                self._surprises.add(name)
+                _log.error("%s\n%s", name, discreet(traceback.format_exc(), self._hide))
+                self._tell("critical", f"nadzorca, {name}: {type(exc).__name__}: {exc}", kind="error")
+            return False
+        self._surprises.discard(name)
+        return True
+
+    def _judge_database(self, errors: Sequence[sqlite3.Error]) -> None:
+        """The journal lies in the database, so its outage is told to the phone directly."""
+        now = self._now()
+        if not errors:
+            if self._outage_told:
+                self._tell("warning", "baza danych znowu odpowiada")
+            self._outage, self._outage_told = None, False
+        elif self._outage is None:
+            self._outage = now
+        elif not self._outage_told and passed(self._outage, now, OUTAGE):
+            text = f"baza danych nie odpowiada ({errors[0]}); desk nie moze pracowac"
+            _log.error(discreet(text, self._hide))
+            self._outage_told = self._alerts.say(text, urgent=True)
+
+    def _farewell(self, left: int) -> None:
+        if left:
+            self._tell("critical", f"desk zatrzymany, ale liczba procesow, ktore nadal dzialaja: {left}")
+        # the trader closes everything before it leaves, unless it hung, was dead or had no connection
+        if count := unsettled(self._ctx.db, Mode.DEMO, self._now()):
+            text = f"desk zatrzymany, a na rachunku demo sa otwarte pozycje: {count}"
+            self._tell("critical", f"{text}; pilnuje ich tylko stop loss u brokera")
+        else:
+            self._tell("info", "desk zatrzymany")
+        self._alerts.flush(self._now())
+
+    def _tell(self, severity: str, text: str, *, kind: str = "system", ref: str = "") -> None:
+        text = discreet(text, self._hide)
+        _log.log(logging.INFO if severity == "info" else logging.WARNING, "%s", text)
+        # when the journal is out of reach the log file has it, and the outage itself is told elsewhere
+        with contextlib.suppress(sqlite3.Error):
+            self._ctx.db.log(
+                "supervisor", kind, {"message": text}, now=self._now(), ref=ref, severity=severity
+            )
+
+    def _now(self) -> datetime:
+        return self._ctx.clock.now()
+
+
+def commands(config: Path, state_dir: Path) -> dict[str, list[str]]:
+    """Command lines with full paths: they tell the processes of this desk from those of any other."""
+    python = Path(sys.executable)
+    if python.name.lower() == "pythonw.exe":
+        python = python.with_name("python.exe")
+    start = [
+        str(python),
+        "-m",
+        "desk",
+        "--config",
+        str(config.resolve()),
+        "--state",
+        str(state_dir.resolve()),
+    ]
+    return {name: [*start, word] for name, word in WORKERS.items()}
+
+
+def run(ctx: Context, config: Path = DEFAULT_CONFIG) -> None:
+    """Keep the desk running until interrupted. `config` is the file that its processes are started with."""
+    with (
+        exclusive(ctx.state_dir / "supervisor.lock", ctx.clock),
+        _own_log(ctx.state_dir / "logs" / "supervisor.log"),
+        httpx.Client() as http,
+    ):
+        supervisor = Supervisor(ctx, commands(config, ctx.state_dir), http=http)
+        try:
+            supervisor._tell("info", "desk uruchomiony")
+            while True:
+                supervisor.step()
+                ctx.clock.sleep(STEP)
+        finally:
+            supervisor.stop()
+
+
+@contextmanager
+def _own_log(path: Path) -> Iterator[None]:
+    """Under the task scheduler nobody sees what the supervisor prints."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(path, maxBytes=LOG_SIZE, backupCount=1, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    level = _log.level
+    _log.addHandler(handler)
+    _log.setLevel(logging.INFO)
+    try:
+        yield
+    finally:
+        _log.removeHandler(handler)
+        _log.setLevel(level)
+        handler.close()

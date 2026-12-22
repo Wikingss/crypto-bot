@@ -1,0 +1,388 @@
+"""Texts for the owner: results with their label, old data marked as old, nothing invented."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from desk import board, reports, switches
+from desk.config import BrokerSettings, Secrets, Settings
+from desk.context import Context
+from desk.data.barstore import BarStore
+from desk.domain import Mode
+from desk.store.db import Database, Event, insert, iso
+from tests.factories import equity, intent
+from tests.supervisor_doubles import ALERTS, FakeClock
+
+NOW = datetime(2027, 1, 5, 15, 0, tzinfo=UTC)  # Tuesday, 16:00 in Poland, 10:00 in New York
+TUESDAY = date(2027, 1, 5)
+
+
+@pytest.fixture
+def db(tmp_path: Path) -> Iterator[Database]:
+    with Database(tmp_path / "desk.db") as database:
+        yield database
+
+
+@pytest.fixture
+def ctx(db: Database, tmp_path: Path) -> Context:
+    return Context(
+        settings=Settings(broker=BrokerSettings(login=54321), home=tmp_path),
+        secrets=Secrets(alert_url=ALERTS),
+        db=db,
+        store=BarStore(tmp_path / "bars"),
+        clock=FakeClock(NOW),
+        state_dir=tmp_path,
+    )
+
+
+def account(**more: object) -> board.AccountView:
+    fields = {
+        "source": "paper",
+        "server": "symulacja",
+        "login": "***67",
+        "currency": "USD",
+        "balance": 1003.2,
+        "equity": 1004.4,
+        "margin_free": 990.0,
+        "is_demo": True,
+        "hedging": True,
+    }
+    return board.AccountView.model_validate(fields | more)
+
+
+def problem(
+    db: Database, text: str, now: datetime = NOW, severity: str = "warning", kind: str = "error"
+) -> None:
+    db.log("trader", kind, {"message": text}, now=now, severity=severity)
+
+
+def halt(db: Database, reason: str, mode: str = "DRY_RUN") -> None:
+    row = {"mode": mode, "day": "2027-01-05", "day_start_equity": 1000.0, "high_water": 1000.0}
+    with db.write() as con:
+        insert(con, "risk_state", {**row, "halted": reason, "updated": iso(NOW)})
+
+
+# -- the day's summary -----------------------------------------------------------------------------
+
+
+def test_a_day_is_summed_up_in_four_short_lines(db):
+    equity(db, NOW - timedelta(days=1), 1000)  # the desk started on Monday
+    equity(db, NOW, 1000)
+    intent(db, NOW - timedelta(days=1), net=-1.2)
+    intent(db, NOW, net=5.0)
+    intent(db, NOW, net=-1.8)
+    board.post(db, account(), NOW)
+    assert reports.daily(db, Mode.DRY_RUN, TUESDAY).splitlines() == [
+        "SYMULACJA, wtorek 05.01.2027",
+        "Wynik dnia: +3.20 USD, transakcje: 2, w tym na plus: 1",
+        "Srednio na sesje: +1.00 USD (dopiero 2 sesje)",
+        "Problemy: brak",
+    ]
+
+
+def test_the_average_covers_the_last_twenty_sessions_with_the_idle_ones(db):
+    start = datetime(2026, 11, 2, 15, 0, tzinfo=UTC)
+    equity(db, start, 1000)
+    intent(db, start, net=1000.0)  # long ago, outside the last twenty
+    intent(db, NOW, net=40.0)
+    text = reports.daily(db, Mode.DRY_RUN, TUESDAY)
+    assert "Srednio na sesje: +2.00 (ostatnie 20 sesji)" in text
+
+
+@pytest.mark.parametrize(
+    ("mode", "source", "label"),
+    [
+        (Mode.DRY_RUN, "paper", "SYMULACJA"),
+        (Mode.DEMO, "mt5", "RACHUNEK DEMO"),
+        (Mode.DRY_RUN, "replay", "ODTWARZANIE HISTORII"),
+    ],
+)
+def test_every_summary_says_first_what_kind_of_money_it_is_about(db, mode, source, label):
+    equity(db, NOW, 1000, mode=mode.value)
+    board.post(db, account(source=source), NOW)
+    assert reports.daily(db, mode, TUESDAY).startswith(label)
+
+
+def test_a_currency_of_another_account_is_not_borrowed(db):
+    equity(db, NOW, 1000, mode="DEMO")
+    board.post(db, account(source="paper", currency="PLN"), NOW)
+    text = reports.daily(db, Mode.DEMO, TUESDAY)
+    assert "PLN" not in text
+    assert "Wynik dnia: 0.00, bez transakcji" in text
+
+
+def test_a_desk_that_never_ran_has_no_result(db):
+    text = reports.daily(db, Mode.DRY_RUN, TUESDAY)
+    assert "brak danych" in text
+    assert "0.00" not in text
+
+
+@pytest.mark.parametrize("day", [date(2027, 1, 9), date(2027, 1, 1)])  # Saturday, New Year
+def test_a_day_without_a_session_is_no_day_with_a_zero_result(db, day):
+    equity(db, NOW - timedelta(days=30), 1000)
+    text = reports.daily(db, Mode.DRY_RUN, day)
+    assert "rynki byly zamkniete" in text
+    assert "0.00" not in text
+
+
+def test_a_day_before_the_first_one_has_no_result(db):
+    equity(db, NOW, 1000)
+    text = reports.daily(db, Mode.DRY_RUN, date(2027, 1, 4))
+    assert "brak danych" in text
+    assert "0.00" not in text
+
+
+def test_a_day_on_which_the_desk_was_off_is_not_shown_as_a_quiet_day(db):
+    equity(db, NOW - timedelta(days=1), 1000)
+    assert "brak zapisow rachunku" in reports.daily(db, Mode.DRY_RUN, TUESDAY)
+
+
+def test_an_unsettled_trade_makes_the_result_provisional(db):
+    equity(db, NOW, 1000)
+    intent(db, NOW, net=5.0)
+    intent(db, state="UNKNOWN", opened=NOW)
+    intent(db, state="REJECTED", opened=NOW)
+    assert "nierozliczone: 1" in reports.daily(db, Mode.DRY_RUN, TUESDAY)
+
+
+def test_problems_of_the_day_are_counted_and_the_worst_ones_named(db):
+    equity(db, NOW, 1000)
+    problem(db, "wczorajszy", NOW - timedelta(days=1), "critical")
+    problem(db, "juz jutrzejszy", datetime(2027, 1, 5, 22, 0, tzinfo=UTC), "critical")
+    problem(db, "zlecenie bez odpowiedzi", NOW - timedelta(hours=1), "critical")
+    for number in range(5):
+        problem(db, f"ostrzezenie {number}", NOW + timedelta(minutes=number))
+    db.set_control("mode", "DRY_RUN", actor="cli", now=NOW)  # a decision of the owner is no problem
+    text = reports.daily(db, Mode.DRY_RUN, TUESDAY)
+    assert "Problemy: alarmy 1, ostrzezenia 5" in text
+    assert [line for line in text.splitlines() if line.startswith("- ")] == [
+        "- 15:00 zlecenie bez odpowiedzi",
+        "- 16:04 ostrzezenie 4",
+        "- 16:03 ostrzezenie 3",
+    ]
+
+
+def test_a_summary_stays_short_whatever_went_wrong(db):
+    equity(db, NOW, 1000)
+    for _ in range(500):
+        problem(db, "x" * 5000)
+    text = reports.daily(db, Mode.DRY_RUN, TUESDAY)
+    assert "ostrzezenia 500" in text
+    assert len(text) < 700
+
+
+# -- the state of the desk -------------------------------------------------------------------------
+
+
+def working(db: Database, now: datetime = NOW) -> None:
+    for name in board.SILENCE:
+        board.beat(db, name, now - timedelta(seconds=3), pid=100)
+    board.post(db, account(), now)
+    board.post(db, board.GateView(mode="DRY_RUN", open=True, blocked_by=[]), now)
+    board.post(db, board.PositionsView(rows=[]), now)
+
+
+def marked(text: str) -> list[str]:
+    """The lines that ask for the owner's attention; the headline has to agree with them."""
+    head, *lines = text.splitlines()
+    found = [line[2:] for line in lines if line.startswith("!")]
+    assert ("WYMAGA UWAGI" in head) is bool(found)
+    return found
+
+
+def test_a_working_desk_says_so_in_the_first_lines(db, ctx):
+    working(db)
+    text = reports.status(ctx, NOW)
+    assert text.splitlines()[0] == "Stan z 05.01.2027 16:00 (czas polski): wszystko pracuje"
+    assert "Tryb: SYMULACJA (DRY_RUN)" in text
+    assert "Nowe pozycje: dozwolone" in text
+    assert "handel: pracuje, znak zycia sprzed 3 s" in text
+    assert "1004.40 USD" in text
+    assert "STARE" not in text
+    assert marked(text) == []
+
+
+def test_an_empty_desk_shows_what_is_missing_and_no_numbers(ctx):
+    text = reports.status(ctx, NOW)
+    assert marked(text) == [
+        *(f"{label}: jeszcze sie nie zglosil" for label in reports.LABELS.values()),
+        "Rachunek: brak danych",
+        "Otwarte pozycje: brak danych",
+    ]
+    assert "0.00" not in text
+
+
+def test_when_the_trader_is_silent_its_last_words_are_marked_as_old(db, ctx):
+    working(db, NOW - timedelta(minutes=12))
+    text = reports.status(ctx, NOW)
+    assert "Nowe pozycje: nie wiadomo" in text
+    assert marked(text) == [
+        *(f"{label}: MILCZY od 12 min" for label in reports.LABELS.values()),
+        "Rachunek: SYMULACJA, kapital 1004.40 USD, saldo 1003.20 [STARE DANE sprzed 12 min]",
+        "Otwarte pozycje: brak [STARE DANE sprzed 12 min]",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("process", "beat", "words", "trouble"),
+    [
+        ("trader", "busy", "handel: zajety (szczegol)", False),
+        ("trader", "degraded", "handel: dziala czesciowo (szczegol)", True),
+        ("trader", "error", "handel: zglasza blad (szczegol)", True),
+        ("api", "degraded", "panel: dziala czesciowo (szczegol)", True),
+        # the desk trades without the agents, and nobody has to buy a key for them
+        ("agents", "degraded", "agenci AI: dziala czesciowo (szczegol)", False),
+        ("agents", "error", "agenci AI: zglasza blad (szczegol)", True),
+    ],
+)
+def test_a_process_that_cannot_do_its_work_is_marked(db, ctx, process, beat, words, trouble):
+    working(db)
+    board.beat(db, process, NOW, status=beat, detail="szczegol", pid=100)
+    text = reports.status(ctx, NOW)
+    assert words in text
+    assert marked(text) == ([f"{words}, znak zycia sprzed 0 s"] if trouble else [])
+
+
+def test_a_replay_is_an_old_story_and_no_silent_desk(db, ctx):
+    past = NOW - timedelta(days=201)
+    board.beat(db, "trader", past, pid=100)
+    board.post(db, account(source="replay"), past)
+    board.post(db, board.PositionsView(rows=[]), past)
+    equity(db, past, 1000)
+    intent(db, past, net=2.5)
+    text = reports.status(ctx, NOW)
+    head = "Stan z 18.06.2026 17:00 (czas polski): ODTWARZANIE HISTORII, a nie pracujacy system"
+    assert text.splitlines()[0] == head
+    assert marked(text) == []
+    assert "Rachunek: ODTWARZANIE HISTORII, kapital 1004.40 USD, saldo 1003.20\n" in text
+    assert "Dzis: +2.50 USD, transakcje: 1" in text
+    assert "znak zycia" not in text
+
+
+def test_a_time_from_the_future_is_not_fresh(db, ctx):
+    working(db, NOW + timedelta(hours=1))
+    text = reports.status(ctx, NOW)
+    assert "handel: MILCZY" in text
+    assert "Nowe pozycje: nie wiadomo" in text
+
+
+def test_everything_that_holds_trading_back_is_named(db, ctx, tmp_path):
+    working(db)
+    blocked = board.GateView(mode="DRY_RUN", open=False, blocked_by=["blokada ryzyka", "za godzine NFP"])
+    board.post(db, blocked, NOW)
+    switches.kill(db, tmp_path, actor="panel", now=NOW, reason="spread oszalal")
+    halt(db, "obsuniecie 5 procent")
+    text = reports.status(ctx, NOW)
+    assert "Nowe pozycje: WSTRZYMANE: blokada ryzyka; za godzine NFP" in text
+    stop, risk = marked(text)
+    assert stop.startswith("Zatrzymanie: ")
+    assert "spread oszalal" in stop
+    assert risk == "Blokada ryzyka: obsuniecie 5 procent"
+
+
+def test_a_halt_of_the_other_mode_is_not_mixed_in(db, ctx):
+    working(db)
+    halt(db, "obsuniecie 5 procent", mode="DEMO")
+    assert "obsuniecie" not in reports.status(ctx, NOW)
+
+
+def test_open_positions_are_listed_with_their_stop(db, ctx):
+    working(db)
+    row = board.PositionView(
+        intent_id="t1",
+        strategy_id="noise-abc123",
+        market="XAUUSD",
+        symbol="GOLD",
+        side=-1,
+        volume=0.01,
+        entry=3600.1,
+        sl=3610.25,
+        tp=0.0,
+        price=3599.0,
+        profit=1.1,
+        r=0.1,
+        risk=10.15,
+        opened=NOW,
+        hold_until=NOW,
+    )
+    board.post(db, board.PositionsView(rows=[row]), NOW)
+    text = reports.status(ctx, NOW)
+    assert "sprzedaz GOLD 0.01" in text
+    assert "3610.25" in text
+    assert "+1.10" in text
+
+
+def test_an_account_that_is_not_a_demo_account_is_called_out(db, ctx):
+    working(db)
+    board.post(db, account(source="mt5", is_demo=False), NOW)
+    (line,) = marked(reports.status(ctx, NOW))
+    assert "TO NIE JEST RACHUNEK DEMO" in line
+
+
+def test_a_view_of_another_version_is_missing_and_not_an_error(db, ctx):
+    working(db)
+    with db.write() as con:
+        con.execute("UPDATE board SET payload = '{\"nowe_pole\": 1}' WHERE name = 'AccountView'")
+    text = reports.status(ctx, NOW)
+    assert "Rachunek: brak danych" in text
+    assert "handel: pracuje" in text
+
+
+def test_the_running_day_is_shown_but_not_averaged(db, ctx):
+    working(db)
+    equity(db, NOW - timedelta(days=1), 1000)
+    intent(db, NOW - timedelta(days=1), net=2.0)
+    intent(db, NOW, net=10.0)
+    text = reports.status(ctx, NOW)
+    assert "Dzis: +10.00 USD, transakcje: 1" in text
+    assert "20 sesji: +2.00 USD (dopiero 1 sesja)" in text
+
+
+def test_neither_secrets_nor_account_numbers_are_printed(db, ctx):
+    working(db)
+    problem(db, f"rachunek 54321 ani 51234567 pod {ALERTS} nie odpowiada")
+    assert "rachunek ***21 ani ***67 pod *** nie odpowiada" in reports.status(ctx, NOW)
+
+
+def test_a_short_account_number_a_key_and_control_characters_are_kept_out():
+    text = "konto 4321, klucz sk-ant-tajne7\x1b[2J\r\nkoniec\x00"
+    assert reports.discreet(text, ("4321", "sk-ant-tajne7", "")) == "konto ***21, klucz *** [2J \nkoniec "
+
+
+def test_a_missing_address_for_alarms_is_visible(db, ctx, tmp_path):
+    assert "Alarmy na telefon: wlaczone" in reports.status(ctx, NOW)
+    bare = Context(ctx.settings, Secrets(), db, ctx.store, ctx.clock, tmp_path)
+    assert "BRAK ADRESU" in reports.status(bare, NOW)
+
+
+# -- wording ---------------------------------------------------------------------------------------
+
+
+def test_times_are_polish_in_winter_and_in_summer():
+    winter, summer = datetime(2027, 1, 5, 23, 30, tzinfo=UTC), datetime(2027, 7, 5, 12, 0, tzinfo=UTC)
+    assert reports.local(winter, winter) == "00:30"
+    assert reports.local(winter, winter - timedelta(hours=2)) == "06.01 00:30"
+    assert reports.local(summer, summer) == "14:00"
+
+
+@pytest.mark.parametrize(
+    ("payload", "text"),
+    [
+        ({"message": "brak notowan"}, "brak notowan"),
+        ({"message": "GOLD: brak notowan", "symbol": "GOLD"}, "GOLD: brak notowan"),
+        ({"message": "brak notowan", "symbol": "GOLD"}, "GOLD: brak notowan"),
+        (
+            {"strategy": "noise-1", "status": "SUSPENDED", "reason": "rozjazd"},
+            "noise-1 SUSPENDED: rozjazd",
+        ),
+        ({"key": "kill", "value": "on", "reason": "spread"}, "kill on: spread"),
+        ({"a": 1, "b": None}, "a: 1, b: None"),
+        ({}, "system"),
+    ],
+)
+def test_a_journal_entry_becomes_a_sentence_that_names_its_subject(payload, text):
+    assert reports.describe(Event(1, NOW, "x", "system", "warning", "", payload)) == text
