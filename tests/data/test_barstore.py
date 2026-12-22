@@ -1,5 +1,6 @@
 """Parquet bar store: round trip, month files, honest range queries, content fingerprint."""
 
+import os
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,6 +44,28 @@ def test_rewriting_a_month_merges_instead_of_losing_older_bars(tmp_path: Path):
     store.write("mt5", "XAUUSD", _bars(b"20240201 100000000,10.5,10.8,0\n20240201 100100000,11.0,11.3,0\n"))
     # the newest version of a minute wins, other minutes stay
     assert store.load("mt5", "XAUUSD")["bo"].to_list() == [10.5, 11.0]
+
+
+def test_a_month_is_on_the_disk_before_it_takes_the_place_of_the_old_one(tmp_path: Path, monkeypatch):
+    # files renamed too early are full of zeros after a power cut, and the collector writes every minute
+    steps: list[tuple[str, int]] = []
+    flush, replace = os.fsync, os.replace
+
+    def flushed(file: int) -> None:
+        steps.append(("fsync", os.fstat(file).st_size))
+        flush(file)
+
+    def replaced(new: Path, old: Path) -> None:
+        steps.append(("replace", new.stat().st_size))
+        replace(new, old)
+
+    monkeypatch.setattr(os, "fsync", flushed)
+    monkeypatch.setattr(os, "replace", replaced)
+    store = BarStore(tmp_path)
+    store.write("mt5", "XAUUSD", _bars(FEB))
+    assert [name for name, _ in steps] == ["fsync", "replace"]
+    assert steps[0][1] == steps[1][1] > 0
+    assert store.load("mt5", "XAUUSD").equals(_bars(FEB))
 
 
 def test_feeds_are_never_mixed(tmp_path: Path):

@@ -1,5 +1,6 @@
 """The collector on the real adapter: a stand-in terminal and internet, a real store, a real database."""
 
+import io
 import os
 import sys
 from collections.abc import Callable, Iterator
@@ -46,12 +47,16 @@ class Watched(Mt5Broker):
         """Long questions that were asked without a warning to the supervisor."""
         self.slowness = timedelta(0)
         """What one long question takes."""
+        self.broken: dict[str, BaseException] = {}
+        """What goes wrong when the minutes of a symbol are read."""
         self.windows: list[int] = []
         """Number of quiet windows that the trader could read when minutes were asked for."""
         self.beats: list[tuple[str, timedelta]] = []
         """State and age of the sign of life when quotes were asked for."""
 
     def minutes(self, symbol: str, start: datetime, end: datetime) -> pl.DataFrame:
+        if symbol in self.broken:
+            raise self.broken[symbol]
         self.asked.append((symbol, start, end))
         self.windows.append(len(self.db.query("SELECT id FROM blackouts")))
         if end - start > LONG:
@@ -315,6 +320,29 @@ def test_the_supervisor_is_warned_before_every_long_question(world):
 # -- files -----------------------------------------------------------------------------------------
 
 
+def miscounted(file: bytes) -> bytes:
+    """The description at the end names one row more. Polars panics at that, which is no `Exception`."""
+    rows = pl.read_parquet(io.BytesIO(file)).height
+    before, after = file.rsplit(varint(rows), 1)
+    return before + varint(rows + 1) + after
+
+
+def varint(number: int) -> bytes:
+    """As the description of a Parquet file spells a number."""
+    number, spelt = 2 * number, b""
+    while number > 127:
+        number, spelt = number >> 7, spelt + bytes([number & 127 | 128])
+    return spelt + bytes([number])
+
+
+def disordered(file: bytes) -> bytes:
+    """Damage that can still be read: an hour of bars has got another time."""
+    place, changed = pl.int_range(pl.len()), io.BytesIO()
+    moved = pl.when(place.is_between(100, 160)).then(pl.col("t") + 3 * DAY).otherwise("t").alias("t")
+    pl.read_parquet(io.BytesIO(file)).with_columns(moved).write_parquet(changed)
+    return changed.getvalue()
+
+
 @pytest.mark.parametrize(
     "damage",
     [
@@ -322,8 +350,10 @@ def test_the_supervisor_is_warned_before_every_long_question(world):
         lambda b: bytes(len(b)),
         lambda b: b[: len(b) // 2],
         lambda b: b[: len(b) // 2] + bytes(512) + b[len(b) // 2 + 512 :],
+        miscounted,
+        disordered,
     ],
-    ids=["empty", "zeros", "cut", "one sector"],
+    ids=["empty", "zeros", "cut", "one sector", "miscounted", "disordered"],
 )
 def test_a_month_file_damaged_by_a_power_cut_is_put_aside_and_fetched_anew(world, damage):
     world.start(*BOTH).step()
@@ -345,7 +375,8 @@ def test_a_month_file_damaged_by_a_power_cut_is_put_aside_and_fetched_anew(world
 def test_a_file_that_breaks_while_the_collector_runs_is_repaired_as_well(world):
     collector = world.start(*BOTH)
     collector.step()
-    (world.store.root / "broker" / "XAUUSD" / "2026-12.parquet").write_bytes(b"")
+    file = world.store.root / "broker" / "XAUUSD" / "2026-12.parquet"
+    file.write_bytes(miscounted(file.read_bytes()))
     world.let_pass(collector, 2)
     world.assert_complete(world.bars()["t"].min(), END + 2 * MINUTE)
     world.assert_complete(world.bars("EURUSD")["t"].min(), END + 2 * MINUTE, "EURUSD")
@@ -424,20 +455,24 @@ class Reluctant(BarStore):
         return super().write(feed, symbol, bars)
 
 
-def test_a_file_that_somebody_is_reading_is_written_a_moment_later(world):
-    """Windows does not let a file be replaced while another process has it open."""
+@pytest.mark.parametrize(
+    "error",
+    [PermissionError(13, "Access is denied"), OSError(22, "a user-mapped section is open")],
+    ids=["open", "mapped"],
+)
+def test_a_file_that_somebody_is_reading_is_written_a_moment_later(world, error):
+    """Windows replaces no file that is open somewhere or still mapped into memory."""
     read = NOW + timedelta(seconds=0.5)
-    denied = PermissionError(13, "Access is denied")
-    world.store = Reluctant(world.store.root, denied, lambda: world.clock.now() < read)
+    world.store = Reluctant(world.store.root, error, lambda: world.clock.now() < read)
     world.start().step()
     world.assert_complete(END - 30 * DAY, END)
     assert world.errors() == []
 
 
 def test_a_full_disk_is_reported_and_the_minutes_follow_later(world):
-    refusals = iter([True] * 3)
+    room = NOW + timedelta(minutes=2.5)
     full = OSError(28, "No space left on device")
-    world.store = Reluctant(world.store.root, full, lambda: next(refusals, False))
+    world.store = Reluctant(world.store.root, full, lambda: world.clock.now() < room)
     collector = world.start(*BOTH)
     collector.step()
     assert world.beat.status == "degraded"
@@ -463,6 +498,25 @@ def test_one_failing_symbol_does_not_stop_the_others_and_is_journalled_once(worl
     assert "broker tego nie ma" in event.payload["message"]
     assert world.beat.status == "degraded"
     assert "EURUSD" in world.beat.detail
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OSError(5, "Input/output error"),
+        ValueError("czas bez strefy"),
+        OverflowError("date value out of range"),
+        pl.exceptions.ComputeError("cannot cast"),
+        pl.exceptions.PanicException("assertion failed"),
+    ],
+    ids=lambda e: type(e).__name__,
+)
+def test_no_kind_of_failure_of_one_market_stops_the_others(world, error):
+    world.broker.broken["EURUSD"] = error
+    world.start(*BOTH).step()
+    world.assert_complete(END - 30 * DAY, END)
+    [event] = world.errors()
+    assert event.payload["message"] == f"EURUSD: {error}"
 
 
 def test_the_end_of_a_failure_is_journalled_and_the_next_one_is_a_new_one(world):
@@ -816,7 +870,8 @@ def test_a_scan_survives_a_file_that_cannot_be_read(world):
     collector = world.start(*BOTH)
     collector.step()
     world.let_pass(collector, 4)  # the past is complete: from now on only the scan reads the old files
-    (world.store.root / "broker" / "XAUUSD" / "2026-11.parquet").write_bytes(b"")
+    file = world.store.root / "broker" / "XAUUSD" / "2026-11.parquet"
+    file.write_bytes(miscounted(file.read_bytes()))
     world.clock.advance(hours=1)
     collector.step()
     assert len(scans(world)) == 2

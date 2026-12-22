@@ -48,7 +48,10 @@ class BarStore:
                 merged = pl.concat([pl.read_parquet(path), chunk])
             merged = merged.unique(subset="t", keep="last", maintain_order=True).sort("t")
             partial = path.with_suffix(".partial")
-            merged.write_parquet(partial, compression="zstd", statistics=True)
+            with partial.open("wb") as file:
+                merged.write_parquet(file, compression="zstd", statistics=True)
+                file.flush()
+                os.fsync(file.fileno())  # or a power cut leaves zeros under the name of the month
             os.replace(partial, path)  # readers never see a half-written month
         return bars.height
 

@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from itertools import takewhile
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -57,8 +58,11 @@ STEADY = timedelta(hours=1)
 
 TERMINAL = "terminal"
 
+#: What a damaged file leads to. A panic of polars is no `Exception`; missed, it would end this process at
+#: every start.
+_UNREADABLE = (pl.exceptions.PolarsError, pl.exceptions.PanicException)
 #: How a question about one market can fail, a full disk and nonsense from the terminal included.
-_FAILURES = (BrokerError, OSError, pl.exceptions.PolarsError, ValueError, ArithmeticError)
+_FAILURES = (BrokerError, OSError, *_UNREADABLE, ValueError, ArithmeticError)
 
 #: Terms that decide about the size and the risk of a position. A change of these wakes the owner.
 _RISKY = {
@@ -182,7 +186,7 @@ class Collector:
     def _read_bars(self, market: str, symbol: str, end: datetime) -> None:
         try:
             self._update(market, symbol, end)
-        except pl.exceptions.PolarsError:
+        except _UNREADABLE:
             self._pasts.pop(market, None)  # a file has become unreadable: look at them all again
             self._update(market, symbol, end)
 
@@ -204,20 +208,15 @@ class Collector:
             past.oldest = bars["t"][0] if bars.height else horizon
 
     def _look_at_files(self, market: str, end: datetime) -> _Past:
-        """Find out where to go on. Files that a power cut has damaged are put aside, not deleted.
-
-        Every file is read as a whole, because nothing else shows that a part of it is damaged.
-        """
+        """Find out where to go on. Files that a power cut has damaged are put aside, not deleted."""
         folder, since = self._store.root / FEED / market, end - FIRST
         known: list[datetime] = []
         for month in self._store.months(FEED, market):
             file = folder / f"{month}.parquet"
-            try:
-                times = pl.read_parquet(file)["t"]
-            except pl.exceptions.PolarsError as exc:
+            if (times := _times(file)) is None:
                 file.replace(file.with_suffix(".damaged"))
-                text = f"{market}: plik swiec z {month} jest uszkodzony ({type(exc).__name__})"
-                self._note(f"{text}, pobieram ten miesiac od nowa", f"file:{market}", "warning")
+                text = f"{market}: plik swiec z {month} jest uszkodzony, pobieram ten miesiac od nowa"
+                self._note(text, f"file:{market}", "warning")
             else:
                 known += [times[0], times[-1]]
         if known:
@@ -240,7 +239,7 @@ class Collector:
 
     def _write(self, market: str, bars: pl.DataFrame) -> None:
         for _ in range(5):
-            with suppress(PermissionError):  # Windows replaces no file that somebody is reading just now
+            with suppress(OSError):  # Windows replaces no file that somebody is reading just now
                 self._store.write(FEED, market, bars)
                 return
             self._clock.sleep(0.2)
@@ -300,7 +299,7 @@ class Collector:
             quote = self._market.quote(symbol)
         try:
             minutes = self._store.load(FEED, market, now - scanner.HISTORY, now)
-        except pl.exceptions.PolarsError:
+        except _UNREADABLE:
             minutes = pl.DataFrame(schema=BAR_SCHEMA)
             self._pasts.pop(market, None)  # the next look puts the damaged file aside
         return scanner.Candidate(market, symbol, spec, quote, minutes, budget)
@@ -320,6 +319,20 @@ def _beat(db: Database, clock: Clock, status: str, detail: str) -> None:
 def _reconnect(market: Market, symbols: Mapping[str, str]) -> Mapping[str, str]:
     market.connect()
     return symbols
+
+
+def _times(file: Path) -> pl.Series | None:
+    """The minutes in a month file; None when it is damaged.
+
+    It is read as a whole, because nothing else shows that a part of it is damaged. The store sorts what it
+    writes, so minutes in another order are damage as well. Polars gets the bytes and not the path: it would
+    keep a file mapped that it cannot read, and Windows might not rename that one.
+    """
+    try:
+        times = pl.read_parquet(file.read_bytes())["t"]
+    except _UNREADABLE:
+        return None
+    return times if times.is_sorted() else None
 
 
 def _month(moment: datetime) -> datetime:

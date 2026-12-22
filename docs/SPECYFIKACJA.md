@@ -80,7 +80,7 @@ Każdy musi być spełniony. Nazwy są takie jak w dzienniku i w panelu.
 | `trading_allowed` | handel automatyczny jest dozwolony w terminalu i na rachunku |
 | `books` | zapisy zgadzają się z pozycjami u brokera, nie ma zlecenia w niewiadomym stanie |
 | `calendar` | znane są najbliższe publikacje |
-| `halt` | nie ma blokady po stratach |
+| `halt` | nie ma [blokady handlu](OBSLUGA.md#blokady-handlu) |
 | `strategy` | strategia dopuszczona, a jej kod taki sam jak w badaniu |
 | `signal` | sygnał ma najwyżej 60 sekund |
 | `quote` | notowanie ma najwyżej 10 sekund |
@@ -89,6 +89,7 @@ Każdy musi być spełniony. Nazwy są takie jak w dzienniku i w panelu.
 | `time_left` | do zamknięcia pozycji został czas |
 | `release` | nie trwa przerwa z powodu publikacji |
 | `stop_distance` | stop jest dalej, niż wynosi minimum brokera |
+| `numbers` | saldo, kapitał i odległość stopu to sensowne, dodatnie liczby (pojawia się tylko, gdy tak nie jest) |
 | `volume` | wielkość wynikająca z ryzyka jest możliwa u brokera |
 | `symbol_free` | w tym instrumencie nic nie jest otwarte |
 | `same_bet` | nie ma już pozycji grającej na to samo |
