@@ -41,20 +41,106 @@ def test_a_constant_series_has_no_sharpe():
 
 
 def test_overfitting_probability_of_pure_noise_is_about_one_half():
-    noise = [stats.pbo(np.random.default_rng(s).normal(size=(1600, 20)), blocks=10) for s in range(12)]
+    noise = [
+        stats.pbo(np.random.default_rng(s).normal(size=(1600, 20)), blocks=10).probability for s in range(12)
+    ]
     assert np.mean(noise) == pytest.approx(0.5, abs=0.12)
 
 
 def test_overfitting_probability_of_a_real_edge_is_near_zero():
     x = np.random.default_rng(5).normal(size=(1600, 20))
     x[:, 7] += 0.25
-    assert stats.pbo(x, blocks=10) < 0.02
+    result = stats.pbo(x, blocks=10)
+    assert result.probability < 0.02
+    assert result.loss < 0.02
 
 
 def test_idle_configurations_do_not_break_the_overfitting_test():
     x = np.random.default_rng(5).normal(size=(800, 5))
     x[:, 2] = 0.0
-    assert 0.0 <= stats.pbo(x, blocks=8) <= 1.0
+    assert 0.0 <= stats.pbo(x, blocks=8).probability <= 1.0
+
+
+# 16 days, 4 configurations, the last of which never trades. Solved by hand and by two other programs.
+_SMALL = np.array(
+    [
+        [3, -1, 1, 0], [-1, 2, 0, 0], [2, -2, 1, 0], [1, 1, -1, 0],
+        [-2, 3, 1, 0], [1, -1, 2, 0], [-3, 2, -1, 0], [1, 1, 1, 0],
+        [4, -2, 0, 0], [-1, 1, -2, 0], [2, -3, 1, 0], [0, 2, 1, 0],
+        [-1, 4, -1, 0], [-2, -1, 2, 0], [1, 2, 1, 0], [-2, 1, 0, 0],
+    ],
+    dtype=np.float64,
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(("columns", "probability"), [(4, 1 / 3), (3, 1.0)])
+def test_overfitting_probability_of_a_small_table(columns, probability):
+    result = stats.pbo(_SMALL[:, :columns], blocks=4)
+    assert result.probability == pytest.approx(probability)
+    assert result.loss == pytest.approx(1 / 3)
+
+
+def _lcg(n: int, seed: int) -> np.ndarray:
+    """Park & Miller's generator: the same numbers in every language and library version."""
+    out = np.empty(n)
+    for i in range(n):
+        seed = 16807 * seed % 2147483647
+        out[i] = seed / 2147483647
+    return out
+
+
+def test_block_length_and_long_run_variance_of_a_correlated_series():
+    shock = _lcg(500, 12345) - 0.5
+    x = shock.copy()
+    for i in range(1, 500):
+        x[i] += 0.5 * x[i - 1]
+    # the authors' definition taken literally; the package arch counts one lag more and says 9.07
+    assert stats.best_block(x) == pytest.approx(7.552042, abs=1e-5)
+    assert stats.best_block(shock) == 1.0  # white noise needs no blocks
+    assert stats.long_run_sd(x[:, None], block=10)[0] ** 2 == pytest.approx(0.3158085, abs=1e-6)
+
+
+def test_multiple_testing_reproduces_an_independent_implementation():
+    noise = _lcg(2500, 777).reshape(500, 5) - 0.5
+    x = noise + 0.5 * (_lcg(500, 4242)[:, None] - 0.5) + np.array([0.05, 0.02, 0.0, -0.03, -0.10])
+    result = stats.multiplicity(x, block=10, draws=20_000)
+    np.testing.assert_allclose(result.t, [3.628847, 0.392645, 0.715889, -1.257030, -5.668115], atol=1e-5)
+    assert result.spa == pytest.approx(0.0003, abs=0.002)
+    np.testing.assert_allclose(result.adjusted, [0.0004, 0.692, 0.602, 0.985, 1.0], atol=0.015)
+
+
+def test_the_best_of_many_worthless_trials_is_not_significant():
+    p = [
+        stats.multiplicity(np.random.default_rng(i).normal(size=(750, 30)), draws=400, seed=i).spa
+        for i in range(60)
+    ]
+    assert np.mean(np.array(p) <= 0.1) <= 0.2
+
+
+def test_hopeless_trials_do_not_hide_a_good_one():
+    x = np.random.default_rng(3).normal(size=(1250, 40))
+    x[:, 1:] -= 0.15
+    x[:, 0] += 0.12
+    result = stats.multiplicity(x, draws=2000)
+    assert result.spa < 0.02
+    assert result.adjusted[0] < 0.02
+    assert (result.adjusted[1:] > 0.5).all()
+
+
+def test_a_trial_without_trades_counts_but_proves_nothing():
+    x = np.random.default_rng(3).normal(size=(500, 3))
+    x[:, 1] = 0.0
+    result = stats.multiplicity(x, draws=300)
+    assert result.t[1] == 0.0
+    assert result.adjusted[1] == 1.0
+
+
+def test_deflation_does_not_depend_on_how_bad_the_other_trials_were():
+    x = np.random.default_rng(8).normal(0.08, 1, 1250)
+    one, many = stats.dsr(x, trials=1), stats.dsr(x, trials=80)
+    m = stats.moments(x)
+    assert one == pytest.approx(stats.psr(m.sharpe, m.n, skew=m.skew, kurtosis=m.kurtosis))
+    assert many < one
 
 
 def test_bootstrap_interval_covers_the_true_mean_as_often_as_promised():

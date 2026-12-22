@@ -50,10 +50,20 @@ class Trial(_Part):
     stressed_mean_r: float
     """The same with spread and slippage multiplied by 1.5."""
     deflated: float
-    """Probability that the true Sharpe ratio is above zero after correcting for all trials."""
+    """Deflated Sharpe ratio: probability of a true edge if this were the luckiest of all trials."""
     holdout: Score | None
     verdict: Verdict
     reasons: list[str]
+    adjusted_p: float | None = None
+    """Chance of a result this good without any edge, corrected for all other trials."""
+
+
+class Gate(_Part):
+    """One condition that the whole selection procedure had to meet, fixed before the results."""
+
+    name: str
+    ok: bool
+    detail: str
 
 
 class Portfolio(_Part):
@@ -84,6 +94,7 @@ class AccountCase(_Part):
 
     balance: float
     contract: str
+    """Smallest gold position the broker allows."""
     risk_per_trade: float
     months: int
     traded: float
@@ -94,6 +105,7 @@ class AccountCase(_Part):
     losing_months: float
     max_drawdown: float
     """Shares of the starting balance."""
+    period: str = ""
 
 
 class LabReport(_Part):
@@ -109,6 +121,11 @@ class LabReport(_Part):
     curves: list[Curve]
     accounts: list[AccountCase]
     notes: list[str]
+    spa: float | None = None
+    """Chance that the best trial looks this good although no trial has an edge."""
+    winner_loses: float | None = None
+    """How often the best trial of one half of the days loses money in the other half."""
+    gates: list[Gate] = []
 
 
 def load(path: Path) -> LabReport | None:

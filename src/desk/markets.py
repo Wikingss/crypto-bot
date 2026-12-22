@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
+from desk.domain import Side
+
 
 class Group(StrEnum):
     GOLD = "GOLD"
@@ -67,3 +69,20 @@ def match(symbol: str) -> str | None:
     """The lab's name of a broker symbol, or None. An unknown ending is not guessed."""
     found = [name for name, pattern in _PATTERNS.items() if pattern.fullmatch(symbol.upper())]
     return found[0] if len(found) == 1 else None
+
+
+_BETS = {Group.GOLD: "metale", Group.SILVER: "metale", Group.INDICES: "indeksy"}
+
+
+def bet(name: str, side: Side) -> str:
+    """What a position in this market hopes for. Two positions with the same bet win and lose together."""
+    market = MARKETS[name]
+    if market.group in _BETS:
+        return f"{_BETS[market.group]} {_direction(side)}"
+    if market.usd:
+        return f"dolar {_direction(side * market.usd)}"
+    return f"jen {_direction(-side)}"  # the other pairs are quoted in yen
+
+
+def _direction(sign: int) -> str:
+    return "w gore" if sign > 0 else "w dol"

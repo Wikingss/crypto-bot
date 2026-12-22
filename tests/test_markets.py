@@ -2,7 +2,8 @@
 
 import pytest
 
-from desk.markets import MARKETS, Group, match
+from desk.domain import Side
+from desk.markets import MARKETS, Group, bet, match
 
 
 @pytest.mark.parametrize(
@@ -51,3 +52,13 @@ def test_every_market_is_described():
     for name, market in MARKETS.items():
         assert market.name == name
         assert match(name) == name
+
+
+def test_markets_that_move_together_make_the_same_bet():
+    assert bet("XAUUSD", Side.LONG) == bet("XAGUSD", Side.LONG)
+    assert bet("XAUUSD", Side.LONG) != bet("XAUUSD", Side.SHORT)
+    assert bet("SPXUSD", Side.SHORT) == bet("GRXEUR", Side.SHORT)
+    # a falling euro and a rising dollar-yen are both a rising dollar
+    assert bet("EURUSD", Side.SHORT) == bet("USDJPY", Side.LONG)
+    assert bet("EURUSD", Side.SHORT) != bet("USDJPY", Side.SHORT)
+    assert bet("EURJPY", Side.LONG) == bet("GBPJPY", Side.LONG) != bet("EURUSD", Side.LONG)

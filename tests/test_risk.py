@@ -6,11 +6,16 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from desk import risk
 from desk.domain import Side
-from desk.risk import Exposure, RiskLimits, RiskState, assess
+from desk.risk import Exposure, RiskLimits, RiskState
 from tests.test_domain import gold
 
 LIMITS = RiskLimits()
+
+
+def assess(state, limits, spec, stop_distance, bet="metale w gore"):
+    return risk.assess(state, limits, spec, stop_distance, bet=bet)
 
 
 def state(**changes) -> RiskState:
@@ -30,8 +35,8 @@ def failed(result):
     return {c.name for c in result.checks if not c.ok}
 
 
-def position(symbol="EURUSD", risk=25.0):
-    return Exposure(symbol=symbol, side=Side.LONG, risk=risk, strategy_id="s")
+def position(symbol="EURUSD", risk=25.0, bet=None):
+    return Exposure(symbol=symbol, side=Side.LONG, risk=risk, strategy_id="s", bet=bet or f"zaklad {symbol}")
 
 
 def test_size_follows_from_the_stop_and_the_allowed_risk():
@@ -76,7 +81,7 @@ def test_a_stop_in_profit_uses_no_risk_but_does_not_pay_for_more():
 
 
 def test_drawdown_is_measured_from_the_peak():
-    fallen = state(balance=9_510.0, equity=9_510.0, day_start=9_510.0)
+    fallen = state(balance=9_505.0, equity=9_505.0, day_start=9_505.0)
     assert "drawdown" in failed(assess(fallen, LIMITS, gold(), 10.0))
 
 
@@ -87,6 +92,20 @@ def test_a_latched_halt_blocks_everything():
 def test_one_position_per_symbol_so_averaging_down_is_impossible():
     held = state(exposures=(position("XAUUSD", 5.0),))
     assert "symbol_free" in failed(assess(held, LIMITS, gold(), 10.0))
+
+
+def test_the_same_bet_is_never_made_twice():
+    silver = state(exposures=(position("XAGUSD", 5.0, bet="metale w gore"),))
+    assert failed(assess(silver, LIMITS, gold(), 10.0)) == {"same_bet"}
+    assert assess(silver, LIMITS, gold(), 10.0, bet="metale w dol").ok
+
+
+def test_half_way_to_the_drawdown_limit_the_risk_is_halved():
+    fallen = state(balance=9_750.0, equity=9_750.0, day_start=9_750.0)
+    before = state(balance=9_760.0, equity=9_760.0, day_start=9_760.0)
+    small = gold(volume_min=0.001, volume_step=0.001)
+    assert assess(before, LIMITS, small, 10.0).risk == pytest.approx(24.0)
+    assert assess(fallen, LIMITS, small, 10.0).risk == pytest.approx(12.0)
 
 
 def test_counts_are_limited():
@@ -118,6 +137,7 @@ def test_no_accepted_trade_can_break_a_limit_even_if_every_stop_is_hit(balance, 
     )
     if result.ok:
         worst = now - sum(e.risk for e in held) - result.risk
+        assert lost < LIMITS.drawdown / 2 or result.risk <= LIMITS.per_trade * now / 2 * (1 + 1e-9)
         assert result.risk <= LIMITS.per_trade * now * (1 + 1e-9)
         assert sum(e.risk for e in held) + result.risk <= LIMITS.open_total * now * (1 + 1e-9)
         assert balance - worst <= LIMITS.daily_loss * balance * (1 + 1e-9)

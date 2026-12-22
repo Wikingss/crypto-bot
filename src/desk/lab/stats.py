@@ -1,9 +1,14 @@
 """Statistics that keep the lab honest.
 
 The unit of evidence is the trading day, never the trade: trades of one day share the same market,
-so counting them separately would overstate what is known. Formulas: Bailey & Lopez de Prado,
-"The Sharpe Ratio Efficient Frontier" (2012) and "The Deflated Sharpe Ratio" (2014); Bailey, Borwein,
-Lopez de Prado & Zhu, "The Probability of Backtest Overfitting" (2015).
+so counting them separately would overstate what is known.
+
+The question "did anything in the whole registry earn, or was it luck?" is answered by `multiplicity`
+(Hansen's test for superior predictive ability, 2005, and the step-down p-values of Romano & Wolf,
+2016), because it learns the dependence between trials from the data. The deflated Sharpe ratio
+(Bailey & Lopez de Prado, 2014) and the probability of backtest overfitting (Bailey, Borwein, Lopez de
+Prado & Zhu, 2015) are reported beside it: the second one alone would pass a worthless grid as long
+as it is padded with configurations that costs have killed.
 """
 
 from __future__ import annotations
@@ -62,10 +67,15 @@ def expected_max_sharpe(variance: float, trials: int) -> float:
     return float(np.sqrt(variance) * ((1 - _EULER) * a + _EULER * b))
 
 
-def dsr(x: Floats, trial_sharpes: Floats) -> float:
-    """Deflated Sharpe ratio: `psr` against the best result that luck alone would have produced."""
+def dsr(x: Floats, trials: int) -> float:
+    """Deflated Sharpe ratio: `psr` against the best result that luck alone would have produced.
+
+    The spread of the trials' Sharpe ratios is taken as 1/n, its value when none of them has an edge.
+    Measuring it on the trials, as the original paper does, lets hopeless trials raise the bar until
+    even an excellent strategy fails.
+    """
     m = moments(x)
-    hurdle = expected_max_sharpe(float(np.var(trial_sharpes, ddof=1)), trial_sharpes.size)
+    hurdle = expected_max_sharpe(1 / max(m.n, 1), trials)
     return psr(m.sharpe, m.n, skew=m.skew, kurtosis=m.kurtosis, benchmark=hurdle)
 
 
@@ -79,12 +89,19 @@ def min_track_record(
     return 1 + (_uncertainty(sharpe, skew, kurtosis) * z / (sharpe - benchmark)) ** 2
 
 
-def pbo(results: Floats, *, blocks: int = 16) -> float:
+@dataclass(frozen=True)
+class Overfitting:
+    probability: float
+    """How often the winner of one half of the days ends in the lower half of the field in the other."""
+    loss: float
+    """How often that winner loses money in the other half."""
+
+
+def pbo(results: Floats, *, blocks: int = 16) -> Overfitting:
     """Probability of backtest overfitting by combinatorially symmetric cross-validation.
 
-    `results` holds one row per day and one column per configuration. For every way to split the
-    blocks in halves, the winner of one half is ranked in the other; the answer is how often it
-    ends in the lower half there.
+    `results` holds one row per day and one column per configuration. Every way to split the blocks
+    in halves is tried.
     """
     days, configurations = results.shape
     if configurations < 2 or blocks % 2 or days < 2 * blocks:
@@ -92,7 +109,7 @@ def pbo(results: Floats, *, blocks: int = 16) -> float:
     size = days // blocks
     cut = results[: size * blocks].reshape(blocks, size, configurations)
     total, square = cut.sum(axis=1), (cut**2).sum(axis=1)
-    half, below = size * blocks // 2, 0
+    half, below, lost = size * blocks // 2, 0, 0
     splits = list(combinations(range(blocks), blocks // 2))
 
     def sharpes(index: list[int]) -> Floats:
@@ -109,7 +126,96 @@ def pbo(results: Floats, *, blocks: int = 16) -> float:
             configurations + 1
         )
         below += rank <= 0.5
-    return below / len(splits)
+        lost += outside[winner] < 0
+    return Overfitting(below / len(splits), lost / len(splits))
+
+
+def best_block(x: Floats) -> float:
+    """Mean block length for the stationary bootstrap (Politis & White 2004, corrected 2009)."""
+    n = x.size
+    e = x - x.mean()
+    if n < 20 or float(e @ e) / n < 1e-24:
+        return 1.0
+    quiet = max(5, int(np.sqrt(np.log10(n))))
+    longest = int(np.ceil(np.sqrt(n))) + quiet
+    covariance = np.array([e[k:] @ e[: n - k] / n for k in range(longest + 1)])
+    small = np.abs(covariance[1:] / covariance[0]) < 2 * np.sqrt(np.log10(n) / n)
+    # the last lag that matters is the one before the first long run of small correlations
+    last = next((j for j in range(longest - quiet + 1) if small[j : j + quiet].all()), None)
+    if last is None:
+        last = int(np.flatnonzero(~small).max()) + 1
+    reach = min(2 * max(last, 1), longest)
+    lag = np.arange(-reach, reach + 1)
+    weight = np.where(np.abs(lag) <= reach / 2, 1.0, 2 * (1 - np.abs(lag) / reach))
+    near = covariance[np.abs(lag)]
+    slope, level = float((weight * np.abs(lag) * near).sum()), float((weight * near).sum())
+    best = (slope**2 / level**2 * n) ** (1 / 3)
+    return float(np.clip(best, 1.0, np.ceil(min(3 * np.sqrt(n), n / 3))))
+
+
+def long_run_sd(x: Floats, block: float) -> Floats:
+    """Deviation of the mean times sqrt(n), column by column, as the stationary bootstrap sees it."""
+    n = x.shape[0]
+    e = x - x.mean(axis=0)
+    total = (e**2).mean(axis=0)
+    stay = 1 - 1 / block
+    for lag in range(1, n):
+        weight = (n - lag) / n * stay**lag + lag / n * stay ** (n - lag)
+        if weight >= 1e-7:
+            total = total + 2 * weight * (e[lag:] * e[:-lag]).sum(axis=0) / n
+    return np.asarray(np.sqrt(np.maximum(total, 0.0)), dtype=np.float64)
+
+
+@dataclass(frozen=True)
+class Multiplicity:
+    spa: float
+    """p-value of "no trial in the registry earns anything"."""
+    t: Floats
+    """Mean of every trial over its error; neighbouring days are allowed to be correlated."""
+    adjusted: Floats
+    """p-value of "this trial earns nothing", corrected for all other trials."""
+    block: float
+
+
+def multiplicity(x: Floats, *, block: float | None = None, draws: int = 5000, seed: int = 0) -> Multiplicity:
+    """Test all trials at once. `x` holds net daily results: one row per day, one column per trial."""
+    n, trials = x.shape
+    if block is None:
+        block = max(5.0, *(best_block(x[:, k]) for k in range(trials)))
+    mean, sd = x.mean(axis=0), long_run_sd(x, block)
+    active = sd > 1e-12
+    scale = np.where(active, np.sqrt(n) / np.where(active, sd, 1.0), 0.0)
+    t = mean * scale
+    # trials far below zero cannot be the best one, so they do not raise the bar for the others
+    centre = np.where(t >= -np.sqrt(2 * np.log(np.log(n))), mean, 0.0)
+    best = max(0.0, float(t.max()))
+    order = np.argsort(-t, kind="stable")
+    rng = np.random.default_rng(seed)
+    beaten, exceed = 0, np.zeros(trials)
+    for start in range(0, draws, 250):
+        means = _resampled_means(x, block, min(250, draws - start), rng)
+        beaten += int((np.maximum(((means - centre) * scale).max(axis=1), 0.0) >= best).sum())
+        z = np.where(active, (means - mean) * scale, -np.inf)[:, order]
+        # the largest value among this trial and all weaker ones
+        rest = np.maximum.accumulate(z[:, ::-1], axis=1)[:, ::-1]
+        exceed += (rest >= t[order]).sum(axis=0)
+    adjusted = np.empty(trials)
+    adjusted[order] = np.maximum.accumulate((1 + exceed) / (draws + 1))
+    adjusted[~active] = 1.0
+    return Multiplicity((1 + beaten) / (draws + 1), t, adjusted, block)
+
+
+def _resampled_means(x: Floats, block: float, draws: int, rng: np.random.Generator) -> Floats:
+    """Column means of stationary bootstrap samples: runs of days whose length is random."""
+    n = x.shape[0]
+    jump = rng.random((draws, n)) < 1 / block
+    jump[:, 0] = True
+    day = np.arange(n)
+    last = np.maximum.accumulate(np.where(jump, day, 0), axis=1)
+    index = (np.take_along_axis(rng.integers(0, n, (draws, n)), last, axis=1) + day - last) % n
+    flat = (index + np.arange(draws)[:, None] * n).ravel()
+    count = np.bincount(flat, minlength=draws * n).reshape(draws, n)
+    return np.asarray(count @ x / n, dtype=np.float64)
 
 
 def bootstrap_mean(

@@ -11,6 +11,11 @@ from desk.domain import Check, Side, SymbolSpec
 
 _ROUNDING = 1 + 1e-9
 
+#: Past this share of the drawdown limit every trade risks half. A losing streak then takes twice as
+#: long to reach the limit, while a system with an edge gives up little.
+EASE_FROM = 0.5
+EASED_RISK = 0.5
+
 
 class RiskLimits(BaseModel):
     """Shares of capital. The upper bounds are hard: no configuration file can go beyond them."""
@@ -40,6 +45,8 @@ class Exposure:
     side: Side
     risk: float
     strategy_id: str
+    bet: str
+    """What the position hopes for, see `desk.markets.bet`."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,14 +74,17 @@ class Assessment:
         return all(c.ok for c in self.checks)
 
 
-def assess(state: RiskState, limits: RiskLimits, spec: SymbolSpec, stop_distance: float) -> Assessment:
+def assess(
+    state: RiskState, limits: RiskLimits, spec: SymbolSpec, stop_distance: float, *, bet: str
+) -> Assessment:
     """Size a new position and check it against every limit. The size is never rounded up."""
     numbers = (state.balance, state.equity, state.day_start, state.peak, stop_distance)
     if not all(math.isfinite(x) and x > 0 for x in numbers):
         return Assessment(0.0, 0.0, (Check("numbers", False, "niepoprawny stan rachunku albo stop loss"),))
 
     capital = min(state.balance, state.equity)
-    budget = limits.per_trade * capital
+    eased = state.peak - capital >= EASE_FROM * limits.drawdown * state.peak
+    budget = limits.per_trade * capital * (EASED_RISK if eased else 1.0)
     volume = spec.volume_for(budget, stop_distance)
     risk = volume * spec.loss_per_lot(stop_distance)
     open_risk = sum(max(e.risk, 0.0) for e in state.exposures)
@@ -102,6 +112,11 @@ def assess(state: RiskState, limits: RiskLimits, spec: SymbolSpec, stop_distance
             "symbol_free",
             all(e.symbol != spec.name for e in state.exposures),
             "jedna pozycja na instrument, bez usredniania",
+        ),
+        Check(
+            "same_bet",
+            all(e.bet != bet for e in state.exposures),
+            f"najwyzej jedna pozycja na ten sam zaklad: {bet}",
         ),
         Check(
             "positions",

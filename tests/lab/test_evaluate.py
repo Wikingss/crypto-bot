@@ -1,0 +1,145 @@
+"""From tables of results to verdicts: the rules are fixed and nobody can argue with them."""
+
+from datetime import UTC, date, datetime
+
+import numpy as np
+import polars as pl
+import pytest
+
+from desk.lab.evaluate import evaluate, score
+from desk.lab.study import SCENARIOS, Period, Study
+from desk.lab.universe import trials
+from desk.quant.bars import MINUTE
+
+RESEARCH = Period(date(2010, 1, 4), date(2017, 12, 29))
+HOLDOUT = Period(date(2018, 1, 2), date(2019, 12, 31))
+TRIALS = [t for t in trials() if t.family in ("noise", "trend", "late")]
+NOW = datetime(2026, 12, 22, tzinfo=UTC)
+
+
+def study(period: Period, edges: dict[int, float], seed: int, cost: float = 0.02) -> Study:
+    """One trade a day per trial, with the given mean result."""
+    days = period.days()
+    rng = np.random.default_rng(seed)
+    base = rng.normal(-0.03, 1.0, size=(days.size, len(TRIALS)))
+    for column, mean in edges.items():
+        base[:, column] += 0.03 + mean
+    daily = {name: base - cost * (factor - 1) for name, factor in SCENARIOS.items()}
+    frames = []
+    for k, trial in enumerate(TRIALS):
+        n = days.size
+        entry = (days - 719_163) * 1440 * MINUTE + 12 * 60 * MINUTE
+        frames.append(
+            pl.DataFrame(
+                {
+                    "trial": [trial.id] * n, "symbol": [trial.units[0].symbol] * n, "signal_time": entry,
+                    "entry_time": entry, "exit_time": entry + 60 * MINUTE, "day": days,
+                    "side": np.ones(n, dtype=np.int64), "entry": np.full(n, 4000.0),
+                    "exit": np.full(n, 4000.0), "stop": np.full(n, 20.0), "r": base[:, k],
+                    "cost_r": np.full(n, cost), "reason": ["TIME"] * n,
+                }
+            )
+        )  # fmt: skip
+    count = np.ones((days.size, len(TRIALS)), dtype=np.int64)
+    per_trade = {name: x.mean(axis=0) for name, x in daily.items()}
+    trades = pl.concat(frames).sort("trial", "entry_time")
+    return Study([t.id for t in TRIALS], days, daily, count, per_trade, trades)
+
+
+GOOD = next(k for k, t in enumerate(TRIALS) if t.cell == "trend-gold")
+ALSO = next(k for k, t in enumerate(TRIALS) if t.cell == "noise-indices")
+
+
+def report(edges, later=None):
+    before = study(RESEARCH, edges, seed=1)
+    after = study(HOLDOUT, edges if later is None else later, seed=2)
+    return evaluate(before, after, TRIALS, created=NOW, draws=400)
+
+
+@pytest.fixture(scope="module")
+def strong():
+    return report({GOOD: 0.15, ALSO: 0.13})
+
+
+def test_a_score_describes_one_period():
+    s = study(RESEARCH, {GOOD: 0.1}, seed=1)
+    trades = s.trades.filter(pl.col("trial") == TRIALS[GOOD].id)
+    found = score(s.daily["base"][:, GOOD], s.days, trades)
+    x = s.daily["base"][:, GOOD]
+    assert (found.start, found.end) == (date(2010, 1, 4), date(2017, 12, 29))
+    assert found.trades == s.days.size
+    assert found.mean_r == pytest.approx(x.mean())
+    assert found.sharpe == pytest.approx(x.mean() / x.std(ddof=1) * np.sqrt(252))
+    assert found.win_rate == pytest.approx((x > 0).mean())
+    assert found.positive_years in [k / 8 for k in range(9)]
+
+
+def test_a_real_edge_passes_every_gate_and_is_approved(strong):
+    assert all(g.ok for g in strong.report.gates), strong.report.gates
+    verdicts = {t.id: t.verdict for t in strong.report.trials}
+    assert verdicts[TRIALS[GOOD].id] == "APPROVED"
+    assert verdicts[TRIALS[ALSO].id] == "APPROVED"
+    assert set(strong.chosen) >= {TRIALS[GOOD].id, TRIALS[ALSO].id}
+    assert sum(v == "APPROVED" for v in verdicts.values()) <= 4
+
+
+def test_every_trial_is_reported_the_bad_ones_too(strong):
+    assert len(strong.report.trials) == len(TRIALS) == strong.report.trials_counted
+    rejected = [t for t in strong.report.trials if t.verdict == "REJECTED"]
+    assert len(rejected) >= len(TRIALS) - 4
+    assert all(t.reasons for t in rejected)
+
+
+def test_noise_is_never_approved():
+    result = report({})
+    assert not all(g.ok for g in result.report.gates)
+    assert "APPROVED" not in {t.verdict for t in result.report.trials}
+
+
+def test_an_edge_that_died_before_the_holdout_is_only_an_experiment():
+    result = report({GOOD: 0.15, ALSO: 0.13}, later={GOOD: -0.15, ALSO: -0.15})
+    gates = {g.name: g.ok for g in result.report.gates}
+    assert gates["spa"]
+    assert not gates["holdout"]
+    assert "APPROVED" not in {t.verdict for t in result.report.trials}
+
+
+def test_an_unopened_holdout_approves_nothing():
+    result = evaluate(study(RESEARCH, {GOOD: 0.15}, seed=1), None, TRIALS, created=NOW, draws=200)
+    assert {g.name: g.ok for g in result.report.gates}["holdout"] is False
+    assert all(t.holdout is None for t in result.report.trials)
+    assert "APPROVED" not in {t.verdict for t in result.report.trials}
+
+
+def test_costs_that_eat_the_edge_block_the_approval():
+    before = study(RESEARCH, {GOOD: 0.1, ALSO: 0.1}, seed=1, cost=0.4)
+    after = study(HOLDOUT, {GOOD: 0.1, ALSO: 0.1}, seed=2, cost=0.4)
+    result = evaluate(before, after, TRIALS, created=NOW, draws=200)
+    assert not {g.name: g.ok for g in result.report.gates}["costs"]
+
+
+def test_the_report_shows_the_rule_next_to_no_selection_at_all(strong):
+    names = [p.name for p in strong.report.portfolios]
+    assert len(names) == 2
+    rule, everything = strong.report.portfolios
+    assert rule.research.sharpe > everything.research.sharpe
+    assert rule.holdout is not None
+    assert rule.low < rule.research.mean_r * 10
+    assert 0.5 < rule.probability <= 1
+
+
+def test_curves_are_running_sums_at_month_ends(strong):
+    curve = strong.report.curves[0]
+    assert curve.months[0] == "2015-01"
+    assert curve.months[-1] == "2019-12"
+    assert curve.holdout_from == "2018-01"
+    assert len(curve.months) == len(curve.total_r) == 60
+
+
+def test_accounts_of_different_size_are_simulated_on_trades_not_used_for_the_choice(strong):
+    cases = strong.report.accounts
+    assert {c.balance for c in cases} == {1000.0, 10_000.0}
+    assert all(c.months == 24 for c in cases)
+    small = next(c for c in cases if c.balance == 1000 and c.contract == "1 oz")
+    micro = next(c for c in cases if c.balance == 1000 and c.contract == "0.01 oz")
+    assert small.traded < micro.traded
