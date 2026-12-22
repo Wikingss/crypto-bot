@@ -284,7 +284,7 @@ Wykonanie, testy i ich wyniki opisuje [TESTY.md](TESTY.md).
 
 | Pozycja | Koszt | Założenia |
 |---|---|---|
-| Serwer VPS z Windows | 86,47 zł brutto | [cennik OVHcloud](https://api.ovh.com/1.0/order/catalog/public/vps?ovhSubsidiary=IE) z 22.12.2026, VPS-2 2027 z licencją Windows, bez umowy terminowej |
+| Serwer VPS z Windows | 86,47 zł brutto | [cennik OVHcloud](https://api.ovh.com/1.0/order/catalog/public/vps?ovhSubsidiary=IE) z 22.12.2026, VPS-2 2027 z licencją Windows, bez umowy terminowej. Tego dnia wersja z Windows [była wyprzedana](https://vps-in-stock.ovh/plan/vps-2-2027), inne oferty są w [INSTALACJA.md](INSTALACJA.md) |
 | Model językowy | około 3,50 USD, najwyżej 5 USD | Opus 5.6, jeden przegląd i jeden opis dnia w każdy dzień handlowy, jeden zestaw pomysłów w tygodniu; liczba tokenów założona, nie zmierzona |
 | Panel przez Tailscale | 0 | [plan Personal](https://tailscale.com/pricing) |
 | Alarm, gdy zamilknie cały serwer | 0 | [healthchecks.io](https://healthchecks.io/pricing/), plan darmowy |

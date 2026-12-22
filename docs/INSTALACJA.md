@@ -1,0 +1,232 @@
+# Instalacja na serwerze
+
+Przejdź punkty po kolei. Każdy kończy się sprawdzeniem. Jeśli sprawdzenie nie wychodzi, nie idź dalej, tylko zajrzyj do [tabeli na końcu](#gdy-coś-nie-działa).
+
+Skrypty z tego katalogu były testowane na atrapach Windows i w testach na GitHubie, a połączenie z MetaTraderem na atrapie terminala. **Pierwszy prawdziwy serwer i pierwszy prawdziwy terminal to Twoja instalacja.** Dlatego system startuje w trybie bez zleceń, a kontrola z punktu 6 pokazuje, co jest nie tak.
+
+Chcesz najpierw zobaczyć, jak to działa? Punkty 3–6 możesz przejść na zwykłym komputerze z Windows 11. Do miesięcznej próby potrzebny jest serwer, bo komputer w domu zatrzyma każda przerwa w prądzie.
+
+## Co będzie potrzebne
+
+| Rzecz | Koszt |
+|---|---|
+| Serwer VPS z Windows: 4 rdzenie, 8 GB pamięci, 75 GB dysku | około 60–115 zł miesięcznie |
+| Rachunek **demo** MetaTrader 5 | 0 |
+| Konto [Tailscale](https://tailscale.com/pricing), prywatna sieć między serwerem a telefonem | 0 |
+| Klucz [Claude API](https://platform.claude.com/) (nieobowiązkowy) | najwyżej 5 USD miesięcznie, tyle przepuszcza program |
+| Aplikacja [ntfy](https://ntfy.sh/) na telefon i konto [healthchecks.io](https://healthchecks.io/) (alarmy) | 0 |
+
+## 1. Serwer
+
+Zamów serwer z **Windows Server 2022 albo 2025**, w Polsce lub w Niemczech. Ceny z 22 grudnia 2026:
+
+| Dostawca | Cena za 4 rdzenie i 8 GB | Uwagi |
+|---|---|---|
+| [OVHcloud VPS-2](https://www.ovhcloud.com/pl/vps/) | 86,47 zł brutto | 22 grudnia wersja z Windows była wyprzedana, wraca na krótko |
+| [LordHosting](https://lordhosting.com/cloud/vps-windows) | 14 EUR brutto | mała firma, znam tylko cennik |
+| [YorkHost](https://yorkhost.fr/en/vps-windows/) | 14,99 EUR | mała firma, znam tylko cennik |
+| [Aruba Cloud](https://www.arubacloud.com/vps/) | 22,49 EUR netto | duża firma |
+
+Dostaniesz adres serwera, nazwę użytkownika (zwykle `Administrator`) i hasło. Na swoim komputerze otwórz „Podłączanie pulpitu zdalnego”, wpisz adres i zaloguj się.
+
+**Wszystko dalej rób z tego jednego konta.** Tailscale na Windows słucha tylko tego użytkownika, który go włączył.
+
+**Sprawdzenie:** widzisz pulpit serwera.
+
+## 2. Prywatne wejście: Tailscale
+
+Zdalny pulpit wystawiony do internetu to najczęstsza droga włamania. Tailscale daje wejście tylko Twoim urządzeniom.
+
+1. Na serwerze zainstaluj [Tailscale dla Windows](https://tailscale.com/download/windows) i zaloguj się.
+2. Kliknij prawym przyciskiem ikonę Tailscale przy zegarze, wybierz **Preferences**, potem **Run unattended** i potwierdź. Bez tego połączenie znika, gdy nikt nie jest zalogowany.
+3. Na stronie [login.tailscale.com/admin/machines](https://login.tailscale.com/admin/machines) znajdź serwer i z menu `…` wybierz **Disable key expiry**. Inaczej po 180 dniach stracisz dostęp.
+4. Zainstaluj Tailscale na swoim komputerze i telefonie, z tym samym kontem.
+5. Rozłącz zdalny pulpit i połącz się jeszcze raz, tym razem z adresem serwera z Tailscale (zaczyna się od `100.`).
+
+**Sprawdzenie:** jesteś na serwerze przez adres `100.…`.
+
+## 3. Rachunek demo i MetaTrader 5
+
+### Wybór brokera
+
+Przy 1000 USD i ryzyku 0,25% jedna transakcja może stracić 2,50 USD. Najmniejsza zwykła pozycja złota (0,01 lota, czyli 1 uncja) ryzykuje przy typowym stopie kilka razy więcej, więc system odrzuci większość sygnałów. Pomaga broker z mniejszym kontraktem:
+
+| Broker | Najmniejsza pozycja złota | Demo |
+|---|---|---|
+| [FBS EU, konto Cent](https://fbs.eu/trading/cent) | 0,01 uncji | [osobne demo Cent](https://fbs.eu/trading/democent), wygasa po 90 dniach; saldo w centach |
+| [OANDA TMS, GOLD.pro](https://www.oanda.com/eu-en/instrument-specification/28022) | 0,1 uncji | zaczyna z 50 000 PLN, wygasa 180 dni po ostatnim logowaniu |
+| Zwykłe konto u innego brokera | zwykle 1 uncja | saldo zwykle do wyboru |
+
+To warunki ze stron brokerów z grudnia 2026, niesprawdzone w terminalu. Sprawdź też, czy na tym rachunku są indeksy (S&P 500, Nasdaq, DAX), bo z nich korzystają trzy z czterech strategii.
+
+Otwórz rachunek **demo** z saldem 1000 USD albo jak najbliższym. Zapisz numer, hasło i dokładną nazwę serwera.
+
+### Instalacja terminala
+
+1. Pobierz MetaTrader 5 ze strony swojego brokera. W pierwszym oknie instalatora kliknij **Settings** i wpisz katalog `C:\MT5`.
+2. Uruchom terminal. Gdy zapyta o firmę, znajdź swojego brokera, wybierz „Connect with an existing trade account” i zaloguj się ręcznie na demo. **Zaznacz zapisanie hasła.** Program nie zna Twojego hasła, pamięta je terminal.
+3. Nie włączaj na tym rachunku Passkey ani haseł jednorazowych. Po restarcie nikt by ich nie wpisał.
+4. Przełącz terminal na angielski: **View > Languages > English**. Nazwy poniżej są wtedy takie same jak na ekranie.
+5. Otwórz **Tools > Options** i ustaw:
+
+| Zakładka | Ustawienie |
+|---|---|
+| Charts | **Max. bars in chart**: Unlimited |
+| Expert Advisors | zaznaczone **Allow Auto Trading** (w nowszych wersjach „Allow algorithmic trading”) |
+| Expert Advisors | **odznaczone** „Disable automatic trading through the external Python API” |
+| MCP | **odznaczone** „Enable internal server” |
+| AI Assistant | handel zabroniony, „Dangerous shell operations” wyłączone |
+
+6. Zamknij terminal, uruchom go ponownie i sprawdź, czy przycisk **Algo Trading** na górnym pasku jest zielony.
+7. Nie otwieraj programu MetaEditor. Uruchamia własny serwer, przez który inne programy mogą sterować MetaTraderem.
+
+**Sprawdzenie:** w prawym dolnym rogu terminala widać połączenie, a w oknie Market Watch zmieniają się ceny (w weekend stoją, to normalne).
+
+## 4. Program
+
+1. Zainstaluj [Git dla Windows](https://git-scm.com/download/win). Wszystkie pytania instalatora możesz zostawić bez zmian.
+2. Otwórz zwykłe okno PowerShell i wpisz:
+
+```powershell
+git clone https://github.com/Wikingss/crypto-bot C:\desk
+```
+
+3. Otworzy się przeglądarka z logowaniem do GitHuba. Zaloguj się kontem, które ma dostęp do tego repozytorium.
+4. Uruchom instalator:
+
+```powershell
+cd C:\desk
+powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1
+```
+
+Instalator pobiera Pythona i biblioteki, tworzy polecenie `desk` i zadanie, które uruchamia system po każdym zalogowaniu. Na końcu pokazuje listę kontroli. Za pierwszym razem część z nich ma `BLAD`, bo ustawień jeszcze nie ma. System już działa, ale niczego nie wysyła.
+
+**Sprawdzenie:** na końcu jest napis `GOTOWE`, a na serwerze pod adresem <http://127.0.0.1:8000> otwiera się panel.
+
+## 5. Ustawienia
+
+Otwórz w Notatniku plik `C:\desk\config\desk.toml` i w części `[broker]` wpisz numer rachunku demo oraz nazwę serwera, dokładnie taką jak w terminalu:
+
+```toml
+[broker]
+terminal = "C:/MT5/terminal64.exe"
+login = 12345678
+server = "Nazwa-Demo"
+```
+
+Otwórz w Notatniku plik `C:\desk\.env`:
+
+```
+ANTHROPIC_API_KEY=
+DESK_ALERT_URL=https://ntfy.sh/tu-wymysl-dluga-losowa-nazwe
+DESK_PING_URL=https://hc-ping.com/adres-z-healthchecks
+```
+
+- **Klucz API.** Bez klucza wpisz w `desk.toml` w części `[ai]` `enabled = false`. System handluje wtedy tak samo, tylko nie pisze przeglądów. Z kluczem ustaw dodatkowo limit wydatków w panelu Claude.
+- **Alarmy.** W aplikacji ntfy na telefonie zasubskrybuj tę samą nazwę, którą wpisałeś. Kto zna nazwę, może czytać powiadomienia, więc wymyśl długą i losową.
+- **Cisza serwera.** W healthchecks.io dodaj sprawdzenie z okresem 1 minuta i tolerancją 10 minut, a jego adres wklej do pliku. Gdy padnie cały serwer, napisze ta usługa.
+
+Tych plików nikomu nie wysyłaj i nie wklejaj klucza do czatów. Po każdej zmianie uruchom instalator jeszcze raz:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\desk\deploy\windows\install.ps1
+```
+
+**Sprawdzenie:** instalator kończy się napisem `GOTOWE`.
+
+## 6. Kontrola
+
+Zrób ją w godzinach handlu (od niedzieli 23:00 do piątku 23:00), bo w weekend ceny stoją. W nowym oknie PowerShell:
+
+```powershell
+desk doctor
+```
+
+Program sprawdza dwadzieścia rzeczy: rachunek, zegar serwera brokera, kwoty, historię, wyłączone serwery AI i całą resztę. Przy każdej pisze `ok` albo `BLAD` z podpowiedzią.
+
+Przeczytaj też linie z `uwaga`. Najważniejsza jest `symbols`: mówi, ile ryzykuje najmniejsza pozycja złota i czy to mieści się w limicie.
+
+**Sprawdzenie:** żadnej linii z `BLAD`.
+
+## 7. Praca bez człowieka
+
+1. **Automatyczne logowanie.** Pobierz [Autologon](https://learn.microsoft.com/en-us/sysinternals/downloads/autologon) od Microsoftu, uruchom, wpisz hasło serwera i kliknij **Enable**. MetaTrader wymaga pulpitu, więc po restarcie ktoś musi się zalogować. Robi to ten program.
+2. **Ustawienia Windows.** Połącz się przez adres `100.…`, otwórz PowerShell **jako administrator** i uruchom:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\desk\deploy\windows\harden.ps1
+```
+
+Skrypt wyłącza usypianie, pilnuje zegara, wstrzymuje samoczynne aktualizacje i zamyka zdalny pulpit przed internetem. Ostatniego nie zrobi, dopóki nie widzi połączenia przez Tailscale, żeby Cię nie odciąć.
+
+3. **Od teraz zdalny pulpit zamykaj krzyżykiem, nigdy przez „Wyloguj”.** Wylogowanie zamyka terminal i system.
+4. Uruchom serwer ponownie, odczekaj 5 minut i połącz się przez Tailscale.
+
+**Sprawdzenie:** bez dotykania czegokolwiek działa terminal i panel, a `desk status` pokazuje pracujące procesy.
+
+## 8. Panel na telefonie
+
+Na serwerze:
+
+```powershell
+tailscale serve --bg 8000
+```
+
+Za pierwszym razem polecenie poda link, pod którym trzeba włączyć certyfikaty HTTPS. Potem wypisze adres w rodzaju `https://serwer.nazwa.ts.net`. Otwórz go w telefonie z włączonym Tailscale.
+
+Nigdy nie używaj `tailscale funnel`. To polecenie wystawia panel do internetu, a panel nie ma hasła.
+
+**Sprawdzenie:** panel otwiera się na telefonie. Po wyłączeniu Tailscale już nie.
+
+## 9. Próba generalna
+
+Zrób ją, zanim włączysz zlecenia. Za każdym razem system ma wrócić sam, a na telefon ma przyjść wiadomość.
+
+1. W Menedżerze zadań zakończ `terminal64.exe`.
+2. Uruchom serwer ponownie i nie loguj się.
+3. Naciśnij wyłącznik awaryjny w panelu, sprawdź `desk status`, potem zwolnij: `desk unkill --reason "proba"`.
+4. Zostaw system na co najmniej 4 dni handlu bez ingerencji.
+
+**Sprawdzenie:** `desk report` pokazuje sygnały i transakcje na papierze, a panel nie ma czerwonych alarmów, których nie rozumiesz.
+
+## 10. Włączenie zleceń na demo
+
+Zacznij od 4 stycznia 2027. W święta rynek działa krócej i spready są szersze.
+
+Badanie nie potwierdziło żadnej strategii ([wyniki](BADANIE.md)). Cztery mogą handlować na demo jako eksperyment, ale trzeba to włączyć świadomie:
+
+```powershell
+desk experiments on
+```
+
+Jedną z nich proponuję od razu wstrzymać, bo traciła w obu okresach badania:
+
+```powershell
+desk strategy suspend pullback-ac22-indices --reason "tracila w badaniu"
+```
+
+Włącz zlecenia. Program powtórzy wszystkie kontrole i poprosi o przepisanie numeru rachunku:
+
+```powershell
+desk mode demo
+```
+
+**Sprawdzenie:** `desk status` pokazuje tryb `DEMO`. Co dalej, jest w [OBSLUGA.md](OBSLUGA.md).
+
+## Gdy coś nie działa
+
+| Objaw | Co zrobić |
+|---|---|
+| `terminal`: brak połączenia, błąd `-10005` | Zaloguj się w terminalu ręcznie i zapisz hasło. Zamknij wszystkie okna, które na coś czekają. Świeży terminal przez kilka minut się aktualizuje, potem spróbuj jeszcze raz. |
+| `terminal`: handel automatyczny jest wyłączony | Przycisk Algo Trading ma być zielony, a opcja „Disable automatic trading through the external Python API” odznaczona. |
+| `build`: terminal za stary | Zostaw terminal zalogowany, sam pobierze aktualizację, potem uruchom go ponownie. |
+| `account`: to nie jest konto demo | Zaloguj terminal na demo. Na innym rachunku system nie działa i nie da się tego zmienić. |
+| `history`: za mało dni | **Max. bars in chart** ustaw na Unlimited, uruchom terminal ponownie, otwórz wykres M1 złota i odczekaj kilka minut. |
+| `symbols`: broker nie ma złota pod znaną nazwą | W Market Watch znajdź nazwę złota i wpisz ją w `desk.toml`: `[symbols]`, `XAUUSD = "nazwa"`. |
+| `clock`: zegar się spóźnia albo serwer czasu nie odpowiada | Uruchom `harden.ps1`. Zapora musi przepuszczać wychodzący UDP 123. |
+| `mcp_ports`: działa serwer AI | Wyłącz „Enable internal server” w terminalu i zamknij MetaEditor. |
+| Instalator mówi o braku uprawnień | Otwórz PowerShell jako administrator i uruchom go jeszcze raz. |
+| `harden.ps1` nie widzi Tailscale | Tailscale włączył inny użytkownik Windows. Zaloguj się na to konto. |
+| Nie możesz się połączyć z serwerem | Użyj konsoli w panelu dostawcy. Zaporę cofa `Remove-NetFirewallRule -Group Desk`. |
+
+Dzienniki programu są w `C:\desk\var\logs`.

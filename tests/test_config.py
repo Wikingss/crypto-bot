@@ -60,6 +60,24 @@ def test_the_dashboard_is_never_exposed_to_the_network(tmp_path):
         load(write(tmp_path, '[api]\nhost = "0.0.0.0"\n'))
 
 
+def test_names_at_the_broker_are_given_for_markets_that_exist(tmp_path):
+    assert load(write(tmp_path, '[symbols]\nXAUUSD = "GOLD.x"\n')).symbols == {"XAUUSD": "GOLD.x"}
+
+
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        ('XAUUDS = "GOLD.x"', "XAUUDS.*XAUUSD"),  # a slip of the pen, answered with the names that exist
+        ('GOLD = "XAUUSD"', "GOLD"),
+        ('XAUUSD = " "', "XAUUSD"),
+        ('XAUUSD = "GOLD.x"\nXAGUSD = "GOLD.x"', r"GOLD\.x"),  # silver traded with the prices of gold
+    ],
+)
+def test_a_wrong_name_of_a_market_is_noticed_at_once(tmp_path, line, said):
+    with pytest.raises(ConfigError, match=rf"symbols.*{said}"):
+        load(write(tmp_path, f"[symbols]\n{line}\n"))
+
+
 def test_a_broken_file_is_reported_with_its_name(tmp_path):
     with pytest.raises(ConfigError, match=r"desk\.toml"):
         load(write(tmp_path, "[risk\n"))

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import os
 import tomllib
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from desk.markets import MARKETS
 from desk.risk import RiskLimits
 
 OPUS = "claude-opus-5-6"
@@ -77,6 +79,17 @@ class Settings(_Section):
     symbols: dict[str, str] = {}
     """Broker names given by hand, for symbols that are not recognised: {"XAUUSD": "GOLD.x"}."""
     home: Path = Field(Path(), exclude=True)
+
+    @field_validator("symbols")
+    @classmethod
+    def _of_real_markets(cls, value: dict[str, str]) -> dict[str, str]:
+        if strange := [name for name in value if name not in MARKETS]:
+            raise ValueError(f"nieznany rynek {', '.join(strange)}, mozliwe: {', '.join(MARKETS)}")
+        if empty := [name for name, symbol in value.items() if not symbol.strip()]:
+            raise ValueError(f"brak nazwy u brokera: {', '.join(empty)}")
+        if twice := [symbol for symbol, times in Counter(value.values()).items() if times > 1]:
+            raise ValueError(f"jedna nazwa u brokera dla dwoch rynkow: {', '.join(twice)}")
+        return value
 
     @property
     def data_dir(self) -> Path:
