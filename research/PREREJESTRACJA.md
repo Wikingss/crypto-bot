@@ -94,4 +94,9 @@ Obok pokazuję, bez prawa weta: Deflated Sharpe, PBO, szansę, że zwycięzca je
 
 ## Dziennik zmian
 
-Brak.
+**22.12.2026, po pierwszym policzeniu okresu badawczego, przed otwarciem danych odłożonych na koniec.** Zobaczyłem wtedy wyniki wszystkich 78 prób. Jedna transakcja na DAX-ie miała wynik +1417 R, co jest niemożliwe. Znalazłem dwie przyczyny i obie usunąłem:
+
+1. Plik DAX-a od dostawcy zawiera od 15.06.2020 do 1.12.2023 inny indeks. Poziom 3000–4500 zamiast 12 000–16 000 zgadza się z Euro Stoxx 50. Te dni wypadają. W okresie badawczym DAX liczy się więc tylko do 12.06.2020, a w danych odłożonych na koniec od początku, bo plik jest dobry od 3.12.2023.
+2. Gdy rynek kończył notowania wcześniej niż o godzinie zamykania pozycji, program trzymał pozycję do pierwszej ceny następnego dnia. Dotyczyło to 7899 z 894 162 transakcji, prawie wszystkie na DAX-ie. Teraz taka pozycja zamyka się po ostatniej cenie dnia, bo godziny handlu są znane z góry.
+
+Lista prób, reguła wyboru, koszty i progi zostały bez zmian. Danych odłożonych na koniec nadal nikt nie otworzył.

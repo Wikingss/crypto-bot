@@ -124,6 +124,24 @@ def test_nothing_is_held_past_the_end_of_day_deadline():
     assert from_micros(trades.exit_time[0]) == datetime(2026, 1, 14, 21, 45, tzinfo=UTC)
 
 
+@pytest.mark.parametrize("side", [1, -1])
+def test_a_market_that_closes_before_the_deadline_ends_the_trade_at_its_last_price(side):
+    today = minutes([FLAT] * 39 + [(100.0, 103.0, 100.0, 103.0)])
+    tomorrow = minutes([(150.0,) * 4] * 30, start=T0 + timedelta(days=1))
+    trades = run(pl.concat([today, tomorrow]), side=side, stop=5.0, hold=600)
+    assert from_micros(trades.exit_time[0]) == T0 + timedelta(minutes=40)
+    assert trades.exit[0] == pytest.approx(103.0 if side > 0 else 103.0 + SPREAD)
+    assert trades.r[0] == pytest.approx((3.0 * side - SPREAD) / 5.0)
+    assert trades.cost_r[0] == pytest.approx(SPREAD / 5.0)
+
+
+def test_a_pause_within_the_day_delays_the_exit_to_the_next_price():
+    rows = [FLAT] * 12 + [(90.0,) * 4] * 60
+    trades = run(minutes(rows, skip=tuple(range(12, 60))), stop=50.0, hold=10)
+    assert from_micros(trades.exit_time[0]) == T0 + timedelta(minutes=60)
+    assert trades.exit[0] == pytest.approx(90.0)
+
+
 def test_no_entry_after_the_deadline():
     start = datetime(2026, 1, 14, 21, 40, tzinfo=UTC)
     assert len(run(minutes([FLAT] * 20, start=start))) == 0

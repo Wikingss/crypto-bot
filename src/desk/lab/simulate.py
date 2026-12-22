@@ -92,7 +92,8 @@ def _next_true(flags: Bools) -> Ints:
 def simulate(m: Minutes, bars: Bars, plan: Plan, fills: FillModel) -> Trades:
     spread = m.sp * fills.spread_factor
     ao, ah, al = m.bo + spread, m.bh + spread, m.bl + spread
-    deadlines = np.minimum(plan.hold_until, flat_deadlines(bars.day)) if len(bars) else plan.hold_until
+    last = flat_deadlines(bars.day) if len(bars) else plan.hold_until
+    deadlines = np.minimum(plan.hold_until, last)
     next_exit = {1: _next_true(plan.exit_long), -1: _next_true(plan.exit_short)}
     wishes = np.flatnonzero(plan.side)
     starts = np.searchsorted(m.t, bars.close_time[wishes])
@@ -121,16 +122,23 @@ def simulate(m: Minutes, bars: Bars, plan: Plan, fills: FillModel) -> Trades:
             stopped, reached = ah[j:end] >= level, al[j:end] <= goal
         s = int(stopped.argmax()) if stopped.any() else end - j
         g = int(reached.argmax()) if reached.any() else end - j
+        left = 0
         if s < end - j and s <= g:
             x, reason = j + s, ExitReason.STOP
             worse = min(level, float(m.bo[x])) if side > 0 else max(level, float(ao[x]))
             out = (level if s == 0 else worse) - side * fills.stop_slippage * float(spread[x])
         elif g < end - j:
             x, reason, out = j + g, ExitReason.TARGET, goal
-        elif end < m.t.size:
+        elif end == m.t.size:
+            break  # the data end while the position is open: its result is unknown
+        elif m.t[end] - last[i] <= fills.max_delay * MINUTE:
             x, out = end, float(m.bo[end] if side > 0 else ao[end])
         else:
-            break  # the data end while the position is open: its result is unknown
+            # The market closed before the deadline. Its hours are known in advance, so nothing is held
+            # into the next day: the position goes at the last price.
+            x = end - 1
+            out, left = float(m.bc[x] + (spread[x] if side < 0 else 0.0)), int(m.t[x]) + MINUTE
+        left = left or int(m.t[x])
         commission = fills.commission_bp * 1e-4 * entry
         net = side * (out - entry) - commission
         cost = (spread[j] + spread[x]) / 2 + slip + commission
@@ -140,7 +148,7 @@ def simulate(m: Minutes, bars: Bars, plan: Plan, fills: FillModel) -> Trades:
             (
                 signal,
                 int(m.t[j]),
-                int(m.t[x]),
+                left,
                 int(bars.day[i]),
                 side,
                 entry,
@@ -151,7 +159,7 @@ def simulate(m: Minutes, bars: Bars, plan: Plan, fills: FillModel) -> Trades:
                 reason,
             )
         )
-        free_from = int(m.t[x])
+        free_from = left
 
     names = [f.name for f in fields(Trades)][1:]
     columns = dict(zip(names, zip(*rows, strict=True), strict=True)) if rows else dict.fromkeys(names, ())

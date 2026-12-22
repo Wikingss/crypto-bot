@@ -25,6 +25,9 @@ from desk.releases import avoid, official, windows
 
 #: The vendor delivered only pieces of these months, for every market.
 OUTAGE = (date(2023, 2, 20), date(2023, 7, 31))
+#: Days for which the vendor's file of a market holds something else: the first of them, and the first good
+#: one after them. The DAX file continues with the Euro Stoxx 50, at a quarter of the price.
+WRONG = {"GRXEUR": (date(2020, 6, 14), date(2023, 12, 3))}
 #: Spread and slippage as recorded, half as much again, and twice as much.
 SCENARIOS = {"base": 1.0, "stress": 1.5, "double": 2.0}
 
@@ -131,8 +134,8 @@ def _run_market(job: tuple[BarStore, str, list[tuple[str, Unit]], Period]) -> _M
     store, symbol, units, period = job
     market, days = MARKETS[symbol], period.days()
     warm_up = max(u.strategy.history_days for _, u in units)
-    start, end = (datetime.combine(d, time(), UTC) for d in (period.start, period.end + timedelta(days=1)))
-    m1 = store.load(market.feed, symbol, start - timedelta(days=warm_up), end)
+    first, after = _usable(symbol, period.start - timedelta(days=warm_up), period.end + timedelta(days=1))
+    m1 = store.load(market.feed, symbol, *(datetime.combine(d, time(), UTC) for d in (first, after)))
     if m1.is_empty():
         raise FileNotFoundError(
             f"brak danych {symbol} ({market.feed}) w okresie {period.start} - {period.end}"
@@ -158,6 +161,17 @@ def _run_market(job: tuple[BarStore, str, list[tuple[str, Unit]], Period]) -> _M
                 count[trial] = by_day(np.ones(len(trades)), trades.day, days)
                 frames.append(_frame(trial, trades))
     return _Market(symbol, np.isin(days, seen).astype(np.float64), daily, number, count, frames)
+
+
+def _usable(symbol: str, first: date, after: date) -> tuple[date, date]:
+    """The part of a period with prices of this market, all from before or all from after a mistake.
+
+    The two are never joined: the strategies would remember prices that are years old.
+    """
+    if symbol not in WRONG:
+        return first, after
+    begin, end = WRONG[symbol]
+    return (first, min(after, begin)) if first < begin else (max(first, end), after)
 
 
 def _frame(trial: str, trades: Trades) -> pl.DataFrame:

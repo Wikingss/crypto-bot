@@ -8,8 +8,9 @@ import polars as pl
 import pytest
 
 from desk.data.barstore import BarStore
-from desk.lab.study import OUTAGE, Period, run
+from desk.lab.study import OUTAGE, WRONG, Period, run
 from desk.lab.universe import trials
+from desk.quant.bars import resample
 from tests.quant.market import random_market
 
 PERIOD = Period(date(2025, 4, 1), date(2025, 6, 30))
@@ -71,6 +72,33 @@ def test_a_day_is_the_mean_over_the_markets_that_were_open_for_trading(study):
         markets = 2 if date.fromordinal(day) >= date(2025, 5, 12) else 1
         assert study.daily["base"][i, k] == pytest.approx(total / markets, abs=1e-12)
         assert study.count[i, k] == mine.filter(pl.col("day") == day).height
+
+
+def test_a_file_with_another_market_inside_is_used_only_up_to_the_mistake(store, monkeypatch):
+    monkeypatch.setitem(WRONG, "SPXUSD", (date(2025, 5, 5), date(2025, 6, 1)))
+    trial = next(t for t in CHOSEN if t.id.startswith("noise") and t.group == "INDICES")
+    study = run(store, [trial], PERIOD, workers=1)
+    mine = study.trades.filter(pl.col("symbol") == "SPXUSD")["day"]
+    # what follows the mistake is left out as well: the strategies would remember prices from before it
+    assert date(2025, 4, 1) <= date.fromordinal(mine.min()) < date.fromordinal(mine.max()) < date(2025, 5, 5)
+    i = study.days.tolist().index(date(2025, 6, 10).toordinal())
+    total = study.trades.filter(pl.col("day") == int(study.days[i]))["r"].sum()
+    assert study.daily["base"][i, 0] == pytest.approx(total)  # the other index alone, not half of it
+
+
+def test_after_the_mistake_the_file_is_used_without_the_older_prices(store, monkeypatch):
+    monkeypatch.setitem(WRONG, "SPXUSD", (date(2025, 1, 5), date(2025, 3, 20)))
+    trial = next(t for t in CHOSEN if t.id.startswith("noise") and t.group == "INDICES")
+    first = {}
+
+    def watched(m1, name, minutes):
+        first[name] = m1["t"][0].date()
+        return resample(m1, name, minutes)
+
+    monkeypatch.setattr("desk.lab.study.resample", watched)
+    run(store, [trial], PERIOD, workers=1)
+    assert date(2025, 3, 20) <= first["SPXUSD"] <= date(2025, 3, 21)
+    assert first["NSXUSD"] == date(2025, 5, 12)
 
 
 def test_higher_costs_never_help_on_average(study):
