@@ -133,7 +133,7 @@ def test_the_real_run_knows_the_words_of_the_desk(config):
     failing = re.findall(r"'(\w+)'", found(r"^    \$wanted = ('terminal', .+?)$", real))
     assert failing == [name for name in NAMES if name in failing]
 
-    alive, missing = (found(rf"\$status -{operator} '(.+?)'", real) for operator in ("match", "notmatch"))
+    alive, missing = (found(rf"\$Status -{operator} '(.+?)'", real) for operator in ("match", "notmatch"))
     with open_context(config) as ctx:
         never = status(ctx, NOW)
         for process in board.SILENCE:
