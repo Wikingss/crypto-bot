@@ -1342,15 +1342,17 @@ def late(api: FakeMt5, monkeypatch, function: str, seconds: float, meanwhile=lam
 
 @pytest.mark.parametrize("move", [0.31, -0.31, 5.0, -5.0])
 @pytest.mark.parametrize("side", [Side.LONG, Side.SHORT])
-def test_an_entry_stays_here_when_the_price_has_run_away(api, side, move):
+def test_an_entry_stays_here_when_the_price_has_run_away(api, clock, side, move):
     """Its volume was worked out for another price, and its stop has not moved."""
     broker = connected(api)
     api.price("XAUUSD", 3600.0 + move)
+    now = clock.now()
     for ask in (broker.check, broker.send):
         answer = ask(entry(side))
         assert (answer.outcome, answer.code) == (Outcome.REJECTED, 0)
         assert "cena" in answer.message
     assert api.sent == []
+    assert clock.now() == now  # only silence is a reason to ask again
 
 
 @pytest.mark.parametrize(
@@ -1390,10 +1392,12 @@ def test_the_clock_is_looked_at_after_the_last_question(api, clock, monkeypatch,
     assert (answer.outcome, answer.code, api.sent) == (Outcome.REJECTED, 0, [])
 
 
+@pytest.mark.parametrize("seconds", [10, -10])
 @pytest.mark.parametrize("function", ["symbol_info", "symbol_info_tick", "account_info"])
-def test_a_price_that_has_grown_old_over_the_questions_is_asked_again(api, monkeypatch, function):
+def test_a_price_that_has_grown_old_over_the_questions_is_asked_again(api, monkeypatch, function, seconds):
+    """Also when the clock was corrected meanwhile, so that nobody knows how long they have taken."""
     broker = connected(api)
-    calls = late(api, monkeypatch, function, 10, lambda: api.price("XAUUSD", 3600.1))
+    calls = late(api, monkeypatch, function, seconds, lambda: api.price("XAUUSD", 3600.1))
     assert broker.send(entry(Side.LONG)).outcome is Outcome.FILLED
     assert len(calls) > 1
     [sent] = api.sent
@@ -1409,12 +1413,15 @@ def test_a_price_that_ran_away_during_the_questions_is_noticed(api, monkeypatch,
     assert "cena" in answer.message
 
 
-def test_a_terminal_that_is_always_slow_gets_no_entry(api, clock, monkeypatch):
+def test_a_terminal_that_is_always_slow_gets_no_entry_but_still_closes(api, clock, monkeypatch):
     broker, tick = connected(api), api.symbol_info_tick
+    broker.send(entry(Side.LONG))
+    [position] = broker.positions()
     monkeypatch.setattr(api, "symbol_info_tick", lambda *args: (clock.advance(seconds=5), tick(*args))[1])
     answer = broker.send(entry(Side.LONG))
-    assert (answer.outcome, api.sent) == (Outcome.REJECTED, [])
+    assert (answer.outcome, len(api.sent)) == (Outcome.REJECTED, 1)
     assert "wolno" in answer.message
+    assert broker.send(closing(position)).outcome is Outcome.FILLED
 
 
 @pytest.mark.parametrize("function", ["symbol_info", "symbol_info_tick", "account_info"])

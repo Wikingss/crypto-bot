@@ -22,10 +22,11 @@ from desk.gate import SIGNAL_AGE, Verdict
 from desk.markets import MARKETS, bet, match
 from desk.risk import Exposure
 from desk.riskbook import RiskBook
-from desk.store.db import Database, dumps, insert, iso, parse
+from desk.store.db import Database, dumps, insert, iso, log, parse
 
 #: Stands in the books for a strategy when a position carries our stamp but belongs to no decision.
 NO_STRATEGY = "nieznana"
+_ACTOR = "egzekucja"
 
 #: What became of an order or a position is asked this long: fills half an hour after a "timeout" have
 #: been reported.
@@ -252,9 +253,10 @@ class Executor:
             "price": answer.price,
             "volume": answer.volume,
         }
-        self._log("order", payload, ref=request.intent_id, severity=severity)
+        # the halt comes first, because nobody comes back to it when the entry cannot be written
         if answer.outcome is Outcome.UNKNOWN and code >= 0 and code not in _WAITING:
             self._halt(f"nierozpoznana odpowiedz brokera na zlecenie {request.symbol}: {answer.message}")
+        self._log("order", payload, ref=request.intent_id, severity=severity)
 
     # -- books against broker --------------------------------------------------------------------
 
@@ -290,8 +292,9 @@ class Executor:
             text = (
                 f"zlecenia {row['id']} ({row['symbol']}) nie wyslano na czas, bo baza danych nie odpowiadala"
             )
-            self._set(row["id"], state="ABANDONED", message=text)
-            self._log("books", {"message": text}, ref=row["id"], severity="warning")
+            self._end(
+                row["id"], "books", {"message": text}, severity="warning", state="ABANDONED", message=text
+            )
 
     def _search(self, row: sqlite3.Row, shown: Iterable[Position], now: datetime) -> None:
         """Find out what became of an order that was never answered."""
@@ -321,8 +324,9 @@ class Executor:
             text = f"{name} bez odpowiedzi brokera od {waited.total_seconds():.0f} s"
             self._doubt(row["id"], text, now, alarm=timedelta(minutes=2))
             return
-        self._set(row["id"], state="ABANDONED", message="broker nie pokazal tego zlecenia przez godzine")
-        self._log("books", {"message": f"{name}: broker nie pokazal go przez godzine"}, severity="warning")
+        said = {"message": f"{name}: broker nie pokazal go przez godzine"}
+        text = "broker nie pokazal tego zlecenia przez godzine"
+        self._end(row["id"], "books", said, severity="warning", state="ABANDONED", message=text)
 
     def _is(
         self, row: sqlite3.Row, magic: int, comment: str, symbol: str, side: Side, moment: datetime
@@ -395,6 +399,8 @@ class Executor:
                     position.symbol, position.side, position.volume, position.price_open, position.sl
                 )
         with self._db.write() as con:
+            # it may have been in the books before and given up, when the broker did not show it for an hour
+            con.execute("DELETE FROM intents WHERE id = ?", (name,))
             insert(
                 con,
                 "intents",
@@ -446,8 +452,22 @@ class Executor:
         gross, costs = (round(sum(getattr(d, k) for d in deals), 6) for k in ("profit", "costs"))
         net, risk = gross + costs, row["risk_money"] * entered / row["fill_volume"]
         r = net / risk if risk else 0.0
-        self._set(
+        by_hand = "" if reason is not ExitReason.BROKER else f", zamkniete poza systemem ({last.reason})"
+        payload = {
+            "intent": row["id"],
+            "strategy": row["strategy_id"],
+            "symbol": row["symbol"],
+            "reason": reason.value,
+            "net": net,
+            "r": r,
+            "message": f"{row['symbol']} {reason.value}: {net:+.2f}, {r:+.2f} R{by_hand}",
+        }
+        severity = "info" if reason is not ExitReason.BROKER else "warning"
+        self._end(
             row["id"],
+            "trade",
+            payload,
+            severity="critical" if last.reason == "SO" else severity,
             state="CLOSED",
             fill_price=_average(entries) if entries else row["fill_price"],
             fill_volume=entered,
@@ -460,18 +480,6 @@ class Executor:
             net=net,
             r_multiple=r,
         )
-        by_hand = "" if reason is not ExitReason.BROKER else f", zamkniete poza systemem ({last.reason})"
-        payload = {
-            "intent": row["id"],
-            "strategy": row["strategy_id"],
-            "symbol": row["symbol"],
-            "reason": reason.value,
-            "net": net,
-            "r": r,
-            "message": f"{row['symbol']} {reason.value}: {net:+.2f}, {r:+.2f} R{by_hand}",
-        }
-        severity = "info" if reason is not ExitReason.BROKER else "warning"
-        self._log("trade", payload, ref=row["id"], severity="critical" if last.reason == "SO" else severity)
 
     # -- small helpers ---------------------------------------------------------------------------
 
@@ -499,15 +507,15 @@ class Executor:
             if alarm is None:
                 self._log("books", {"message": text}, severity="warning")
         elif trouble.alarm is not None and now - trouble.since >= trouble.alarm:
-            trouble.alarm *= 6
             self._log("books", {"message": text}, severity="critical")
+            trouble.alarm *= 6
         self._present[key] = (trouble, text)
 
     def _halt(self, reason: str) -> None:
         self._book.halt(reason, now=self._clock.now())
 
     def _log(self, kind: str, payload: Mapping[str, Any], *, ref: str = "", severity: str = "info") -> None:
-        self._db.log("egzekucja", kind, payload, now=self._clock.now(), ref=ref, severity=severity)
+        self._db.log(_ACTOR, kind, payload, now=self._clock.now(), ref=ref, severity=severity)
 
     def _rows(self, *states: str) -> list[sqlite3.Row]:
         return self._db.query(
@@ -530,13 +538,22 @@ class Executor:
         return {r["position_ticket"] for r in rows}
 
     def _set(self, name: str, **values: Any) -> None:
-        """Change a trade. The names of the columns come from this file."""
-        columns = ", ".join(f"{column} = ?" for column in values)
         with self._db.write() as con:
-            con.execute(
-                f"UPDATE intents SET {columns}, updated = ? WHERE id = ?",  # noqa: S608
-                (*values.values(), iso(self._clock.now()), name),
-            )
+            self._change(con, name, values)
+
+    def _end(self, name: str, kind: str, payload: Mapping[str, Any], *, severity: str, **values: Any) -> None:
+        """The last change of a trade and what the journal says about it: both or neither."""
+        with self._db.write() as con:
+            self._change(con, name, values)
+            log(con, _ACTOR, kind, payload, now=self._clock.now(), ref=name, severity=severity)
+
+    def _change(self, con: sqlite3.Connection, name: str, values: Mapping[str, Any]) -> None:
+        """The names of the columns come from this file."""
+        columns = ", ".join(f"{column} = ?" for column in values)
+        con.execute(
+            f"UPDATE intents SET {columns}, updated = ? WHERE id = ?",  # noqa: S608
+            (*values.values(), iso(self._clock.now()), name),
+        )
 
 
 def flatten(broker: Broker, magic: int) -> list[str]:

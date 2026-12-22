@@ -1,5 +1,6 @@
 """The loop itself: from a strategy's wish to a closed trade, and everything that may go wrong between."""
 
+import itertools
 import sqlite3
 from collections.abc import Callable
 from contextlib import contextmanager, suppress
@@ -329,7 +330,8 @@ def test_a_strategy_that_holds_the_market_asks_for_nothing_more(make):
     rig.start()
     rig.until(T + timedelta(minutes=46))
     assert len(rig.api.sent) == 1
-    assert len(rig.decisions()) == 1
+    before, taken = rig.decisions()
+    assert (reasons(before), taken["ok"]) == (["signal"], True)  # the first is the bar before the start
 
 
 def test_a_trade_that_ends_within_the_minute_of_a_new_signal_makes_room_for_it(make):
@@ -379,6 +381,30 @@ def test_a_signal_whose_market_lost_its_quotes_is_refused_in_the_end(rig):
     assert rig.api.sent == []
     [decision] = rig.decisions()
     assert reasons(decision) == ["quote"]
+
+
+def test_a_signal_that_is_heard_too_late_is_refused_in_writing(rig):
+    """The study counts on this trade, so somebody has to be able to see why it was not made."""
+    rig.until(T - timedelta(seconds=10))
+    rig.api.disconnect()
+    rig.wait(75)
+    rig.api.reconnect()
+    rig.wait(120)
+    assert rig.trades() == []
+    [decision] = rig.decisions()
+    assert "signal" in reasons(decision)
+
+
+def test_a_clock_that_is_set_back_a_little_does_not_cost_the_signal(rig):
+    """The wish waits for a narrower spread, and meanwhile its bar has not even ended yet."""
+    rig.until(T - timedelta(seconds=1))
+    rig.api.price("XAUUSD", 3600.0, 3601.5)
+    rig.wait(2.5, every=0.5)
+    assert rig.decisions() == []
+    rig.clock.time -= timedelta(seconds=2)
+    rig.api.price("XAUUSD", 3600.0, 3600.18)
+    rig.wait(5)
+    assert rig.held() == ["XAUUSD"]
 
 
 def test_after_a_restart_a_used_signal_is_not_used_again(rig):
@@ -597,6 +623,80 @@ def test_the_end_of_one_trade_does_not_cost_another_strategy_its_entry(relay, la
     assert relay.alarms() == []
 
 
+def indices(rig: Rig) -> None:
+    rig.api.account["balance"] = 10_000.0
+    rig.api.add("GER40", 24000.0, digits=1, contract=1.0, profit="EUR", spread=15)
+    rig.api.history("GER40", still(24000.0, 1.5))
+    rig.api.add("US500", 7000.0, contract=1.0, spread=50)
+    rig.api.history("US500", still(7000.0, 0.5))
+
+
+DAX = trial(Wish(at="10:00", leave="10:15", hold="15:00", stop=60.0), name="dax", market="GRXEUR")
+SPX = trial(Wish(at="10:15", hold="15:00", stop=20.0), name="spx", market="SPXUSD")
+
+
+@pytest.mark.parametrize(
+    ("trials", "left"),
+    [
+        (
+            [
+                trial(Wish(at="10:00", leave="10:15", hold="15:00"), name="a"),
+                trial(Wish(at="10:15", hold="15:00"), name="b"),
+            ],
+            ["XAUUSD"],
+        ),
+        ([DAX, SPX], ["US500"]),
+        (
+            [
+                DAX,
+                trial(Wish(at="10:00", hold="15:00", stop=0.002), name="euro", market="EURUSD"),
+                trial(Wish(at="10:15", hold="15:00"), name="gold"),
+            ],
+            ["EURUSD", "XAUUSD"],
+        ),
+    ],
+    ids=["the same symbol", "the same bet", "the open risk"],
+)
+def test_no_rule_counts_a_position_that_is_just_being_closed(make, trials, left):
+    rig = make()
+    indices(rig)
+    rig.study(*trials)
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=14, seconds=50))
+    assert len(rig.held()) == len(trials) - 1
+    rig.api.lag = 1.5
+    rig.until(T + timedelta(minutes=17), every=1)
+    assert sorted(rig.held()) == left
+
+
+def test_a_signal_does_not_wait_for_ever_for_a_position_that_cannot_be_closed(relay):
+    """The one who wants to know why nothing was bought finds it in the journal."""
+    relay.until(T + timedelta(minutes=14, seconds=50))
+    relay.api.broken["order_send"] = -10005
+    relay.until(T + timedelta(minutes=15, seconds=50), every=1)
+    assert (relay.held(), len(relay.decisions())) == (["GER40"], 1)
+    relay.wait(20)
+    assert "signal" in reasons(relay.decisions()[-1])
+
+
+def test_a_market_that_is_heard_a_moment_later_may_still_make_room(make):
+    """After the end of a bar no quote comes for a while, so its strategy can only be asked later."""
+    rig = make()
+    indices(rig)
+    rig.study(DAX, SPX)
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=14, seconds=58), every=1)
+    rig.api.freeze("GER40")
+    rig.wait(5)
+    assert rig.held() == ["GER40"]
+    assert len(rig.decisions()) == 1
+    rig.api.thaw()
+    rig.wait(5)
+    assert rig.held() == ["US500"]
+
+
 def test_a_locked_database_does_not_make_the_desk_forget_what_the_strategies_have_said(relay, monkeypatch):
     """They say it once for each bar, the wish to leave as well as the wish to enter."""
     note, struck = Executor._set, []
@@ -671,6 +771,88 @@ def test_after_a_restart_without_history_the_market_is_still_left_in_time(make, 
     assert rig.held() == ["EURUSD"]
     rig.until(at("14:55"))
     assert rig.held() == []
+
+
+@pytest.mark.parametrize("code", [-1, -10005])
+def test_one_silent_answer_after_a_restart_does_not_make_a_market_deaf(relay, monkeypatch, code):
+    """The strategy wants to leave in half a minute, and only its history can say so."""
+    read, silent = relay.api.copy_rates_range, []
+
+    def ask(symbol, *args):
+        if symbol == "GER40" and not silent:
+            silent.append(symbol)
+            return relay.api._fail(code)
+        return read(symbol, *args)
+
+    monkeypatch.setattr(relay.api, "copy_rates_range", ask)
+    relay.until(T + timedelta(minutes=14, seconds=30), every=1)
+    relay.start()
+    relay.until(T + timedelta(minutes=15, seconds=10), every=1)
+    assert silent
+    assert relay.held() == ["XAUUSD"]
+
+
+def test_a_history_that_never_comes_is_asked_for_less_and_less_often(make, monkeypatch):
+    """Such a question can take a minute, and until then nobody looks after the other markets."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00", stop=0.002), market="EURUSD", name="a"), trial(Wish(at="10:00")))
+    rig.demo()
+    read, asked = rig.api.copy_rates_range, []
+
+    def ask(symbol, *args):
+        if symbol != "EURUSD":
+            return read(symbol, *args)
+        asked.append(rig.clock.now())
+        return rig.api._fail(-1)
+
+    monkeypatch.setattr(rig.api, "copy_rates_range", ask)
+    rig.start()
+    rig.wait(2 * 3600, every=5)
+    assert 3 <= len([t for t in asked if t - asked[0] <= timedelta(minutes=2)]) <= 4
+    assert len(asked) <= 16
+    assert "EURUSD" in rig.beat.detail
+
+
+def test_after_a_long_question_for_a_history_the_others_have_their_turn(make, monkeypatch):
+    rig = make()
+    rig.study(trial(Wish(at="10:00", stop=0.002), market="EURUSD", name="a"), trial(Wish(at="10:00")))
+    rig.demo()
+    read, asked = rig.api.copy_rates_range, []
+
+    def ask(symbol, *args):
+        if symbol != "EURUSD":
+            return read(symbol, *args)
+        begun = rig.clock.now()
+        rig.clock.advance(minutes=1)
+        asked.append((begun, rig.clock.now()))
+        return rig.api._fail(-1)
+
+    monkeypatch.setattr(rig.api, "copy_rates_range", ask)
+    rig.start()
+    rig.wait(600)
+    assert len(asked) > 2
+    assert min(b[0] - a[1] for a, b in itertools.pairwise(asked)) >= timedelta(seconds=5)
+
+
+def test_a_history_that_comes_in_pieces_is_soon_whole_although_every_second_question_fails(make, monkeypatch):
+    rig = make()
+    rig.clock.time = T - timedelta(minutes=5)
+    rig.study(trial(Wish(at="10:00", memory=119)))
+    rig.demo()
+    read, asked = rig.api.copy_rates_range, []
+
+    def ask(symbol, timeframe, since, until):
+        if timeframe == rig.api.TIMEFRAME_M1 and until - since > timedelta(days=3).total_seconds():
+            asked.append(since)
+            if len(asked) % 2:
+                return rig.api._fail(-1)
+        return read(symbol, timeframe, since, until)
+
+    monkeypatch.setattr(rig.api, "copy_rates_range", ask)
+    rig.start()
+    rig.until(T + timedelta(seconds=10), every=1)
+    assert len(asked) >= 8
+    assert rig.held() == ["XAUUSD"]
 
 
 @pytest.mark.parametrize("arrives", [30, 60, 120, 600])
@@ -762,7 +944,7 @@ def test_the_kill_switch_closes_everything_and_keeps_it_closed(make):
     assert "boje sie" in " ".join(rig.view(board.GateView).blocked_by)
     rig.until(T + timedelta(minutes=46))
     assert rig.held() == []
-    assert {tuple(reasons(d)) for d in rig.decisions()[1:]} == {("kill",)}
+    assert [reasons(d) for d in rig.decisions()] == [["signal"], [], ["kill"], ["kill"], ["kill"]]
     switches.release(rig.db, rig.ctx.state_dir, actor="wlasciciel", now=rig.clock.now(), reason="juz nie")
     rig.until(T + timedelta(minutes=61))
     assert rig.held() == ["XAUUSD"]
@@ -978,6 +1160,32 @@ def test_the_last_step_before_the_drawdown_limit_asks_a_person(make):
     assert len(rig.held()) == 1
 
 
+@pytest.mark.parametrize("busy", ["halt", "gate"])
+def test_the_owner_hears_of_it_also_when_the_first_note_about_it_fails(make, monkeypatch, busy_at, busy):
+    rig = make()
+    rig.api.symbols["XAUUSD"]["trade_contract_size"] = 0.1
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    rig.start()
+    owes(rig, 950.4, peak=1000.0)
+    if busy == "gate":
+        lost = busy_at('"checks"')
+    else:
+        halt, lost = RiskBook.halt, []
+
+        def once(self, *args, **more):
+            if not lost:
+                lost.append("halt")
+                raise sqlite3.OperationalError("database is locked")
+            halt(self, *args, **more)
+
+        monkeypatch.setattr(RiskBook, "halt", once)
+    rig.until(T + timedelta(minutes=2), every=1)
+    assert lost
+    assert len(rig.alarms()) == 1
+    assert "drawdown" in reasons(rig.decisions()[0])
+
+
 def test_an_open_trade_may_still_win_it_back(make):
     rig = make()
     rig.api.symbols["XAUUSD"]["trade_contract_size"] = 0.1
@@ -1152,7 +1360,9 @@ def test_a_terminal_that_died_is_started_again(rig):
         return begin(*args, **kwargs)
 
     rig.api.initialize = counted
-    rig.wait(60)
+    rig.wait(7)
+    assert calls == 1  # soon, because it may already be back
+    rig.wait(53)
     assert 3 <= calls <= 6  # with growing pauses
     assert rig.beat.status == "degraded"
     assert "terminal" in rig.beat.detail
@@ -1285,10 +1495,51 @@ def test_with_an_open_position_there_is_less_patience(rig):
     assert len(requests(rig)) == 1
 
 
-def test_an_answer_ends_the_silence(rig):
+@pytest.mark.parametrize(
+    ("function", "code"),
+    [("positions_get", -10005), ("terminal_info", -10002), ("account_info", -10005), ("positions_get", -1)],
+)
+def test_a_terminal_that_lets_the_program_in_and_then_says_nothing_is_mute_too(rig, function, code):
+    rig.until(T + timedelta(minutes=5))
+    rig.api.broken[function] = code
+    rig.wait(2.5 * 60, every=5)
+    assert requests(rig) == []
+    rig.wait(30 * 60, every=5)
+    assert len(requests(rig)) == 1
+    rig.api.broken.clear()
+    rig.wait(3600, every=30)
+    assert rig.beat.status == "ok"
+    assert len(requests(rig)) == 1
+
+
+@pytest.mark.parametrize(
+    "words", ["trzeba go uruchomic od nowa", "nie ma polaczenia z brokerem", "polaczenie z brokerem wrocilo"]
+)
+def test_what_others_have_to_hear_about_the_terminal_is_said_again_when_the_first_note_fails(
+    rig, busy_at, words
+):
+    """The supervisor starts it anew and the owner may have to close the position with the phone."""
+    rig.until(T + timedelta(minutes=5))
+    lost = busy_at(words)
+    mute(rig)
+    rig.wait(5 * 60)
+    assert len(requests(rig)) == 1
+    assert len(rig.alarms()) == 1
+    rig.api.start_error = None
+    rig.wait(90)
+    assert [e.payload["message"] for e in rig.db.events(ref="phone:link")] == [
+        "polaczenie z brokerem wrocilo"
+    ]
+    assert lost
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_an_answer_ends_the_silence(rig, linked):
     mute(rig)
     rig.wait(8 * 60, every=10)
     rig.api.start_error = None
+    if not linked:
+        rig.api.disconnect()
     rig.wait(90)
     mute(rig)
     rig.wait(8 * 60, every=10)

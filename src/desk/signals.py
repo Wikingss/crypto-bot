@@ -37,7 +37,7 @@ class Opinion:
     market: str
     bar_close: datetime
     signal: Signal | None
-    """Something to open now; never for a bar that is no longer fresh."""
+    """Something to open. The bar can have been heard late, which is for the gate to judge."""
     error: str = ""
     """A mistake in the program. The strategy cannot be trusted until somebody has looked at it."""
     _exits: Mapping[Side, Ints] = field(default_factory=dict)
@@ -54,17 +54,23 @@ class Signals:
         self._heard: dict[tuple[str, str], datetime] = {}
         self.troubles: dict[str, str] = {}
         """Markets in which a strategy could not be asked, and why."""
+        self.unheard: set[tuple[str, str]] = set()
+        """Strategies and markets whose bar has only just ended, so that it cannot be judged yet."""
 
     def listen(
         self, entries: Iterable[Entry], quotes: Mapping[str, Quote | None], now: datetime
     ) -> list[Opinion]:
         """Opinions about all bars that have ended since the last call."""
         found, fresh = [], set()
+        self.unheard = set()
         for entry in entries:
             for unit in entry.trial.units:
-                tape, end = self._tapes.get(unit.symbol), _last_end(now, unit.strategy.minutes)
-                if tape is None or self._heard.get((entry.id, unit.symbol)) == end:
+                key, end = (entry.id, unit.symbol), _last_end(now, unit.strategy.minutes)
+                tape = self._tapes.get(unit.symbol)
+                if tape is None or self._heard.get(key) == end:
                     continue
+                if now - end <= QUOTE_AGE:
+                    self.unheard.add(key)
                 if not _finished(end, quotes.get(unit.symbol), now):
                     continue
                 if unit.symbol not in fresh:
@@ -75,7 +81,8 @@ class Signals:
                         continue
                     fresh.add(unit.symbol)
                     self.troubles.pop(unit.symbol, None)
-                self._heard[entry.id, unit.symbol] = end
+                self._heard[key] = end
+                self.unheard.discard(key)
                 needed = unit.strategy.history_days
                 if tape.covers(needed, now):
                     found.append(self._ask(entry, unit, tape, end, now))
@@ -88,7 +95,7 @@ class Signals:
             bars = tape.bars(unit.strategy.minutes, now)
             plan = avoid(bars, unit.strategy.decide(bars), self._quiet)
             current = len(bars) > 0 and int(bars.close_time[-1]) == to_micros(end)
-            usable = current and entry.status != "SUSPENDED" and now - end <= SIGNAL_AGE
+            usable = current and entry.status != "SUSPENDED"
             signal = _signal(entry, tape, bars, plan, end) if usable and plan.side[-1] else None
         except Exception as exc:  # noqa: BLE001 - one broken strategy must not take the others with it
             return Opinion(entry, unit.symbol, end, None, f"{type(exc).__name__}: {exc}")

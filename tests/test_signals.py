@@ -100,12 +100,28 @@ def test_in_a_quiet_market_the_bar_is_finished_after_five_seconds(ear):
     assert heard.signal is not None
 
 
-def test_bars_without_fresh_quotes_give_no_signal(ear):
+def test_a_bar_without_fresh_quotes_is_judged_only_when_it_is_too_old_to_be_traded(ear):
     """The connection broke before the end of the bar, so its last minutes are missing."""
     want, before = entry(Wish()), T - timedelta(minutes=3)
-    assert ear.hear(T + timedelta(seconds=30), want, quoted=before) == []
+    assert ear.hear(T + timedelta(seconds=60), want, quoted=before) == []
     [heard] = ear.hear(T + timedelta(seconds=61), want, quoted=before)
-    assert heard.signal is None
+    assert heard.signal.bar_close == T  # the gate will refuse it and say so
+
+
+def test_whoever_has_to_wait_for_a_market_can_see_it(ear):
+    want, before = entry(Wish()), T - timedelta(seconds=1)
+    ear.hear(T + timedelta(seconds=2), want, quoted=before)
+    assert ear.signals.unheard == {(want.id, "XAUUSD")}
+    ear.hear(T + timedelta(seconds=3), want)
+    assert ear.signals.unheard == set()
+    ear.feed.broken = True
+    later = T + timedelta(minutes=15, seconds=2)
+    ear.hear(later, want)
+    assert ear.signals.unheard == {(want.id, "XAUUSD")}
+    ear.hear(later + timedelta(seconds=8), want)
+    assert ear.signals.unheard == {(want.id, "XAUUSD")}
+    ear.hear(later + timedelta(seconds=9), want)  # nobody waits longer for a market that is silent
+    assert ear.signals.unheard == set()
 
 
 def test_a_bar_that_the_market_did_not_make_gives_no_signal(market):
@@ -114,10 +130,10 @@ def test_a_bar_that_the_market_did_not_make_gives_no_signal(market):
     assert heard.signal is None
 
 
-def test_after_a_restart_an_old_bar_gives_no_signal_but_still_closes_positions(ear):
+def test_after_a_restart_an_old_bar_is_heard_too_and_still_closes_positions(ear):
     since = T - timedelta(minutes=40)
     [heard] = ear.hear(T + timedelta(minutes=7), entry(Wish(leave="10:45")))
-    assert heard.signal is None
+    assert heard.signal.bar_close == T
     assert heard.leaves(Side.LONG, since)
     assert heard.leaves(Side.SHORT, since)
 

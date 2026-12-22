@@ -20,7 +20,7 @@ from pathlib import Path
 from desk import audit, board, gate, registry, scanner, switches
 from desk.broker.base import Broker, BrokerError
 from desk.broker.choose import choose
-from desk.broker.mt5 import Mt5Broker, masked
+from desk.broker.mt5 import RES_E_FAIL, RES_E_INTERNAL_FAIL, RES_E_NO_MEMORY, Mt5Broker, masked
 from desk.broker.paper import PaperBroker
 from desk.broker.replay import ReplayClock, ReplayMarket
 from desk.clock import Clock, flat_deadline, is_market_open, is_session, trading_day
@@ -50,8 +50,9 @@ _RETRIES = (5, 10, 20, 40, 60)
 _ALARM, _ALARM_HOLDING = timedelta(minutes=15), timedelta(minutes=2)
 #: A terminal that runs and answers nobody is started anew after this long, at most once an hour.
 _MUTE, _MUTE_HOLDING, _MUTE_AGAIN = timedelta(minutes=10), timedelta(minutes=3), timedelta(hours=1)
-#: The errors of the package from here down mean that the program itself could not be reached.
-_NO_TERMINAL = -10000
+#: Errors of the package that a new start of the terminal cures: from the first one down the program could
+#: not be reached at all, and with the others it answers nothing.
+_NO_TERMINAL, _NO_ANSWER = RES_E_INTERNAL_FAIL, {RES_E_FAIL, RES_E_NO_MEMORY}
 #: The database may be out of reach this long before the positions are closed without it.
 _OUTAGE = timedelta(minutes=2)
 #: Whoever stops the desk waits fifteen seconds for it.
@@ -59,7 +60,9 @@ _FAREWELL = timedelta(seconds=12)
 #: Enough for the usual spread and the hours of a market, whatever its strategies need.
 _LEAST_DAYS = 40
 #: What did not work is tried again after this long, so that it does not hold up everything else.
-_HISTORY_AGAIN, _DAY_AGAIN = timedelta(minutes=10), timedelta(minutes=1)
+_ABSENT_AGAIN, _DAY_AGAIN = timedelta(minutes=10), timedelta(minutes=1)
+#: The same for a history, in seconds, because one missing answer must not make a market deaf for long.
+_HISTORY_RETRIES = (5, 20, 60, 300, 600)
 #: A quote older than this means that the market sleeps.
 _ASLEEP = timedelta(seconds=60)
 #: Sources of the added pauses that stand for a release.
@@ -104,6 +107,8 @@ class _Day:
     """Signals that wait for their decision."""
     again: dict[str, datetime] = field(default_factory=dict)
     """When a symbol or a history that could not be had is asked for again, by market."""
+    failures: dict[str, int] = field(default_factory=dict)
+    """How often in a row the history of a market has not come."""
     absent: dict[str, int] = field(default_factory=dict)
     """Markets of the strategies without a usable symbol so far, and the days of history they need."""
     pulses: dict[str, Pulse] = field(default_factory=dict)
@@ -131,6 +136,7 @@ class Trader:
         self._used = False
         """The terminal has answered in this life of the process."""
         self._mute: datetime | None = None
+        """Since when the terminal has not answered, if it runs at all."""
         self._asked: datetime | None = None
         self._lost: datetime | None = None
         self._lost_told = False
@@ -179,6 +185,7 @@ class Trader:
             self._reach()
         books = self._account_side()
         if not self._market.terminal().connected:
+            self._mute = None
             return "terminal nie ma polaczenia z serwerem brokera"
         # the risk book has to know the account before anything can halt it
         self._read(books)
@@ -194,13 +201,13 @@ class Trader:
                 self._listen(books, day, entries)
                 self._decide(books, day, entries)
         self._post(books, entries)
-        self._failures = 0
+        self._failures, self._mute = 0, None
         return ""
 
     def _reach(self) -> None:
         if not self._reached:
             self._market.connect()
-            self._reached, self._used, self._mute = True, True, None
+            self._reached = self._used = True
 
     def _compare(self, books: _Books) -> None:
         """Lay the books beside what the broker has."""
@@ -325,7 +332,7 @@ class Trader:
             )
             day.unread[market] = Tape(self._market, choice.symbol, market, days=day.absent.pop(market))
             self._say("system", f"rynek {market} ma juz instrument: {choice.symbol}")
-        day.again.update(dict.fromkeys(day.absent, now + _HISTORY_AGAIN))
+        day.again.update(dict.fromkeys(day.absent, now + _ABSENT_AGAIN))
         names = ", ".join(day.absent)
         ref = f"phone:absent:{names}:{now:%Y-%m}"
         if names and not self._db.events(kind="system", ref=ref, limit=1):
@@ -350,8 +357,11 @@ class Trader:
                         del day.unread[market]
                     # the broker may have no more, so the pause becomes as long as the waiting so far
                     day.again[market] = now + max(_DAY_AGAIN, now - day.begun)
+                day.failures.pop(market, None)
             except BrokerError as exc:
-                day.signals.troubles[market], day.again[market] = str(exc), now + _HISTORY_AGAIN
+                failures = day.failures.get(market, 0)
+                day.signals.troubles[market], day.failures[market] = str(exc), failures + 1
+                day.again[market] = self._clock.now() + _pause(_HISTORY_RETRIES, failures)
             if not isinstance(self._market, ReplayMarket):
                 return
 
@@ -433,9 +443,15 @@ class Trader:
         signal, executor, now = wish.signal, books.executor, self._clock.now()
         if signal is None:
             return True
-        young = now - signal.bar_close <= gate.SIGNAL_AGE
+        if now < signal.bar_close:
+            return False  # the clock has been corrected a little
+        young, unheard = now - signal.bar_close <= gate.SIGNAL_AGE, day.signals.unheard
         if any((h.strategy_id, h.market) == (entry.id, wish.market) for h in executor.holdings):
             return not young  # as in the lab, it counts if the trade before ends within the minute
+        if young and any(
+            h.state == "CLOSING" or (h.strategy_id, h.market) in unheard for h in executor.holdings
+        ):
+            return False  # as in the lab, whatever ends with the same bar makes room first
         name = intent_id(books.mode, signal)
         for decision in self._db.events(kind="gate", ref=name, limit=1):
             sent = self._db.one("SELECT 1 FROM intents WHERE id = ? AND state <> 'PENDING'", (name,))
@@ -474,10 +490,11 @@ class Trader:
             "risk": verdict.risk,
             "checks": [{"name": c.name, "ok": c.ok, "detail": c.detail} for c in verdict.checks],
         }
-        self._db.log("bramka", "gate", payload, now=self._clock.now(), ref=name)
+        # before the decision is noted, because nobody comes back to it afterwards
         deep = [c.detail for c in verdict.checks if c.name == "drawdown" and not c.ok]
         if deep and not desk.risk.exposures:  # as in the lab: nothing is open that could win it back
             books.book.halt(f"{deep[0]}, nastepna transakcja juz sie nie miesci", now=now, fallen=True)
+        self._db.log("bramka", "gate", payload, now=self._clock.now(), ref=name)
         if verdict.ok:
             # into the books, because after a restart nobody may know when this market ends its day
             end = min(signal.hold_until, self._closes(wish.market, trading_day(now)))
@@ -544,9 +561,9 @@ class Trader:
 
     def _cut_off(self, text: str) -> str:
         """The terminal did not answer: connect again, after ever longer pauses."""
-        pause = _RETRIES[min(self._failures, len(_RETRIES) - 1)]
+        pause = _pause(_RETRIES, self._failures)
         self._reached, self._failures = False, self._failures + 1
-        self._trouble, self._again = text, self._clock.now() + timedelta(seconds=pause)
+        self._trouble, self._again = text, self._clock.now() + pause
         return text
 
     def _mind_the_terminal(self, exc: BrokerError, now: datetime) -> None:
@@ -554,17 +571,17 @@ class Trader:
 
         One that has never answered yet is left alone: its owner may be logging in there right now.
         """
-        self._mute = (self._mute or now) if exc.code <= _NO_TERMINAL else None
+        self._mute = (self._mute or now) if exc.code <= _NO_TERMINAL or exc.code in _NO_ANSWER else None
         if self._mute is None or (self._asked and now - self._asked < _MUTE_AGAIN):
             return
         lasts = now - self._mute
         if lasts < (_MUTE_HOLDING if self._unfinished(Mode.DEMO) else _MUTE):
             return
         if self._used or self._db.one("SELECT 1 FROM instruments LIMIT 1"):
-            self._asked = now
             minutes = f"{lasts.total_seconds() / 60:.0f} min"
             text = f"terminal nie odpowiada od {minutes}, trzeba go uruchomic od nowa: {exc}"
             self._say("error", text, ref=board.MUTE, severity="warning")
+            self._asked = now  # not before it has been said: the database may have been busy
 
     def _watch(self, trouble: str, now: datetime) -> None:
         """Wake the owner when nobody has been able to look after the desk for too long."""
@@ -572,7 +589,6 @@ class Trader:
             self._lost = self._lost or now
             held, lasts = self._unfinished(Mode.DEMO), now - self._lost
             if not self._lost_told and lasts >= (_ALARM_HOLDING if held else _ALARM):
-                self._lost_told = True
                 text = f"od {lasts.total_seconds() / 60:.0f} min nie ma polaczenia z brokerem: {trouble}"
                 if held:
                     text += (
@@ -580,11 +596,12 @@ class Trader:
                         " mozna w terminalu albo w aplikacji MetaTrader 5 na telefonie"
                     )
                 self._say("error", text, ref="link", severity="critical")
+                self._lost_told = True
             return
         self._lost = None
         if self._lost_told and not trouble:
-            self._lost_told = False
             self._say("error", "polaczenie z brokerem wrocilo", ref="phone:link")
+            self._lost_told = False
 
     def leave(self) -> None:
         """Close everything, because nobody will be watching from now on.
@@ -772,6 +789,11 @@ class Trader:
         if pauses:
             return f"przerwa: {', '.join(dict.fromkeys(pauses))}"
         return "" if now < day.tapes[market].closes(trading_day(now)) else "koniec handlu na dzisiaj"
+
+
+def _pause(seconds: Sequence[int], failures: int) -> timedelta:
+    """The next of ever longer pauses; the last one repeats."""
+    return timedelta(seconds=seconds[min(failures, len(seconds) - 1)])
 
 
 def _terminal_view(terminal: Terminal) -> board.TerminalView:

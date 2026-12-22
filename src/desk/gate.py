@@ -31,7 +31,7 @@ MARGIN = 0.5
 #: Slippage accepted at an entry, as a share of the distance to the stop.
 SLIP = 0.1
 #: Conditions that may pass by themselves within the life of a signal.
-_PASSING = {"quote", "spread", "books", "broker"}
+_PASSING = {"connection", "quote", "spread", "stop_distance", "books", "broker"}
 
 
 @dataclass(frozen=True, slots=True)

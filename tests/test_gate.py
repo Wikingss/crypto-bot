@@ -223,9 +223,12 @@ def test_a_waiting_order_gets_another_chance_only_for_reasons_that_pass_by_thems
     assert examine(p=place(quote=replace(QUOTE, time=NOW - timedelta(seconds=11)))).worth_waiting
     assert examine(p=place(quote=replace(QUOTE, ask=3600.8))).worth_waiting
     assert examine(d=desk(doubts=("pozycja nie jest jeszcze zamknieta",))).worth_waiting
+    assert examine(d=desk(terminal=replace(desk().terminal, connected=False))).worth_waiting
+    assert examine(p=place(quote=replace(QUOTE, ask=QUOTE.bid + 20))).worth_waiting  # no room for the stop
     assert not examine(d=desk(killed="stop")).worth_waiting
     both = examine(d=desk(killed="stop"), p=place(quote=replace(QUOTE, ask=3600.8)))
     assert not both.worth_waiting
+    assert not examine(p=place(spec=gold())).worth_waiting  # the smallest order is too large
     assert not examine().worth_waiting
 
 

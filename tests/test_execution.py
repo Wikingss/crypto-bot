@@ -464,6 +464,17 @@ def test_an_answer_that_nobody_knows_stops_the_desk(one, script):
     assert one.halted
 
 
+def test_an_answer_that_nobody_knows_stops_the_desk_also_when_nobody_can_write_it_down(one, busy_at):
+    """The position is found a second later and looks like any other."""
+    one.api.script(retcode=10999, fills_after=0)
+    lost = busy_at('"open"')
+    with pytest.raises(sqlite3.OperationalError):
+        one.open()
+    one.wait(5)
+    assert lost
+    assert one.halted
+
+
 # -- positions that cannot be trusted ----------------------------------------------------------------
 
 
@@ -538,6 +549,22 @@ def test_a_history_that_does_not_answer_keeps_nobody_from_closing_the_rest(rig):
     rig.wait(15)
     assert rig.desk.doubts == ()
     assert {r["state"] for r in rig.db.query("SELECT state FROM intents")} == {"CLOSED"}
+
+
+def test_a_position_that_comes_back_after_it_was_given_up_is_closed(one):
+    """The books know its number already, from the first time."""
+    one.foreign(magic=MAGIC, comment="old", sl=3500.0)
+    one.api.broken["order_send"] = -1
+    one.wait(5)
+    assert one.intent["state"] == "CLOSING"
+    kept, one.api._open = one.api._open, []
+    one.wait(3700, every=20)
+    assert one.intent["state"] == "ABANDONED"
+    one.api._open = kept
+    one.api.broken.clear()
+    one.wait(5)
+    assert one.api.positions_get() == ()
+    assert one.intent["state"] == "CLOSED"
 
 
 def test_what_the_broker_never_explains_ends_after_an_hour_with_a_halt(one):
@@ -626,6 +653,56 @@ def test_a_stop_that_was_faster_than_the_closing_order_is_a_stop(one):
     one.desk.close(holding, ExitReason.TIME)
     one.wait(1)
     assert (one.intent["state"], one.intent["exit_reason"]) == ("CLOSED", "STOP")
+
+
+def test_the_end_of_a_trade_is_in_the_books_and_in_the_journal_or_in_neither(one, busy_at):
+    one.open()
+    lost = busy_at('"STOP"')
+    one.api.price("XAUUSD", 3589.0)
+    with pytest.raises(sqlite3.OperationalError):
+        one.wait(2)
+    assert lost
+    assert one.intent["state"] == "OPEN"
+    one.wait(2)
+    assert one.intent["state"] == "CLOSED"
+    [told] = one.db.events(kind="trade")
+    assert told.payload["reason"] == "STOP"
+
+
+@pytest.mark.parametrize("never", ["sent", "shown"])
+def test_the_journal_says_what_became_of_an_order_also_when_the_first_note_fails(
+    one, monkeypatch, busy_at, never
+):
+    lost = busy_at("nie wyslano na czas" if never == "sent" else "broker nie pokazal go")
+    if never == "sent":
+        locked = sqlite3.OperationalError("database is locked")
+        monkeypatch.setattr(one.desk, "_busy", lambda _: (_ for _ in ()).throw(locked))
+        with pytest.raises(sqlite3.OperationalError):
+            one.open()
+    else:
+        one.api.script(error=-10001)
+        one.open()
+    with pytest.raises(sqlite3.OperationalError):
+        one.wait(2 * 3600, every=10)
+    one.wait(20, every=10)
+    assert lost
+    assert one.intent["state"] == "ABANDONED"
+    told = [e.payload["message"] for e in one.db.events(kind="books")]
+    assert len([text for text in told if text in lost[0]]) == 1
+
+
+def test_the_alarm_about_a_position_that_does_not_close_is_repeated_when_the_first_note_fails(one, busy_at):
+    one.open()
+    one.api.broken["order_send"] = -1
+    lost = busy_at("nie jest jeszcze zamknieta")
+    one.desk.close(one.desk.holdings[0], ExitReason.TIME)
+    one.wait(55)
+    assert one.alarms() == []
+    with pytest.raises(sqlite3.OperationalError):
+        one.wait(10)
+    one.wait(2)
+    assert lost
+    assert len(one.alarms()) == 1
 
 
 def test_closing_is_repeated_with_growing_pauses_until_it_works(rig):

@@ -89,6 +89,7 @@ def test_the_move_of_a_price_is_counted_in_whole_points(price, point, side, move
     assert order.worse(later, point) == moved * side
     assert order.outdated(later, point, now) == ""
     assert order.outdated(round(later + (1 if moved > 0 else -1) * 31 * point, 5), point, now)
+    assert dataclasses.replace(order, expires=None).outdated(later, point, now)  # nobody has said until when
 
 
 def test_side_knows_its_direction_and_opposite():

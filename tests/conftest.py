@@ -1,9 +1,13 @@
 """No test may reach the internet, a time server or a broker. Only loopback is open, for the panel."""
 
 import socket
+import sqlite3
+from collections.abc import Callable
 from ipaddress import ip_address
 
 import pytest
+
+from desk.store import db as store
 
 _PROXIES = [f"{name}_PROXY" for name in ("HTTP", "HTTPS", "ALL")]
 
@@ -15,6 +19,25 @@ def _local(host: object) -> bool:
         return ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+@pytest.fixture
+def busy_at(monkeypatch) -> Callable[[str], list[str]]:
+    """Another process holds the database in the very moment of the first note with these words."""
+
+    def words(text: str) -> list[str]:
+        write, lost = store.insert, list[str]()
+
+        def insert(con, table, row):
+            if table == "events" and text in row["payload"] and not lost:
+                lost.append(row["payload"])
+                raise sqlite3.OperationalError("database is locked")
+            return write(con, table, row)
+
+        monkeypatch.setattr(store, "insert", insert)
+        return lost
+
+    return words
 
 
 @pytest.fixture(autouse=True)
