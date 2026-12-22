@@ -163,7 +163,7 @@ def _market(desk: Desk, place: Place, signal: Signal, entry: Entry) -> list[Chec
     nearest = spec.stops_level_points * spec.point + quote.spread
     quiet = dict.fromkeys(w.reason for w in place.windows if w.start <= now < w.stop)
     return [
-        _strategy(desk, entry),
+        admitted(desk, entry),
         Check(
             "signal",
             timedelta(0) <= now - signal.bar_close <= SIGNAL_AGE,
@@ -198,7 +198,8 @@ def _market(desk: Desk, place: Place, signal: Signal, entry: Entry) -> list[Chec
     ]
 
 
-def _strategy(desk: Desk, entry: Entry) -> Check:
+def admitted(desk: Desk, entry: Entry) -> Check:
+    """May this strategy trade at all, whatever it wants?"""
     if not entry.current:
         return Check("strategy", False, "kod strategii zmienil sie od badania")
     if entry.status == "APPROVED":

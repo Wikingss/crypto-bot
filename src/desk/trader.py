@@ -1,0 +1,692 @@
+"""The trading process: every second one look at the account, the positions and the strategies.
+
+It is the only process with an `Executor`, so nothing else in the desk can place an order. A look always
+goes the same way: first the account and the books, then everything that has to be closed, and only then
+something new. Trouble with the broker ends a look and not the program. A mistake in the program closes
+the positions and ends it, because a desk that does not work must not hold anything.
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import traceback
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import closing, suppress
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+from desk import audit, board, gate, registry, scanner, switches
+from desk.broker.base import Broker, BrokerError
+from desk.broker.choose import choose
+from desk.broker.mt5 import Mt5Broker
+from desk.broker.paper import PaperBroker
+from desk.broker.replay import ReplayClock, ReplayMarket
+from desk.clock import NEW_YORK, ROLLOVER, flat_deadline, is_market_open, is_session, trading_day
+from desk.context import Context
+from desk.domain import Check, ExitReason, Mode, Quote, Terminal
+from desk.execution import Executor, Holding, flatten, intent_id
+from desk.history import Tape
+from desk.lab.report import load
+from desk.markets import MARKETS, Group
+from desk.registry import Entry
+from desk.releases import Window, missing, official, windows
+from desk.riskbook import RiskBook
+from desk.signals import Opinion, Signals
+from desk.store.db import Database, iso, parse
+
+#: Seconds between two looks.
+PAUSE = 1.0
+#: Views and the sign of life are written this often.
+_POST = timedelta(seconds=5)
+#: Seconds between attempts to reach the terminal; the last one repeats.
+_RETRIES = (5, 10, 20, 40, 60)
+#: The owner hears of a lost connection after this long, and sooner while something is open.
+_ALARM, _ALARM_HOLDING = timedelta(minutes=15), timedelta(minutes=2)
+#: The database may be out of reach this long before the positions are closed without it.
+_OUTAGE = timedelta(minutes=2)
+#: Whoever stops the desk waits fifteen seconds for it.
+_FAREWELL = timedelta(seconds=10)
+#: Enough for the usual spread and the hours of a market, whatever its strategies need.
+_LEAST_DAYS = 40
+#: What did not work is tried again after this long, so that it does not hold up everything else.
+_HISTORY_AGAIN, _DAY_AGAIN = timedelta(minutes=10), timedelta(minutes=1)
+#: A quote older than this means that the market sleeps.
+_ASLEEP = timedelta(seconds=60)
+#: Trades that are not finished, whether or not anybody knows their fate.
+_UNFINISHED = ("SENT", "UNKNOWN", "OPEN", "CLOSING")
+_MODE_CHANGE = "zmiana trybu pracy"
+
+
+@dataclass(frozen=True)
+class _Books:
+    """The account side of the desk. It lasts as long as the mode."""
+
+    mode: Mode
+    broker: Broker
+    book: RiskBook
+    executor: Executor
+
+
+@dataclass(frozen=True)
+class _Day:
+    """The market side. It is chosen anew every trading day."""
+
+    date: date
+    symbols: dict[str, str]
+    """The broker's name of every market that it offers."""
+    unread: dict[str, Tape]
+    """Histories that are still being loaded."""
+    tapes: dict[str, Tape]
+    signals: Signals
+    wishes: list[Opinion] = field(default_factory=list)
+    """Signals that wait for their decision."""
+    again: dict[str, datetime] = field(default_factory=dict)
+    """When a history that could not be loaded is asked for again."""
+
+
+class Trader:
+    """`step` is one look; it is meant to be called every second."""
+
+    def __init__(self, ctx: Context, market: Broker | ReplayMarket) -> None:
+        self._ctx, self._db, self._clock, self._settings = ctx, ctx.db, ctx.clock, ctx.settings
+        self._market = market
+        self._quiet = tuple(windows(official()))
+        self._lacking: tuple[int, tuple[str, ...]] = (-1, ())
+        """What the calendar lacks, looked up once an hour."""
+        self._commission: dict[str, float] = {}
+        self._books: _Books | None = None
+        self._day: _Day | None = None
+        self._day_trouble, self._day_again = "", datetime.min.replace(tzinfo=UTC)
+        self._reached = False
+        """The terminal has answered since the last failure."""
+        self._trouble, self._failures, self._again = "", 0, datetime.min.replace(tzinfo=UTC)
+        self._lost: datetime | None = None
+        self._lost_told = False
+        self._outage: datetime | None = None
+        self._posted: datetime | None = None
+
+    def step(self) -> None:
+        now = self._clock.now()
+        try:
+            try:
+                trouble = self._look(now)
+            except BrokerError as exc:
+                trouble = self._cut_off(str(exc))
+            self._watch(trouble, now)
+            if trouble:
+                self._post_trouble(trouble)
+        except sqlite3.Error:
+            # nothing is lost: the next look compares the books with the broker
+            self._outage = self._outage or now
+            if self._clock.now() - self._outage >= _OUTAGE:
+                raise
+        else:
+            self._outage = None
+
+    def _look(self, now: datetime) -> str:
+        """Do everything that is due. Returns why nothing can be done, or an empty text."""
+        if not self._reached:
+            if now < self._again:
+                return self._trouble
+            self._busy("laczenie z terminalem")
+            self._market.connect()
+            self._reached = True
+        books = self._account_side()
+        if not self._market.terminal().connected:
+            return "terminal nie ma polaczenia z serwerem brokera"
+        self._read(books)  # the risk book has to know the account before anything can halt it
+        books.executor.reconcile()
+        leaving = books.mode is not self._mode()
+        self._close_what_must_go(books, leaving=leaving)
+        entries = registry.entries(self._db)
+        if not leaving:
+            day = self._market_side(books)
+            if day is not None:
+                self._load_history(day)
+                self._listen(books, day, entries)
+                self._decide(books, day, entries)
+        self._post(books, entries)
+        self._failures = 0
+        return ""
+
+    # -- the two sides ---------------------------------------------------------------------------
+
+    def _mode(self) -> Mode:
+        return Mode.DRY_RUN if isinstance(self._market, ReplayMarket) else switches.mode(self._db)
+
+    def _account_side(self) -> _Books:
+        """The books of the present mode, or those of the other one until nothing is open in them."""
+        wanted, books = self._mode(), self._books
+        if books is not None and (books.mode is wanted or books.executor.holdings):
+            return books
+        other = Mode.DEMO if wanted is Mode.DRY_RUN else Mode.DRY_RUN
+        mode = other if books is None and self._unfinished(other) else wanted
+        broker = self._broker(mode)
+        book = RiskBook(self._db, self._settings.risk, mode)
+        magic = self._settings.broker.magic
+        executor = Executor(self._db, broker, book, self._clock, mode=mode, magic=magic, busy=self._busy)
+        self._books, self._posted = _Books(mode, broker, book, executor), None
+        if self._day is not None:
+            self._day.wishes.clear()
+        return self._books
+
+    def _broker(self, mode: Mode) -> Broker:
+        market, currency = self._market, "USD"
+        if not isinstance(market, ReplayMarket):
+            if mode is Mode.DEMO:
+                return market
+            currency = market.account().currency
+        balance, commission = self._settings.paper.balance, self._commission
+        return PaperBroker(
+            market, self._db, self._clock, balance=balance, currency=currency, commission_bp=commission
+        )
+
+    def _unfinished(self, mode: Mode) -> list[str]:
+        """Symbols in which something is open or in doubt, by the books alone."""
+        marks = ", ".join("?" * len(_UNFINISHED))
+        sql = f"SELECT DISTINCT symbol FROM intents WHERE mode = ? AND state IN ({marks}) ORDER BY symbol"  # noqa: S608
+        return [r["symbol"] for r in self._db.query(sql, (mode.value, *_UNFINISHED))]
+
+    def _market_side(self, books: _Books) -> _Day | None:
+        """Today's symbols, histories and strategies. Yesterday's stay while something is open in them."""
+        now, day = self._clock.now(), self._day
+        today = day is not None and day.date == trading_day(now)
+        if today or now < self._day_again or (day is not None and books.executor.holdings):
+            return day
+        try:
+            self._day, self._day_trouble = self._new_day(books, now), ""
+        except BrokerError as exc:
+            self._market.terminal()  # raises when this is not about the symbols
+            self._day_trouble, self._day_again = str(exc), now + _DAY_AGAIN
+        return self._day
+
+    def _new_day(self, books: _Books, now: datetime) -> _Day:
+        self._busy("wybor instrumentow")
+        learn(self._db, self._settings.home, now)
+        audit.enforce(self._db, books.mode, now)
+        choices = choose(self._market, self._settings.symbols)
+        symbols = {market: choice.symbol for market, choice in choices.items()}
+        self._commission.update({s: MARKETS[m].commission_bp for m, s in symbols.items()})
+        entries, days = registry.entries(self._db), dict[str, int]()
+        for unit in (u for e in entries for u in e.trial.units):
+            days[unit.symbol] = max(days.get(unit.symbol, _LEAST_DAYS), unit.strategy.history_days)
+        tapes: dict[str, Tape] = {}
+        unread = {
+            m: Tape(self._market, symbols[m], m, days=wanted) for m, wanted in days.items() if m in symbols
+        }
+        absent = [m for m in days if m not in symbols]
+        text = f"tryb {books.mode.value}, strategie: {', '.join(e.id for e in entries) or 'zadna'}"
+        text += f"; rynki: {', '.join(f'{m} jako {symbols[m]}' for m in unread) or 'zaden'}"
+        if absent:
+            text += f"; broker nie ma: {', '.join(absent)}"
+        self._say("system", text, ref="day")
+        return _Day(trading_day(now), symbols, unread, tapes, Signals(tapes, self._quiet))
+
+    def _load_history(self, day: _Day) -> None:
+        """One piece in every look, because the terminal may need a minute for it."""
+        now = self._clock.now()
+        for market in [m for m in day.unread if now >= day.again.get(m, now)]:
+            self._busy(f"historia {market}")
+            try:
+                if day.unread[market].load(now):
+                    day.tapes[market] = day.unread.pop(market)
+                    day.signals.troubles.pop(market, None)
+            except BrokerError as exc:
+                day.signals.troubles[market], day.again[market] = str(exc), now + _HISTORY_AGAIN
+            if not isinstance(self._market, ReplayMarket):
+                return
+
+    # -- closing ---------------------------------------------------------------------------------
+
+    def _close_what_must_go(self, books: _Books, *, leaving: bool) -> None:
+        now, executor = self._clock.now(), books.executor
+        lost = books.book.day_is_over(now)
+        if lost:
+            self._tell_of_lost_day(lost, now)
+        killed = switches.killed(self._db, self._ctx.state_dir)
+        why = (_MODE_CHANGE if leaving else "") or killed or books.book.state(()).halted or lost
+        held = [h for h in executor.holdings if h.state == "OPEN"]
+        if held and why:
+            names = ", ".join(h.symbol for h in held)
+            self._say("risk", f"zamykam wszystkie pozycje ({names}): {why}", severity="warning")
+        closed = False
+        for holding in held:
+            if reason := ExitReason.KILL if why else self._due(holding, now):
+                executor.close(holding, reason)
+                closed = True
+        if closed:
+            executor.reconcile()
+
+    def _due(self, holding: Holding, now: datetime) -> ExitReason | None:
+        """Is it time to leave, by the strategy's plan or because the day ends?"""
+        closes = self._closes(holding.market, trading_day(holding.opened))
+        if now < min(closes, holding.hold_until):
+            return None
+        return ExitReason.END_OF_DAY if closes < holding.hold_until else ExitReason.TIME
+
+    def _closes(self, market: str, day: date) -> datetime:
+        side = self._day
+        tape = side and (side.tapes.get(market) or side.unread.get(market))
+        return tape.closes(day) if tape else flat_deadline(day)
+
+    def _tell_of_lost_day(self, text: str, now: datetime) -> None:
+        ref = f"phone:day:{trading_day(now)}"
+        if not self._db.events(kind="risk", ref=ref, limit=1):
+            self._say("risk", f"{text}, dzis nic juz nie otworze", ref=ref, severity="warning")
+
+    # -- opening ---------------------------------------------------------------------------------
+
+    def _listen(self, books: _Books, day: _Day, entries: Sequence[Entry]) -> None:
+        """Ask the strategies about new bars. What they want closed is closed now, the rest waits."""
+        quotes = {market: self._quote(tape.symbol) for market, tape in day.tapes.items()}
+        executor, closed = books.executor, False
+        for opinion in day.signals.listen(entries, quotes, self._clock.now()):
+            entry = opinion.entry
+            if opinion.error and entry.status != "SUSPENDED":
+                reason = f"blad programu, {opinion.market}: {opinion.error}"
+                with suppress(registry.RegistryError):  # already suspended because of another market
+                    registry.suspend(self._db, entry.id, actor="trader", now=self._clock.now(), reason=reason)
+            for holding in executor.holdings:
+                own = (holding.strategy_id, holding.market) == (entry.id, opinion.market)
+                if own and holding.state == "OPEN" and opinion.leaves(holding.side, holding.opened):
+                    executor.close(holding, ExitReason.SIGNAL)
+                    closed = True
+            if opinion.signal is not None:
+                day.wishes.append(opinion)
+        if closed:
+            executor.reconcile()
+
+    def _decide(self, books: _Books, day: _Day, entries: Sequence[Entry]) -> None:
+        """Put the wishes before the gate one by one, so that each sees what the one before has opened."""
+        if not day.wishes:
+            return
+        known, scores = {e.id: e for e in entries}, {r.market: r.score for r in scanner.latest(self._db)}
+
+        def rank(wish: Opinion) -> tuple[bool, bool, float, str]:
+            gold = MARKETS[wish.market].group is Group.GOLD
+            return wish.entry.status != "APPROVED", not gold, -scores.get(wish.market, 0.0), wish.entry.id
+
+        for wish in sorted(day.wishes, key=rank):
+            if self._answer(books, day, wish, known.get(wish.entry.id, wish.entry)):
+                day.wishes.remove(wish)
+
+    def _answer(self, books: _Books, day: _Day, wish: Opinion, entry: Entry) -> bool:
+        """Decide about one wish. False while it is worth asking again in a second."""
+        signal, executor, now = wish.signal, books.executor, self._clock.now()
+        if signal is None:
+            return True
+        young = now - signal.bar_close <= gate.SIGNAL_AGE
+        if any((h.strategy_id, h.market) == (entry.id, wish.market) for h in executor.holdings):
+            return not young  # as in the lab, it counts if the trade before ends within the minute
+        name = intent_id(books.mode, signal)
+        if self._db.events(kind="gate", ref=name, limit=1):
+            return True  # decided before the program was started again
+        desk = self._read(books)
+        try:
+            spec, quote = self._market.spec(signal.symbol), self._market.quote(signal.symbol)
+        except BrokerError as exc:
+            if young:
+                return False
+            verdict = gate.Verdict((Check("quote", False, str(exc)),), 0.0, 0.0, 0.0, 0.0, 0.0)
+        else:
+            tape = day.tapes[wish.market]
+            place = gate.Place(
+                market=wish.market,
+                spec=spec,
+                quote=quote,
+                usual_spread=tape.usual_spread(now),
+                closes=tape.closes(trading_day(now)),
+                windows=self._windows(wish.market, now),
+            )
+            verdict = gate.examine(desk, place, signal, entry, self._settings.risk, books.broker)
+        if young and verdict.worth_waiting:
+            return False
+        payload = {
+            "intent": name,
+            "strategy": entry.id,
+            "market": wish.market,
+            "symbol": signal.symbol,
+            "side": int(signal.side),
+            "signal_time": iso(signal.bar_close),
+            "ok": verdict.ok,
+            "volume": verdict.volume,
+            "risk": verdict.risk,
+            "checks": [{"name": c.name, "ok": c.ok, "detail": c.detail} for c in verdict.checks],
+        }
+        self._db.log("bramka", "gate", payload, now=self._clock.now(), ref=name)
+        if verdict.ok:
+            executor.open(signal, wish.market, verdict)
+        return True
+
+    def _windows(self, market: str, now: datetime) -> tuple[Window, ...]:
+        """The releases, and the pauses that somebody has added. A pause can only prevent a trade."""
+        rows = self._db.query("SELECT * FROM blackouts WHERE stop > ?", (iso(now),))
+        added = [
+            Window(parse(r["start"]), parse(r["start"]), parse(r["stop"]), r["reason"])
+            for r in rows
+            if not r["symbols"] or market in r["symbols"].split(",")
+        ]
+        return (*self._quiet, *added)
+
+    # -- looking ---------------------------------------------------------------------------------
+
+    def _read(self, books: _Books) -> gate.Desk:
+        """The account as it is now, for the risk manager and for the gate."""
+        terminal, account, now = self._market.terminal(), books.broker.account(), self._clock.now()
+        exposures = books.executor.exposures()
+        try:
+            books.book.update(account.balance, account.equity, now, exposures=exposures)
+        except ValueError as exc:
+            raise BrokerError(str(exc)) from exc
+        settings = self._settings.broker
+        return gate.Desk(
+            now=now,
+            mode=books.mode,
+            killed=switches.killed(self._db, self._ctx.state_dir),
+            pinned=(settings.login, settings.server),
+            account=account,
+            terminal=terminal,
+            doubts=books.executor.doubts,
+            calendar=self._calendar(now),
+            experiments=switches.experiments(self._db),
+            risk=books.book.state(exposures),
+        )
+
+    def _calendar(self, now: datetime) -> tuple[str, ...]:
+        hour = int(now.timestamp() // 3600)
+        if self._lacking[0] != hour:
+            self._lacking = hour, tuple(missing(official(), now))
+        return self._lacking[1]
+
+    def _quote(self, symbol: str) -> Quote | None:
+        with suppress(BrokerError):
+            return self._market.quote(symbol)
+        return None
+
+    # -- trouble ---------------------------------------------------------------------------------
+
+    def _cut_off(self, text: str) -> str:
+        """The terminal did not answer: connect again, after ever longer pauses."""
+        pause = _RETRIES[min(self._failures, len(_RETRIES) - 1)]
+        self._reached, self._failures = False, self._failures + 1
+        self._trouble, self._again = text, self._clock.now() + timedelta(seconds=pause)
+        return text
+
+    def _watch(self, trouble: str, now: datetime) -> None:
+        """Wake the owner when nobody has been able to look after the desk for too long."""
+        if trouble and is_market_open(now):
+            self._lost = self._lost or now
+            held, lasts = self._unfinished(Mode.DEMO), now - self._lost
+            if not self._lost_told and lasts >= (_ALARM_HOLDING if held else _ALARM):
+                self._lost_told = True
+                text = f"od {lasts.total_seconds() / 60:.0f} min nie ma polaczenia z brokerem: {trouble}"
+                if held:
+                    text += (
+                        f". Otwarte pozycje: {', '.join(held)}. Ich stop lossy sa u brokera, zamknac je"
+                        " mozna w terminalu albo w aplikacji MetaTrader 5 na telefonie"
+                    )
+                self._say("error", text, ref="link", severity="critical")
+            return
+        self._lost = None
+        if self._lost_told and not trouble:
+            self._lost_told = False
+            self._say("error", "polaczenie z brokerem wrocilo", ref="phone:link")
+
+    def leave(self) -> None:
+        """Close everything, because nobody will be watching from now on."""
+        books, end, trouble = self._books, self._clock.now() + _FAREWELL, ""
+        try:
+            while books is not None:
+                books.executor.reconcile()
+                for holding in books.executor.holdings:
+                    books.executor.close(holding, ExitReason.KILL)
+                if not books.executor.holdings or self._clock.now() >= end:
+                    break
+                self._clock.sleep(PAUSE / 2)
+        except (BrokerError, sqlite3.Error) as exc:
+            trouble = f" ({exc})"
+        with suppress(sqlite3.Error):
+            if left := self._unfinished(books.mode if books else Mode.DEMO):
+                text = f"trader zatrzymany, a pozycje zostaly otwarte: {', '.join(left)}{trouble}"
+                self._say("error", text, severity="critical")
+            else:
+                self._say("system", "trader zatrzymany, nic nie jest otwarte")
+
+    def abandon(self, exc: Exception) -> None:
+        """The program cannot go on. Nothing stays open, and what happened is written down if possible."""
+        left = self._flatten()
+        state = f"NIE UDALO SIE zamknac pozycji: {left}" if left else "nic nie jest otwarte"
+        payload = {
+            "message": f"trader zatrzymany przez blad {type(exc).__name__}: {exc}; {state}",
+            "traceback": "".join(traceback.format_exception(exc))[-6000:],
+        }
+        with suppress(sqlite3.Error):
+            self._db.log("trader", "error", payload, now=self._clock.now(), severity="critical")
+
+    def _flatten(self) -> str:
+        """Close what the broker holds for the desk, without the books. Returns what stayed open."""
+        books, names = self._books, ""
+        with suppress(sqlite3.Error):
+            names = ", ".join(self._unfinished(Mode.DEMO))
+        if isinstance(self._market, ReplayMarket) or (books.mode is not Mode.DEMO if books else not names):
+            return ""
+        left = ""
+        for _ in range(3):
+            try:
+                left = "; ".join(flatten(self._market, self._settings.broker.magic))
+            except BrokerError as exc:
+                left = f"{names or 'nie wiadomo jakich'} ({exc})"
+            if not left:
+                break
+            self._clock.sleep(PAUSE)
+        return left
+
+    # -- what others can see ---------------------------------------------------------------------
+
+    def _say(self, kind: str, text: str, *, ref: str = "", severity: str = "info") -> None:
+        self._db.log("trader", kind, {"message": text}, now=self._clock.now(), ref=ref, severity=severity)
+
+    def _busy(self, text: str) -> None:
+        self._beat("busy", text)
+        self._posted = None
+
+    def _beat(self, status: str, detail: str = "") -> None:
+        now = self._clock.now()
+        board.beat(self._db, "trader", now, status=status, detail=detail[:300], pid=os.getpid())
+
+    def _due_to_post(self, now: datetime) -> bool:
+        return self._posted is None or not timedelta(0) <= now - self._posted < _POST
+
+    def _post_trouble(self, trouble: str) -> None:
+        """The account and the positions are not posted, so everybody sees how old they are."""
+        now = self._clock.now()
+        if not self._due_to_post(now):
+            return
+        terminal = Terminal(connected=False, trade_allowed=False, build=0, ping_ms=0.0)
+        mode = (self._books.mode if self._books else self._mode()).value
+        gate_view = board.GateView(mode=mode, open=False, blocked_by=[trouble])
+        board.post_all(self._db, (_terminal_view(terminal), gate_view), now)
+        self._beat("degraded", trouble)
+        self._posted = now
+
+    def _post(self, books: _Books, entries: Sequence[Entry]) -> None:
+        now, day = self._clock.now(), self._day
+        if not self._due_to_post(now):
+            return
+        desk, exposures = self._read(books), books.executor.exposures()
+        blocked = list(self._blocked(books, desk, entries))
+        account = desk.account
+        source = "mt5" if books.mode is Mode.DEMO else "paper"
+        views = (
+            board.AccountView(
+                source="replay" if isinstance(self._market, ReplayMarket) else source,
+                server=account.server,
+                login=f"***{account.login % 100:02d}" if account.login else "",
+                currency=account.currency,
+                balance=account.balance,
+                equity=account.equity,
+                margin_free=account.margin_free,
+                is_demo=account.is_demo,
+                hedging=account.hedging,
+            ),
+            _terminal_view(desk.terminal),
+            board.GateView(mode=books.mode.value, open=not blocked, blocked_by=blocked),
+            books.book.view(exposures),
+            board.PositionsView(rows=list(self._positions(books.executor.holdings))),
+            board.SymbolsView(rows=list(self._symbols(day, now)) if day else []),
+        )
+        board.post_all(self._db, views, now)
+        troubles = dict(day.signals.troubles) if day else {}
+        details = [t if m in t else f"{m}: {t}" for m, t in troubles.items()]
+        if self._day_trouble:
+            details.insert(0, self._day_trouble)
+        self._beat("degraded" if details else "ok", "; ".join(details))
+        self._posted = now
+
+    def _blocked(self, books: _Books, desk: gate.Desk, entries: Sequence[Entry]) -> Iterator[str]:
+        """Everything that keeps every order from being sent now."""
+        yield from (c.detail for c in gate.standing(desk) if not c.ok)
+        if lost := books.book.day_is_over(desk.now):
+            yield lost
+        admitted = [gate.admitted(desk, e) for e in entries]
+        if not any(c.ok for c in admitted):
+            yield from dict.fromkeys(c.detail for c in admitted)
+        if not entries:
+            yield "w badaniu (research/results.json) nie ma strategii dopuszczonej do handlu"
+
+    def _positions(self, holdings: Sequence[Holding]) -> Iterator[board.PositionView]:
+        for h in holdings:
+            if (p := h.position) is None:
+                continue
+            quote = self._quote(h.symbol)
+            yield board.PositionView(
+                intent_id=h.id,
+                strategy_id=h.strategy_id,
+                market=h.market,
+                symbol=h.symbol,
+                side=int(h.side),
+                volume=p.volume,
+                entry=p.price_open,
+                sl=p.sl,
+                tp=p.tp,
+                price=quote.exit_price(h.side) if quote else p.price_open,
+                profit=p.profit,
+                r=p.profit / h.risk if h.risk else 0.0,
+                risk=h.at_risk,
+                opened=h.opened,
+                hold_until=h.hold_until,
+            )
+
+    def _symbols(self, day: _Day, now: datetime) -> Iterator[board.SymbolView]:
+        following = min((r.time for r in official() if r.time > now), default=None)
+        for market, symbol in day.symbols.items():
+            quote, tape = self._quote(symbol), day.tapes.get(market)
+            yield board.SymbolView(
+                market=market,
+                symbol=symbol,
+                bid=quote.bid if quote else 0.0,
+                ask=quote.ask if quote else 0.0,
+                quote_time=quote.time if quote else None,
+                spread=quote.spread if quote else 0.0,
+                usual_spread=tape.usual_spread(now) if tape else None,
+                state=self._asleep(day, market, quote, now),
+                next_release=following,
+            )
+
+    def _asleep(self, day: _Day, market: str, quote: Quote | None, now: datetime) -> str:
+        """Why nothing can be opened in this market now, or an empty text."""
+        if market not in day.tapes and market not in day.unread:
+            return "zadna strategia nie handluje na tym rynku"
+        if quote is None:
+            return "broker nie podaje notowania"
+        if quote.age(now) > _ASLEEP:
+            return f"brak nowych notowan od {quote.age(now).total_seconds() / 60:.0f} min"
+        if trouble := day.signals.troubles.get(market):
+            return trouble
+        if market in day.unread:
+            return "wczytywanie historii"
+        pauses = [w.reason for w in self._windows(market, now) if w.start <= now < w.stop]
+        if pauses:
+            return f"przerwa: {', '.join(dict.fromkeys(pauses))}"
+        return "" if now < day.tapes[market].closes(trading_day(now)) else "koniec handlu na dzisiaj"
+
+
+def _terminal_view(terminal: Terminal) -> board.TerminalView:
+    return board.TerminalView(
+        connected=terminal.connected,
+        trade_allowed=terminal.trade_allowed,
+        build=terminal.build,
+        ping_ms=terminal.ping_ms,
+    )
+
+
+def learn(db: Database, home: Path, now: datetime) -> None:
+    """Take over the published study. A file that cannot be read changes nothing."""
+
+    def warn(text: str, ref: str) -> None:
+        if not db.events(kind="strategy", ref=ref, limit=1):
+            db.log("trader", "strategy", {"message": text}, now=now, ref=ref, severity="warning")
+
+    try:
+        report = load(home / "research" / "results.json")
+        if report is not None:
+            registry.sync(db, report, now=now)
+    except (OSError, ValueError, registry.RegistryError) as exc:
+        reason = str(exc) if isinstance(exc, registry.RegistryError) else type(exc).__name__
+        text = f"nie moge przyjac wynikow badania z research/results.json ({reason}), zostaja poprzednie"
+        warn(text, f"study:{now:%Y-%m-%d}")
+        return
+    if report is not None and report.quarter is not None:
+        months = report.quarter.year * 12 + report.quarter.month + 2
+        if now.date() >= date(months // 12, months % 12 + 1, 1):
+            text = f"badanie strategii bylo na kwartal od {report.quarter}, pora je powtorzyc"
+            warn(text, f"study:{now:%Y-%m}")
+
+
+# -- the process ---------------------------------------------------------------------------------------
+
+
+def run(ctx: Context, market: Broker | None = None) -> None:
+    """Trade until interrupted."""
+    settings = ctx.settings
+    market = market or Mt5Broker(settings.broker, ctx.clock, gold=settings.symbols.get("XAUUSD", ""))
+    with closing(market):
+        desk = Trader(ctx, market)
+        try:
+            try:
+                while True:
+                    desk.step()
+                    ctx.clock.sleep(PAUSE)
+            except KeyboardInterrupt:
+                desk.leave()
+        except Exception as exc:
+            desk.abandon(exc)
+            raise
+
+
+def replay(ctx: Context, *, start: date, days: int, speed: float) -> None:
+    """Play recorded prices to the whole desk. The books of the context must be empty."""
+    db = ctx.db
+    if db.one("SELECT 1 FROM equity") or db.one("SELECT 1 FROM intents"):
+        raise ValueError(f"w katalogu {ctx.state_dir} jest juz inne odtwarzanie, podaj inny --state")
+    db.query("PRAGMA synchronous = OFF")  # what is lost in a power cut can be played again
+    sessions = [d for i in range(days * 3 + 10) if is_session(d := start + timedelta(days=i))][:days]
+    begin = datetime.combine(sessions[0] - timedelta(days=1), ROLLOVER, NEW_YORK).astimezone(UTC)
+    end = datetime.combine(sessions[-1], ROLLOVER, NEW_YORK).astimezone(UTC)
+    learn(db, ctx.settings.home, begin)
+    wanted = dict.fromkeys(u.symbol for e in registry.entries(db) for u in e.trial.units)
+    found = [m for m in wanted if ctx.store.months(MARKETS[m].feed, m)]
+    if not found:
+        raise ValueError("nie ma czego odtwarzac: brakuje wynikow badania albo danych rynkow w data/bars")
+    clock = ReplayClock(begin + timedelta(seconds=1), speed)
+    desk = Trader(replace(ctx, clock=clock), ReplayMarket(ctx.store, clock, found, sessions[-1]))
+    while (now := clock.now()) < end:
+        desk.step()
+        pause = 60 if is_market_open(now) else 900
+        clock.sleep(pause - (now.timestamp() - 1) % pause)
+    desk.leave()
+
+
+__all__ = ["Mapping", "Trader", "learn", "load", "replay", "run"]

@@ -232,3 +232,21 @@ def test_standing_conditions_say_whether_anything_could_be_ordered_now():
         desk(killed="stop", doubts=("obca pozycja",), risk=replace(desk().risk, halted="x"))
     )
     assert {c.name for c in blocked if not c.ok} == {"kill", "books", "halt"}
+
+
+@pytest.mark.parametrize(
+    ("changes", "allowed", "word"),
+    [
+        ({"e": entry("APPROVED")}, True, "zatwierdzona"),
+        ({"e": entry("EXPERIMENT")}, False, "eksperymenty wylaczone"),
+        ({"e": entry("EXPERIMENT"), "d": desk(experiments=True)}, True, "eksperymenty wlaczone"),
+        ({"e": entry("EXPERIMENT"), "d": desk(mode=Mode.DRY_RUN)}, True, "eksperymenty wlaczone"),
+        ({"e": entry("SUSPENDED")}, False, "SUSPENDED"),
+        ({"e": entry(fingerprint="inny kod")}, False, "kod strategii"),
+    ],
+)
+def test_anybody_can_ask_whether_a_strategy_may_trade_at_all(changes, allowed, word):
+    answer = gate.admitted(changes.get("d", desk()), changes["e"])
+    assert answer.ok is allowed
+    assert word in answer.detail
+    assert answer in examine(**changes).checks

@@ -11,7 +11,7 @@ import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from itertools import product
 from typing import Any
 
@@ -38,7 +38,7 @@ class Trial:
     group: Group
     units: tuple[Unit, ...]
 
-    @property
+    @cached_property
     def id(self) -> str:
         text = json.dumps(dict(self.params), sort_keys=True)
         return f"{self.family}-{hashlib.sha256(text.encode()).hexdigest()[:4]}-{self.group.value.lower()}"

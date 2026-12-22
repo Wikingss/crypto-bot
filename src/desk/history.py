@@ -26,8 +26,10 @@ FEWEST_SPREAD_MINUTES = 300
 _DAYS, _FEWEST_DAYS = 10, 5
 #: Positions are closed this long before the market itself closes.
 _MARGIN = timedelta(minutes=5)
-#: The hours of a market follow the clock of one of these cities.
+#: The hours of a market follow the clock of one of these cities ...
 _CITIES = (NEW_YORK, ZoneInfo("Europe/Berlin"))
+#: ... namely of the one by whose clock the days end alike. This much more disorder is no difference.
+_ALIKE = timedelta(minutes=30)
 
 
 class Tape:
@@ -40,6 +42,7 @@ class Tape:
         self.minutes = pl.DataFrame(schema=BAR_SCHEMA)
         """The last one may still be running."""
         self._bars: dict[int, Bars] = {}
+        self._spreads: dict[int, float | None] = {}
         self._closes: dict[date, datetime] = {}
 
     def load(self, now: datetime) -> bool:
@@ -64,6 +67,7 @@ class Tape:
     def _keep(self, *parts: pl.DataFrame) -> None:
         self.minutes = pl.concat(parts, rechunk=True)
         self._bars.clear()
+        self._spreads.clear()
         self._closes.clear()
 
     def bars(self, minutes: int, now: datetime) -> Bars:
@@ -77,33 +81,37 @@ class Tape:
         return self.minutes.height > 0 and self.minutes["t"][0] <= now - timedelta(days=days) + _EDGE
 
     def usual_spread(self, now: datetime) -> float | None:
-        """Median of the same New York hour in the last four weeks."""
-        hour = pl.col("t").dt.convert_time_zone(NEW_YORK.key).dt.hour()
-        past = self.minutes.filter(
-            pl.col("t") >= now - SPREAD_SPAN,
-            pl.col("t") < now - SPREAD_NOW,
-            hour == now.astimezone(NEW_YORK).hour,
-        )["sp"]
-        median = past.median() if len(past) >= FEWEST_SPREAD_MINUTES else None
-        return float(median) if isinstance(median, float) else None
+        """Median of the same New York hour in the last four weeks, by the minutes read so far."""
+        hour = now.astimezone(NEW_YORK).hour
+        if hour not in self._spreads:
+            past = self.minutes.filter(
+                pl.col("t") >= now - SPREAD_SPAN,
+                pl.col("t") < now - SPREAD_NOW,
+                pl.col("t").dt.convert_time_zone(NEW_YORK.key).dt.hour() == hour,
+            )["sp"]
+            median = past.median() if len(past) >= FEWEST_SPREAD_MINUTES else None
+            self._spreads[hour] = float(median) if isinstance(median, float) else None
+        return self._spreads[hour]
 
     def closes(self, day: date) -> datetime:
         """When the positions of that trading day have to be gone.
 
         That is the desk's own deadline, or shortly before the market ends its day. Nobody publishes
         these hours, so they are read from the last ordinary days. A market can follow the clock of
-        another city, and for a few weeks a year the distance between the clocks is different: the
-        earlier answer counts.
+        another city, and for a few weeks a year the distance between the clocks is different. As long
+        as the days do not tell which city it is, the earlier answer counts.
         """
         if day not in self._closes:
             ends = self._ends(day)
             found = [flat_deadline(day)]
             if len(ends) >= _FEWEST_DAYS:
-                for city in _CITIES:
-                    clocks = sorted(_since_midnight(end, of, city) for of, end in ends)
-                    # the second earliest: a day torn by an outage is no example
-                    end = datetime.combine(day, time()) + clocks[1]
-                    found.append((end.replace(tzinfo=city) - _MARGIN).astimezone(UTC))
+                clocks = {c: sorted(_since_midnight(end, of, c) for of, end in ends) for c in _CITIES}
+                least = min(map(_disorder, clocks.values()))
+                for city, hours in clocks.items():
+                    if _disorder(hours) <= least + _ALIKE:
+                        # the second earliest: a day torn by an outage is no example
+                        end = datetime.combine(day, time()) + hours[1]
+                        found.append((end.replace(tzinfo=city) - _MARGIN).astimezone(UTC))
             self._closes[day] = min(found)
         return self._closes[day]
 
@@ -122,6 +130,12 @@ class Tape:
             for d, t in last.iter_rows()
             if is_session(d) and d not in short_days(d.year)
         ][-_DAYS:]
+
+
+def _disorder(hours: list[timedelta]) -> timedelta:
+    """How far the days are from ending at the same time."""
+    middle = hours[len(hours) // 2]
+    return sum((abs(h - middle) for h in hours), timedelta())
 
 
 def _since_midnight(moment: datetime, day: date, city: ZoneInfo) -> timedelta:

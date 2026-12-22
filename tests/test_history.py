@@ -176,8 +176,10 @@ def test_a_strategy_needs_its_whole_memory(market):
 def test_the_usual_spread_is_that_of_the_same_hour(market):
     hour = market["t"].dt.convert_time_zone("America/New_York").dt.hour()
     wide = market.with_columns(sp=pl.when(hour == 11).then(0.9).otherwise(0.3))
-    assert tape(wide).usual_spread(NOW) == 0.9
-    assert tape(wide).usual_spread(NOW + timedelta(hours=1)) == 0.3
+    made = tape(wide)
+    assert made.usual_spread(NOW) == 0.9
+    assert made.usual_spread(NOW + timedelta(hours=1)) == 0.3
+    assert made.usual_spread(NOW) == 0.9
 
 
 def test_the_last_minutes_do_not_shift_the_usual_spread(market):
@@ -214,6 +216,16 @@ def test_a_market_that_keeps_the_hours_of_another_city_is_never_left_too_late():
         end = datetime(day.year, day.month, day.day, 21, 55, tzinfo=BERLIN)
         closes = tape(dax, now).closes(day)
         assert end - timedelta(hours=1) <= closes <= end
+
+
+def test_the_weeks_after_a_change_of_clocks_are_as_long_as_all_others():
+    """The last days include some in which the other city was an hour closer. They must not count twice."""
+    gold = opened(date(2026, 9, 20), date(2026, 11, 13), NEW_YORK, "01:00", "17:00")
+    dax = opened(date(2026, 9, 20), date(2026, 11, 13), BERLIN, "01:15", "22:00")
+    for day in (date(2026, 11, 2), date(2026, 11, 4), date(2026, 11, 12)):
+        now = datetime(2026, 11, day.day, 12, tzinfo=UTC)
+        assert tape(gold, now).closes(day) == flat_deadline(day)
+        assert tape(dax, now).closes(day) == datetime(2026, 11, day.day, 21, 55, tzinfo=BERLIN)
 
 
 def test_one_broken_day_does_not_move_the_end():

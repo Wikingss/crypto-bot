@@ -1,8 +1,6 @@
 """Asking the strategies: once per finished bar, with the lab's own functions, and nobody twice."""
 
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import ClassVar
 
 import numpy as np
 import polars as pl
@@ -11,60 +9,17 @@ import pytest
 from desk.broker.base import BrokerError
 from desk.domain import Quote, Side
 from desk.history import Tape
-from desk.lab.universe import Trial, Unit
-from desk.markets import Group
 from desk.quant.bars import from_micros, resample
 from desk.quant.strategies import build
-from desk.quant.strategies.common import make_plan, until
-from desk.quant.strategy import Plan, Strategy, code_fingerprint
+from desk.quant.strategy import code_fingerprint
 from desk.registry import Entry
 from desk.releases import Release, windows
 from desk.signals import Signals
 from tests.quant.market import random_market
+from tests.wishes import Wish, entry
 
 #: Wednesday 21 October 2026, 11:00 New York
 T = datetime(2026, 10, 21, 15, tzinfo=UTC)
-
-
-@dataclass(frozen=True)
-class Wish(Strategy):
-    """Wants the same thing after every bar."""
-
-    family: ClassVar[str] = "wish"
-    version: ClassVar[int] = 1
-    minutes: ClassVar[int] = 15
-
-    side: int = 1
-    target: float = 0.0
-    leave: str = ""
-    """Asks everybody to leave after the bar that ends at this time of the day in New York."""
-    memory: int = 10
-
-    @property
-    def history_days(self) -> int:
-        return self.memory
-
-    def decide(self, bars) -> Plan:
-        if self.side == 9:
-            raise ZeroDivisionError("a mistake in a strategy")
-        every, never = np.ones(len(bars), dtype=bool), np.zeros(len(bars), dtype=bool)
-        hours, _, minutes = self.leave.partition(":")
-        out = bars.ny_minute == int(hours) * 60 + int(minutes) if self.leave else never
-        return make_plan(
-            bars,
-            long=every if self.side > 0 else never,
-            short=every if self.side < 0 else never,
-            stop=np.full(len(bars), 5.0),
-            hold_until=until(bars, 16 * 60),
-            target=np.full(len(bars), self.target or np.nan),
-            exit_long=out,
-            exit_short=out,
-        )
-
-
-def entry(*strategies: Strategy, status="APPROVED", name="wish", market="XAUUSD") -> Entry:
-    trial = Trial(name, {"n": len(strategies)}, Group.GOLD, tuple(Unit(market, s) for s in strategies))
-    return Entry(trial, status, code_fingerprint(), "")
 
 
 class Feed:

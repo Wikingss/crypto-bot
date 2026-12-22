@@ -1,0 +1,138 @@
+"""The Performance Auditor takes away what does not earn what the lab has seen, and nothing else."""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from desk import audit, registry
+from desk.domain import Mode
+from desk.lab.report import load
+from desk.quant.strategy import code_fingerprint
+from desk.store.db import Database
+from tests.factories import intent
+from tests.wishes import Wish, published, trial
+
+NOW = datetime(2027, 1, 5, 22, tzinfo=UTC)
+TRIAL = trial(Wish())
+
+
+@pytest.fixture
+def db(tmp_path, monkeypatch):
+    """A register with one strategy, whose sealed years gave 0.05 R per trade."""
+    monkeypatch.setattr(registry, "trials", lambda: (TRIAL,))
+    published({TRIAL: "EXPERIMENT"}, tmp_path)
+    made = Database(tmp_path / "desk.db")
+    registry.sync(made, load(tmp_path / "research" / "results.json"), now=NOW - timedelta(days=60))
+    yield made
+    made.close()
+
+
+def trades(db: Database, *results: float, **more) -> None:
+    for number, r in enumerate(results):
+        closed = NOW - timedelta(days=30) + timedelta(hours=number)
+        intent(
+            db,
+            closed,
+            **{"r": r, "net": 2.5 * r, "strategy_id": TRIAL.id, "fingerprint": code_fingerprint()} | more,
+        )
+
+
+def status(db: Database) -> str:
+    [found] = registry.entries(db)
+    return found.status
+
+
+def check(db: Database, mode: Mode = Mode.DRY_RUN) -> audit.Review:
+    audit.enforce(db, mode, NOW)
+    [found] = audit.review(db, mode)
+    return found
+
+
+def test_a_strategy_far_below_its_promise_is_stopped_and_the_owner_hears_why(db):
+    trades(db, *[-1.0] * 20)
+    found = check(db)
+    assert (found.trades, found.total_r) == (20, pytest.approx(-20.0))
+    assert found.expected_r == pytest.approx(1.0)
+    assert found.limit_r == pytest.approx(1.0 - 2.5 * 0.8 * 20**0.5)
+    assert status(db) == "SUSPENDED"
+    [event] = db.events(kind="strategy", min_severity="critical")
+    assert event.actor == "audytor"
+    for part in ("-20.0 R", "20 transakcjach", "+1.0 R", "-7.9 R"):
+        assert part in event.payload["message"]
+
+
+def test_a_few_trades_prove_nothing(db):
+    trades(db, *[-1.0] * 19)
+    assert not check(db).failed
+    assert status(db) == "EXPERIMENT"
+
+
+def test_a_bad_month_that_luck_explains_is_no_reason(db):
+    trades(db, *[-1.0, 1.0, -1.0] * 8)  # -8 R; with this scatter luck reaches down to -11 R
+    found = check(db)
+    assert found.limit_r < found.total_r < found.expected_r
+    assert status(db) == "EXPERIMENT"
+
+
+def test_the_scatter_of_the_trades_themselves_decides_what_luck_explains(db):
+    trades(db, *[-2.0, 3.0, -3.0] * 8)
+    wide = check(db).limit_r
+    assert wide < -25
+    assert status(db) == "EXPERIMENT"
+
+
+def test_a_strategy_that_somebody_has_brought_back_starts_again(db):
+    trades(db, *[-1.0] * 30)
+    check(db)
+    registry.resume(db, TRIAL.id, actor="wlasciciel", now=NOW, reason="nowy broker")
+    found = check(db)
+    assert found.trades == 0
+    assert status(db) == "EXPERIMENT"
+
+
+def test_only_trades_of_the_same_mode_count(db):
+    trades(db, *[-1.0] * 30)
+    assert check(db, Mode.DEMO).trades == 0
+    assert status(db) == "EXPERIMENT"
+
+
+def test_trades_of_an_older_version_of_the_code_do_not_count(db):
+    trades(db, *[-1.0] * 30, fingerprint="starszy kod")
+    assert check(db).trades == 0
+    assert status(db) == "EXPERIMENT"
+
+
+def test_a_suspended_strategy_is_shown_but_not_suspended_again(db):
+    registry.suspend(db, TRIAL.id, actor="trader", now=NOW - timedelta(days=50), reason="blad")
+    trades(db, *[-1.0] * 30)
+    assert check(db).failed
+    assert len(db.events(kind="strategy", min_severity="critical")) == 1
+
+
+def test_a_desk_without_strategies_has_nothing_to_review(tmp_path):
+    empty = Database(tmp_path / "empty.db")
+    audit.enforce(empty, Mode.DEMO, NOW)
+    assert audit.review(empty, Mode.DEMO) == []
+    empty.close()
+
+
+# -- what the broker takes on top ------------------------------------------------------------------
+
+
+def test_slippage_is_measured_at_the_entry_and_at_the_stop(db):
+    # 0.50 worse at the entry and 1.00 worse than the stop at 3590, which was 10 away
+    trades(db, -1.15, requested_price=3600.0, fill_price=3600.5, close_price=3589.0, exit_reason="STOP")
+    trades(db, 0.5, requested_price=3600.0, fill_price=3600.0)
+    assert check(db).slip_r == pytest.approx((0.05 + 0.10 + 0.0) / 2)
+
+
+def test_slippage_beyond_all_costs_of_the_lab_is_reported_once_a_month(db):
+    trades(db, *[0.1] * 20, requested_price=3600.0, fill_price=3600.6)  # 0.06 R, the lab counted 0.04
+    check(db)
+    check(db)
+    [event] = db.events(kind="strategy", min_severity="warning")
+    assert "0.06 R" in event.payload["message"]
+    assert "0.04 R" in event.payload["message"]
+    assert status(db) == "EXPERIMENT"
+    audit.enforce(db, Mode.DRY_RUN, NOW + timedelta(days=31))
+    assert len(db.events(kind="strategy", min_severity="warning")) == 2

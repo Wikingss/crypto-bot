@@ -1,0 +1,1026 @@
+"""The loop itself: from a strategy's wish to a closed trade, and everything that may go wrong between."""
+
+import sqlite3
+from collections.abc import Callable
+from contextlib import suppress
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+
+import polars as pl
+import pytest
+
+from desk import board, registry, switches, trader
+from desk.broker import paper
+from desk.broker.base import BrokerError
+from desk.broker.mt5 import Mt5Broker
+from desk.config import BrokerSettings, PaperSettings, Secrets, Settings
+from desk.context import Context
+from desk.data.barstore import BarStore
+from desk.data.schema import BAR_SCHEMA
+from desk.domain import Mode
+from desk.execution import Executor
+from desk.lab.simulate import FillModel, Minutes, simulate
+from desk.markets import MARKETS
+from desk.quant.bars import from_micros, resample
+from desk.releases import avoid, official, windows
+from desk.risk import RiskLimits
+from desk.riskbook import RiskBook
+from desk.store.db import Database, iso, parse
+from desk.trader import Trader
+from tests.broker.fake_mt5 import FakeMt5, ManualClock
+from tests.factories import intent
+from tests.quant.market import random_market
+from tests.wishes import Coin, Wish, published, trial
+
+#: Wednesday 11 November 2026, 10:00 New York. No release this day.
+T = datetime(2026, 11, 11, 15, tzinfo=UTC)
+LOGIN, SERVER = 5_012_345, "Broker-Demo"
+
+
+def at(hour: str, day: int = 11) -> datetime:
+    """A moment of November 2026 by the clocks of New York."""
+    hours, minutes = hour.split(":")
+    return datetime(2026, 11, day, int(hours), int(minutes), tzinfo=UTC) + timedelta(hours=5)
+
+
+def still(bid: float = 3600.0, spread: float = 0.18, *, ends: int = 24) -> pl.DataFrame:
+    """Two months of a market that does not move, with the week of gold. `ends` closes its days earlier."""
+    times = pl.datetime_range(T - timedelta(days=60), T + timedelta(days=1), "1m", eager=True, time_unit="us")
+    here = pl.col("t").dt.convert_time_zone("America/New_York").dt.replace_time_zone(None)
+    prices = dict.fromkeys(("bo", "bh", "bl", "bc"), bid) | dict.fromkeys(
+        ("ao", "ah", "al", "ac"), bid + spread
+    )
+    return (
+        pl.DataFrame({"t": times})
+        .filter(here.dt.offset_by("7h").dt.weekday() <= 5, here.dt.hour() != 17)
+        .filter(~here.dt.hour().is_between(ends, 16))
+        .with_columns(sp=pl.lit(spread), **{k: pl.lit(v) for k, v in prices.items()})
+        .with_columns(n=pl.lit(1, dtype=pl.UInt32))
+        .select(list(BAR_SCHEMA))
+    )
+
+
+class Rig:
+    """A demo account with 1000 dollars at a broker with one-ounce gold, ten minutes before the signal."""
+
+    def __init__(self, folder, monkeypatch, *, broker=Mt5Broker, **settings) -> None:
+        self.home, self.broker, self._monkeypatch = folder, broker, monkeypatch
+        self.clock = ManualClock(T - timedelta(minutes=10))
+        self.api = FakeMt5(self.clock)
+        self.api.add("XAUUSD", 3600.0, contract=1.0)
+        self.db = Database(folder / "var" / "desk.db")
+        chosen = {"home": folder, "broker": BrokerSettings(login=LOGIN, server=SERVER)} | settings
+        self.ctx = Context(
+            Settings(**chosen), Secrets(), self.db, BarStore(folder / "bars"), self.clock, folder / "var"
+        )
+        self.trader: Trader | None = None
+
+    def study(self, *trials, verdict="APPROVED", **more) -> None:
+        self._monkeypatch.setattr(registry, "trials", lambda: trials)
+        published(dict.fromkeys(trials, verdict), self.home, **more)
+
+    def demo(self) -> None:
+        switches.set_mode(self.db, Mode.DEMO, actor="test", now=self.clock.now(), reason="test")
+
+    def market(self) -> Mt5Broker:
+        return self.broker(self.ctx.settings.broker, self.clock, self.api)
+
+    def start(self) -> None:
+        """A new process on the same database. It looks around until its histories are read."""
+        self.trader = Trader(self.ctx, self.market())
+        self.wait(5)
+
+    def wait(self, seconds: float, every: float = 1.0) -> None:
+        end = self.clock.now() + timedelta(seconds=seconds)
+        while self.clock.now() < end:
+            self.trader.step()
+            self.clock.sleep(min(every, max((end - self.clock.now()).total_seconds(), 0.001)))
+
+    def until(self, moment: datetime, every: float = 60.0) -> None:
+        """Up to a moment, looking rarely on the way and at the moment itself."""
+        assert moment >= self.clock.now()
+        self.wait((moment - self.clock.now()).total_seconds(), every)
+        self.trader.step()
+
+    # what became of it
+
+    def trades(self) -> list[sqlite3.Row]:
+        return self.db.query("SELECT * FROM intents ORDER BY created, id")
+
+    @property
+    def trade(self) -> sqlite3.Row:
+        [row] = self.trades()
+        return row
+
+    def held(self) -> list[str]:
+        """What the broker has."""
+        return [p.symbol for p in self.api._open]
+
+    def decisions(self) -> list[dict]:
+        return [e.payload for e in reversed(self.db.events(kind="gate"))]
+
+    def said(self, severity="critical", kind=None) -> list[str]:
+        """Messages of the journal of at least this weight, oldest first."""
+        found = reversed(self.db.events(kind=kind, min_severity=severity))
+        return [str(e.payload.get("message", e.payload)) for e in found]
+
+    def alarms(self) -> list[str]:
+        return self.said("critical")
+
+    def view[V: board._View](self, kind: type[V]) -> V:
+        posted = board.read(self.db, kind)
+        assert posted is not None
+        assert timedelta(0) <= self.clock.now() - posted.time <= timedelta(seconds=10)
+        return posted.value
+
+    @property
+    def beat(self) -> board.Beat:
+        return board.beats(self.db)["trader"]
+
+
+@pytest.fixture
+def make(tmp_path, monkeypatch):
+    made: list[Rig] = []
+
+    def rig(**more) -> Rig:
+        made.append(Rig(tmp_path, monkeypatch, **more))
+        return made[-1]
+
+    yield rig
+    for one in made:
+        one.db.close()
+
+
+@pytest.fixture
+def rig(make) -> Rig:
+    """On the demo account, with one approved strategy that buys gold once, after the bar of ten o'clock."""
+    made: Rig = make()
+    made.study(trial(Wish(at="10:00")))
+    made.demo()
+    made.start()
+    return made
+
+
+def reasons(decision: dict) -> list[str]:
+    return [c["name"] for c in decision["checks"] if not c["ok"]]
+
+
+# -- from a signal to a trade ----------------------------------------------------------------------
+
+
+def test_a_signal_becomes_one_order_and_the_journal_explains_it(rig):
+    rig.until(T)
+    assert rig.api.sent == []  # the terminal gets a second to finish the bar
+    rig.wait(60)
+    [sent] = rig.api.sent
+    assert (sent["symbol"], sent["type"], sent["volume"]) == ("XAUUSD", 0, 0.5)  # 2.50 dollars, stop 5
+    assert (sent["sl"], sent["tp"]) == (3595.18, 0.0)
+    [decision] = rig.decisions()
+    assert decision["ok"]
+    assert decision["strategy"].startswith("wish-")
+    assert (decision["market"], decision["symbol"], decision["side"]) == ("XAUUSD", "XAUUSD", 1)
+    assert (decision["volume"], decision["risk"]) == (0.5, pytest.approx(2.5))
+    assert parse(decision["signal_time"]) == T
+    assert {"demo_account", "spread", "daily_loss", "money"} <= {c["name"] for c in decision["checks"]}
+    [event] = rig.db.events(kind="gate")
+    assert event.ref == decision["intent"] == rig.trade["id"] == sent["comment"]
+    [order, *_] = rig.db.events(kind="order")
+    assert order.id > event.id  # the decision is written down before the order leaves
+    assert rig.trade["state"] == "OPEN"
+
+
+def test_in_a_dry_run_nothing_leaves_the_desk(make):
+    rig = make()  # nobody has switched anything on
+    rig.api.history("XAUUSD", still())
+    rig.study(trial(Wish(at="10:00")), verdict="EXPERIMENT")
+    rig.start()
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert rig.api.sent == []
+    assert (rig.trade["mode"], rig.trade["state"], rig.trade["volume"]) == ("DRY_RUN", "OPEN", 0.5)
+    account = rig.view(board.AccountView)
+    assert (account.source, account.is_demo, account.login) == ("paper", False, "")
+    assert (account.balance, account.currency) == (1000.0, "USD")
+
+
+def test_a_refusal_is_written_down_once_with_its_reasons(rig):
+    rig.study(trial(Wish(at="10:00")), verdict="EXPERIMENT")
+    registry.sync(rig.db, trader.load(rig.home / "research" / "results.json"), now=rig.clock.now())
+    rig.until(T + timedelta(minutes=2), every=1)
+    assert rig.api.sent == []
+    [decision] = rig.decisions()
+    assert not decision["ok"]
+    assert reasons(decision) == ["strategy"]
+    assert rig.trades() == []
+
+
+def test_a_strategy_that_holds_the_market_asks_for_nothing_more(make):
+    rig = make()
+    rig.study(trial(Wish()))  # wants gold after every bar
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=46))
+    assert len(rig.api.sent) == 1
+    assert len(rig.decisions()) == 1
+
+
+def test_a_trade_that_ends_within_the_minute_of_a_new_signal_makes_room_for_it(make):
+    """The lab knows only the minute in which a stop was hit and allows a new trade from its beginning."""
+    rig = make()
+    rig.study(trial(Wish()))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=15, seconds=20), every=5)
+    assert len(rig.trades()) == 1
+    rig.api.price("XAUUSD", 3595.0)
+    rig.wait(3)
+    first, second = rig.trades()
+    assert (first["state"], first["exit_reason"]) == ("CLOSED", "STOP")
+    assert second["state"] == "OPEN"
+    assert parse(second["signal_time"]) == T + timedelta(minutes=15)
+
+
+def test_a_wide_spread_is_waited_out(rig):
+    rig.until(T)
+    rig.api.price("XAUUSD", 3600.0, 3602.0)
+    rig.wait(20)
+    assert rig.api.sent == []
+    assert rig.decisions() == []
+    rig.api.price("XAUUSD", 3601.0, 3601.18)
+    rig.wait(5)
+    [decision] = rig.decisions()
+    assert decision["ok"]
+    assert rig.trade["fill_price"] == 3601.18
+
+
+def test_a_spread_that_stays_wide_costs_the_signal(rig):
+    rig.until(T)
+    rig.api.price("XAUUSD", 3600.0, 3602.0)
+    rig.wait(120)
+    assert rig.api.sent == []
+    [decision] = rig.decisions()
+    assert set(reasons(decision)) == {"signal", "spread"}
+
+
+def test_a_signal_whose_market_lost_its_quotes_is_refused_in_the_end(rig):
+    rig.until(T)
+    rig.api.price("XAUUSD", 3600.0, 3602.0)
+    rig.wait(10)
+    rig.api.price("XAUUSD", 0.0, 0.0)
+    rig.wait(120)
+    assert rig.api.sent == []
+    [decision] = rig.decisions()
+    assert reasons(decision) == ["quote"]
+
+
+def test_after_a_restart_a_used_signal_is_not_used_again(rig):
+    rig.until(T + timedelta(seconds=3), every=1)
+    rig.api._open.clear()  # whatever became of the trade
+    rig.start()
+    rig.wait(30)
+    assert len(rig.api.sent) == 1
+    assert len(rig.decisions()) == 1
+
+
+# -- several strategies ----------------------------------------------------------------------------
+
+
+def test_gold_comes_first_and_the_same_bet_is_made_once(make):
+    rig = make()
+    rig.api.add("XAGUSD", 48.0, digits=3, contract=10.0, spread=20)
+    silver = trial(Wish(at="10:00", stop=0.5), name="a", market="XAGUSD")
+    rig.study(silver, trial(Wish(at="10:00"), name="z"))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert rig.held() == ["XAUUSD"]
+    first, second = rig.decisions()
+    assert (first["market"], first["ok"]) == ("XAUUSD", True)
+    assert (second["market"], second["ok"]) == ("XAGUSD", False)
+    assert reasons(second) == ["same_bet"]
+
+
+def test_a_proven_strategy_comes_before_an_experiment(make):
+    rig = make()
+    trials = trial(Wish(at="10:00"), name="a"), trial(Wish(at="10:00"), name="z")
+    rig.study(*trials)
+    published({trials[0]: "EXPERIMENT", trials[1]: "APPROVED"}, rig.home)
+    rig.demo()
+    switches.set_experiments(rig.db, True, actor="test", now=rig.clock.now())
+    rig.start()
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert rig.trade["strategy_id"] == trials[1].id
+
+
+def test_the_open_risk_of_one_order_counts_for_the_next(make):
+    """Three wishes in three independent markets, each a quarter of a percent; half a percent may be open."""
+    rig = make()
+    rig.api.add("US500", 7000.0, contract=0.1, spread=50)
+    names = ("gold", "XAUUSD"), ("euro", "EURUSD"), ("index", "SPXUSD")
+    stops = {"XAUUSD": 5.0, "EURUSD": 0.002, "SPXUSD": 20.0}
+    rig.study(*(trial(Wish(at="10:00", stop=stops[m]), name=n, market=m) for n, m in names))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert len(rig.held()) == 2
+    assert reasons(rig.decisions()[-1]) == ["open_risk"]
+
+
+def test_a_mistake_in_one_strategy_suspends_it_and_not_the_others(make):
+    rig = make()
+    broken = trial(Wish(side=9), name="a")
+    rig.study(broken, trial(Wish(at="10:00"), name="z"))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=31))
+    assert rig.held() == ["XAUUSD"]
+    assert {e.id: e.status for e in registry.entries(rig.db)}[broken.id] == "SUSPENDED"
+    [alarm] = rig.alarms()
+    assert broken.id in alarm
+    assert "ZeroDivisionError" in alarm
+
+
+def test_trouble_with_one_market_does_not_stop_the_others(make):
+    class Deaf(Mt5Broker):
+        def minutes(self, symbol, start, end):
+            if symbol == "EURUSD":
+                raise BrokerError("swiece EURUSD: terminal wciaz pobiera historie")
+            return super().minutes(symbol, start, end)
+
+    rig = make(broker=Deaf)
+    rig.study(trial(Wish(at="10:00"), market="EURUSD", name="a"), trial(Wish(at="10:00"), name="z"))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert rig.held() == ["XAUUSD"]
+    states = {row.market: row.state for row in rig.view(board.SymbolsView).rows}
+    assert "historie" in states["EURUSD"]
+    assert states["XAUUSD"] == ""
+
+
+# -- the ordinary ends of a trade ------------------------------------------------------------------
+
+
+def test_a_position_is_closed_when_the_strategy_said_so_beforehand(rig):
+    rig.until(at("15:59"), every=600)
+    assert rig.held() == ["XAUUSD"]
+    rig.until(at("16:00"))
+    assert rig.held() == []
+    assert (rig.trade["state"], rig.trade["exit_reason"]) == ("CLOSED", "TIME")
+    assert parse(rig.trade["close_time"]) - at("16:00") < timedelta(seconds=2)
+
+
+def test_nothing_is_held_beyond_the_end_of_the_day(make):
+    rig = make()
+    rig.study(trial(Wish(at="10:00", hold="16:55")))
+    rig.demo()
+    rig.start()
+    rig.until(at("16:44"), every=600)
+    assert rig.held() == ["XAUUSD"]
+    rig.until(at("16:45"))
+    assert rig.held() == []
+    assert rig.trade["exit_reason"] == "END_OF_DAY"
+
+
+def test_a_market_that_closes_early_is_left_before_it_closes(make):
+    """This broker's euro stops at 15:00 every day, which only its bars can tell."""
+    rig = make()
+    rig.api.history("EURUSD", still(1.15, 0.0001, ends=15))
+    rig.study(trial(Wish(at="10:00", stop=0.002), market="EURUSD"))
+    rig.demo()
+    rig.start()
+    rig.until(at("14:54"), every=600)
+    assert rig.held() == ["EURUSD"]
+    rig.until(at("14:55"))
+    assert rig.held() == []
+    assert rig.trade["exit_reason"] == "END_OF_DAY"
+
+
+def test_a_strategy_can_ask_to_leave(make):
+    rig = make()
+    rig.study(trial(Wish(at="10:00", leave="11:00")))
+    rig.demo()
+    rig.start()
+    rig.until(at("10:59"), every=300)
+    assert rig.held() == ["XAUUSD"]
+    rig.until(at("11:00") + timedelta(seconds=2), every=1)
+    assert rig.held() == []
+    assert rig.trade["exit_reason"] == "SIGNAL"
+
+
+def test_after_leaving_the_same_bar_can_bring_a_new_trade(make):
+    """As in the lab: the bar that ends one trade may begin the next."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00 11:00", leave="11:00")))
+    rig.demo()
+    rig.start()
+    rig.until(at("11:00") + timedelta(seconds=30), every=5)
+    assert [t["state"] for t in rig.trades()] == ["CLOSED", "OPEN"]
+
+
+def test_the_stop_at_the_broker_ends_a_trade_and_the_books_learn_of_it(rig):
+    rig.until(T + timedelta(minutes=5))
+    rig.api.price("XAUUSD", 3595.0)
+    rig.wait(2)
+    assert (rig.trade["state"], rig.trade["exit_reason"]) == ("CLOSED", "STOP")
+    assert rig.trade["net"] == pytest.approx(-2.59)
+    assert rig.view(board.RiskView).trades_today == 1
+
+
+# -- everything has to go --------------------------------------------------------------------------
+
+
+def test_the_kill_switch_closes_everything_and_keeps_it_closed(make):
+    rig = make()
+    rig.study(trial(Wish()))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=5))
+    assert rig.held() == ["XAUUSD"]
+    switches.kill(rig.db, rig.ctx.state_dir, actor="wlasciciel", now=rig.clock.now(), reason="boje sie")
+    rig.wait(2)
+    assert rig.held() == []
+    assert (rig.trade["state"], rig.trade["exit_reason"]) == ("CLOSED", "KILL")
+    assert "boje sie" in " ".join(rig.view(board.GateView).blocked_by)
+    rig.until(T + timedelta(minutes=46))
+    assert rig.held() == []
+    assert {tuple(reasons(d)) for d in rig.decisions()[1:]} == {("kill",)}
+    switches.release(rig.db, rig.ctx.state_dir, actor="wlasciciel", now=rig.clock.now(), reason="juz nie")
+    rig.until(T + timedelta(minutes=61))
+    assert rig.held() == ["XAUUSD"]
+
+
+def test_the_kill_file_alone_is_enough(rig):
+    rig.until(T + timedelta(minutes=5))
+    (rig.ctx.state_dir / switches.KILL_FILE).touch()
+    rig.wait(2)
+    assert rig.held() == []
+
+
+def test_a_halt_closes_everything(rig):
+    rig.until(T + timedelta(minutes=5))
+    book = RiskBook(rig.db, RiskLimits(), Mode.DEMO)
+    book.halt("nierozpoznana odpowiedz brokera", now=rig.clock.now())
+    rig.wait(2)
+    assert rig.held() == []
+    assert rig.trade["exit_reason"] == "KILL"
+    assert not rig.view(board.GateView).open
+
+
+def test_a_day_that_has_lost_too_much_is_over_until_the_next(make):
+    rig = make()
+    rig.study(trial(Wish()))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=5))
+    rig.api.account["balance"] -= 10.5  # more than one percent, however it was lost
+    rig.wait(2)
+    assert rig.held() == []
+    assert rig.trade["exit_reason"] == "KILL"
+    [note] = [e for e in rig.db.events(kind="risk") if e.ref.startswith("phone:")]
+    assert "limit" in note.payload["message"]
+    assert "limit" in " ".join(rig.view(board.GateView).blocked_by)
+    rig.until(T + timedelta(hours=2), every=300)
+    assert rig.held() == []
+    assert len([e for e in rig.db.events(kind="risk") if e.ref.startswith("phone:")]) == 1
+    rig.until(at("03:00", day=12), every=900)
+    rig.until(at("03:16", day=12))
+    assert rig.held() == ["XAUUSD"]
+    assert rig.view(board.GateView).blocked_by == []
+
+
+def test_going_back_to_a_dry_run_closes_what_is_open_at_the_broker(make):
+    rig = make()
+    rig.api.history("XAUUSD", still())
+    rig.study(trial(Wish()))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=5))
+    now = rig.clock.now()
+    switches.set_mode(rig.db, Mode.DRY_RUN, actor="wlasciciel", now=now, reason="dosc")
+    rig.wait(3)
+    assert rig.held() == []
+    assert (rig.trade["mode"], rig.trade["state"]) == ("DEMO", "CLOSED")
+    sent = len(rig.api.sent)
+    rig.until(T + timedelta(minutes=16))
+    assert [t["mode"] for t in rig.trades()] == ["DEMO", "DRY_RUN"]
+    assert len(rig.api.sent) == sent
+
+
+def test_a_mode_changed_while_the_desk_was_off_is_cleaned_up_first(rig):
+    rig.until(T + timedelta(minutes=5))
+    now = rig.clock.now()
+    switches.set_mode(rig.db, Mode.DRY_RUN, actor="wlasciciel", now=now, reason="dosc")
+    rig.start()
+    assert rig.held() == []
+    assert rig.trade["state"] == "CLOSED"
+    assert rig.view(board.GateView).mode == "DRY_RUN"
+
+
+# -- restarts and history --------------------------------------------------------------------------
+
+
+def test_a_restart_finds_its_position_again(make):
+    rig = make()
+    rig.study(trial(Wish()))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=5))
+    rig.start()
+    rig.until(at("15:59"), every=600)
+    assert rig.held() == ["XAUUSD"]
+    rig.until(at("16:00"))
+    assert rig.held() == []
+    assert rig.trade["exit_reason"] == "TIME"
+    assert rig.alarms() == []
+
+
+def test_a_position_from_yesterday_goes_at_once(rig):
+    rig.until(T + timedelta(minutes=5))
+    rig.clock.time = at("20:00")  # the desk was off all afternoon
+    rig.start()
+    assert rig.held() == []
+    assert rig.trade["exit_reason"] in ("TIME", "END_OF_DAY")
+
+
+def test_positions_are_looked_after_while_the_history_is_being_read(make):
+    rig = make()
+    rig.study(trial(Wish(at="10:00", memory=300)))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=5))
+    switches.kill(rig.db, rig.ctx.state_dir, actor="wlasciciel", now=rig.clock.now(), reason="juz")
+    rig.trader = Trader(rig.ctx, rig.market())
+    rig.trader.step()
+    assert rig.held() == []
+
+
+def test_a_new_day_begins_with_a_new_choice_of_symbols(make):
+    """The broker has added a smaller gold contract, and yesterday's choice is not for ever."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=5))
+    rig.api.add("GOLDmicro", 3600.0, contract=0.1)
+    rig.until(at("16:30"), every=300)
+    assert {r.symbol for r in rig.view(board.SymbolsView).rows if r.market == "XAUUSD"} == {"XAUUSD"}
+    rig.until(at("18:30"), every=300)
+    assert {r.symbol for r in rig.view(board.SymbolsView).rows if r.market == "XAUUSD"} == {"GOLDmicro"}
+    rig.until(at("10:01", day=12), every=300)
+    assert rig.held() == ["GOLDmicro"]
+
+
+# -- no connection ---------------------------------------------------------------------------------
+
+
+def test_without_the_server_nothing_is_decided_and_the_owner_hears_of_open_positions(rig):
+    rig.until(T + timedelta(minutes=5))
+    rig.api.disconnect()
+    rig.wait(60)
+    assert rig.beat.status == "degraded"
+    assert not rig.view(board.TerminalView).connected
+    assert not rig.view(board.GateView).open
+    assert rig.alarms() == []
+    rig.wait(90)
+    [alarm] = rig.alarms()
+    assert "XAUUSD" in alarm
+    rig.wait(300, every=10)
+    assert len(rig.alarms()) == 1
+    rig.api.reconnect()
+    rig.wait(10)
+    assert rig.beat.status == "ok"
+    [back] = [e for e in rig.db.events(kind="error") if e.ref.startswith("phone:")]
+    assert "polaczenie" in back.payload["message"]
+    rig.until(at("16:00"))
+    assert rig.trade["exit_reason"] == "TIME"
+
+
+def test_without_positions_the_owner_hears_of_it_later(rig):
+    rig.api.disconnect()
+    rig.wait(14 * 60, every=10)
+    assert rig.alarms() == []
+    rig.wait(2 * 60, every=10)
+    assert len(rig.alarms()) == 1
+
+
+def test_at_the_weekend_a_silent_broker_is_no_alarm(rig):
+    rig.clock.time = datetime(2026, 11, 14, 12, tzinfo=UTC)  # Saturday
+    rig.api.disconnect()
+    rig.wait(3600, every=60)
+    assert rig.alarms() == []
+    assert rig.beat.status == "degraded"
+
+
+def test_a_terminal_that_died_is_started_again(rig):
+    rig.until(T + timedelta(minutes=5))
+    rig.api.kill()
+    rig.api.start_error = -10003
+    calls = 0
+    begin = rig.api.initialize
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return begin(*args, **kwargs)
+
+    rig.api.initialize = counted
+    rig.wait(60)
+    assert 3 <= calls <= 6  # with growing pauses
+    assert rig.beat.status == "degraded"
+    assert "terminal" in rig.beat.detail
+    rig.api.start_error = None
+    rig.wait(90)
+    assert rig.beat.status == "ok"
+    rig.until(at("16:00"))
+    assert rig.trade["exit_reason"] == "TIME"
+
+
+def test_the_desk_starts_without_a_terminal_and_waits_for_it(make):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    rig.api.start_error = -10003
+    rig.start()
+    assert rig.beat.status == "degraded"
+    assert rig.view(board.GateView).blocked_by
+    rig.api.start_error = None
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert rig.held() == ["XAUUSD"]
+
+
+def test_on_another_account_the_desk_does_nothing(rig):
+    rig.until(T - timedelta(minutes=1))
+    rig.api.account["login"] = 999_111
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert rig.api.sent == []
+    assert rig.beat.status == "degraded"
+    assert "***11" in rig.beat.detail
+
+
+def test_on_an_account_with_real_money_the_desk_does_nothing(make):
+    rig = make()
+    rig.api.account["trade_mode"] = rig.api.ACCOUNT_TRADE_MODE_REAL
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert rig.api.sent == []
+    assert reasons(rig.decisions()[0]) == ["demo_account"]
+    assert "demonstracyjny" in " ".join(rig.view(board.GateView).blocked_by)
+
+
+# -- what may be traded ----------------------------------------------------------------------------
+
+
+def test_without_a_study_nothing_is_traded_and_the_panel_says_why(make):
+    rig = make()
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=16))
+    assert rig.api.sent == []
+    assert "badani" in " ".join(rig.view(board.GateView).blocked_by)
+
+
+def test_a_damaged_study_changes_nothing(rig):
+    (rig.home / "research" / "results.json").write_text("{", encoding="utf-8")
+    rig.start()
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert rig.held() == ["XAUUSD"]
+    assert any("results.json" in text for text in rig.said("warning"))
+
+
+def test_experiments_that_are_switched_off_close_the_gate_visibly(make):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")), verdict="EXPERIMENT")
+    rig.demo()
+    rig.start()
+    assert "eksperyment" in " ".join(rig.view(board.GateView).blocked_by)
+    switches.set_experiments(rig.db, True, actor="wlasciciel", now=rig.clock.now())
+    rig.wait(6)
+    assert rig.view(board.GateView).blocked_by == []
+
+
+def test_an_old_study_is_mentioned_once(make):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")), quarter=date(2026, 7, 1))
+    rig.start()
+    rig.start()
+    assert len([t for t in rig.said("warning") if "badanie" in t]) == 1
+
+
+def test_a_strategy_that_fails_on_the_account_is_not_traded_any_more(rig):
+    """The auditor looks at the results before every new day."""
+    rig.until(at("16:30"), every=600)
+    [found] = registry.entries(rig.db)
+    more = {"strategy_id": found.id, "fingerprint": found.fingerprint, "mode": "DEMO"}
+    for minute in range(30):
+        intent(rig.db, at("15:45") + timedelta(minutes=minute), r=-1.0, **more)
+    assert rig.alarms() == []
+    rig.until(at("10:02", day=12), every=600)
+    assert rig.held() == []
+    assert [e.status for e in registry.entries(rig.db)] == ["SUSPENDED"]
+    assert "31 transakcjach" in rig.alarms()[0]
+
+
+def test_a_market_that_the_broker_does_not_have_is_named(make):
+    rig = make()
+    rig.study(trial(Wish(at="10:00", stop=20.0), market="GRXEUR", name="a"), trial(Wish(at="10:00")))
+    rig.start()
+    assert any("GRXEUR" in text for text in rig.said("info", kind="system"))
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert rig.trade["market"] == "XAUUSD"
+
+
+def test_a_pause_that_somebody_added_is_kept(rig):
+    with rig.db.write() as con:
+        con.execute(
+            "INSERT INTO blackouts(start, stop, symbols, reason, source, created) VALUES (?, ?, ?, ?, ?, ?)",
+            (iso(T), iso(T + timedelta(hours=1)), "EURUSD,XAUUSD", "wystapienie", "ai:researcher", iso(T)),
+        )
+    rig.until(T + timedelta(seconds=30), every=1)
+    [decision] = rig.decisions()
+    assert reasons(decision) == ["release"]
+    assert "wystapienie" in str(decision["checks"])
+    state = next(r.state for r in rig.view(board.SymbolsView).rows if r.market == "XAUUSD")
+    assert "wystapienie" in state
+
+
+def test_a_pause_in_another_market_does_not_matter(rig):
+    with rig.db.write() as con:
+        con.execute(
+            "INSERT INTO blackouts(start, stop, symbols, reason, source, created) VALUES (?, ?, ?, ?, ?, ?)",
+            (iso(T), iso(T + timedelta(hours=1)), "EURUSD", "wystapienie", "ai:researcher", iso(T)),
+        )
+    rig.until(T + timedelta(seconds=30), every=1)
+    assert rig.held() == ["XAUUSD"]
+
+
+# -- what others can see ---------------------------------------------------------------------------
+
+
+def test_everybody_can_see_what_the_desk_sees(rig):
+    rig.until(T + timedelta(minutes=5), every=1)
+    account = rig.view(board.AccountView)
+    assert (account.source, account.server, account.login) == ("mt5", "Broker-Demo", "***45")
+    assert account.is_demo
+    assert account.equity == pytest.approx(999.91)
+    terminal = rig.view(board.TerminalView)
+    assert (terminal.connected, terminal.trade_allowed, terminal.build) == (True, True, 6410)
+    gate = rig.view(board.GateView)
+    assert (gate.mode, gate.open, gate.blocked_by) == ("DEMO", True, [])
+    risk = rig.view(board.RiskView)
+    assert (risk.positions, risk.open_risk) == (1, pytest.approx(2.5))
+    [position] = rig.view(board.PositionsView).rows
+    assert (position.intent_id, position.symbol, position.side) == (rig.trade["id"], "XAUUSD", 1)
+    assert (position.entry, position.price, position.sl) == (3600.18, 3600.0, 3595.18)
+    assert (position.profit, position.r) == (pytest.approx(-0.09), pytest.approx(-0.036))
+    assert position.hold_until == at("16:00")
+    rows = {row.market: row for row in rig.view(board.SymbolsView).rows}
+    gold, euro = rows["XAUUSD"], rows["EURUSD"]
+    assert (gold.bid, gold.ask, gold.state) == (3600.0, 3600.18, "")
+    assert gold.usual_spread == pytest.approx(0.18)
+    assert gold.next_release == datetime(2026, 12, 4, 13, 30, tzinfo=UTC)
+    assert "strategi" in euro.state
+    assert (rig.beat.status, rig.beat.detail) == ("ok", "")
+    assert rig.clock.now() - rig.beat.time <= timedelta(seconds=5)
+
+
+def test_a_market_that_sleeps_is_shown_as_closed(rig):
+    rig.until(at("17:30"), every=300)
+    states = {row.market: row.state for row in rig.view(board.SymbolsView).rows}
+    assert "notowan" in states["XAUUSD"]
+    assert rig.beat.status == "ok"
+
+
+# -- the end of the program ------------------------------------------------------------------------
+
+
+class Until(ManualClock):
+    """A clock that does something when its time has come, as signals and failures do."""
+
+    def __init__(self, now: datetime, moment: datetime, act: Callable[[], None]) -> None:
+        super().__init__(now)
+        self.moment, self.act = moment, act
+
+    def sleep(self, seconds: float) -> None:
+        super().sleep(seconds)
+        if self.time >= self.moment:
+            self.moment = datetime.max.replace(tzinfo=UTC)
+            self.act()
+
+
+def alarm_clock(rig: Rig, moment: datetime, act: Callable[[], None]) -> None:
+    clock = Until(rig.clock.now(), moment, act)
+    rig.clock = rig.api.clock = clock
+    rig.ctx = replace(rig.ctx, clock=clock)
+
+
+def interrupt() -> None:
+    raise KeyboardInterrupt
+
+
+def test_asked_to_stop_the_desk_closes_its_positions_first(make):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    alarm_clock(rig, T + timedelta(minutes=2), interrupt)
+    trader.run(rig.ctx, rig.market())
+    assert rig.held() == []
+    assert (rig.trade["state"], rig.trade["exit_reason"]) == ("CLOSED", "KILL")
+    assert rig.clock.now() - T < timedelta(minutes=2, seconds=12)
+
+
+def test_a_stop_that_comes_in_the_middle_of_an_order_leaves_nothing_behind(make, monkeypatch):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    send = rig.api.order_send
+
+    def interrupted(*args, **kwargs):
+        monkeypatch.setattr(rig.api, "order_send", send)
+        send(*args, **kwargs)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(rig.api, "order_send", interrupted)
+    trader.run(rig.ctx, rig.market())
+    assert rig.held() == []
+    assert rig.trade["state"] == "CLOSED"
+
+
+def test_a_mistake_in_the_program_closes_the_positions_and_is_written_down(make, monkeypatch):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+
+    def mistake(*_):
+        raise RuntimeError("blad programu")
+
+    alarm_clock(rig, T + timedelta(minutes=2), lambda: monkeypatch.setattr(switches, "killed", mistake))
+    with pytest.raises(RuntimeError, match="blad programu"):
+        trader.run(rig.ctx, rig.market())
+    assert rig.held() == []
+    [event] = rig.db.events(kind="error", min_severity="critical")
+    assert "blad programu" in event.payload["message"]
+    assert "Traceback" in event.payload["traceback"]
+
+
+def test_a_mistake_while_closing_does_not_leave_the_positions_behind(make, monkeypatch):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+
+    def stop() -> None:
+        monkeypatch.setattr(Executor, "close", lambda *_: 1 / 0)
+        raise KeyboardInterrupt
+
+    alarm_clock(rig, T + timedelta(minutes=2), stop)
+    with pytest.raises(ZeroDivisionError):
+        trader.run(rig.ctx, rig.market())
+    assert rig.held() == []
+
+
+def test_stopped_without_a_connection_the_desk_names_what_stays_open(rig):
+    rig.until(T + timedelta(minutes=5))
+    rig.api.kill()
+    rig.api.start_error = -10003
+    alarm_clock(rig, rig.clock.now() + timedelta(minutes=1), interrupt)
+    trader.run(rig.ctx, rig.market())
+    assert rig.held() == ["XAUUSD"]
+    assert "XAUUSD" in rig.alarms()[-1]
+    assert "zostaly otwarte" in rig.alarms()[-1]
+
+
+def test_a_mistake_without_a_connection_names_what_stays_open(rig, monkeypatch):
+    rig.until(T + timedelta(minutes=5))
+    rig.api.kill()
+    rig.api.start_error = -10003
+    monkeypatch.setattr(trader, "is_market_open", lambda _: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        trader.run(rig.ctx, rig.market())
+    assert "XAUUSD" in rig.alarms()[-1]
+    assert "NIE UDALO SIE" in rig.alarms()[-1]
+
+
+def test_when_the_books_cannot_be_written_the_positions_are_closed_without_them(make, monkeypatch):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+
+    def full(*_):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    broken = T + timedelta(minutes=2)
+    alarm_clock(rig, broken, lambda: monkeypatch.setattr(rig.db, "_connection", full))
+    with pytest.raises(sqlite3.OperationalError):
+        trader.run(rig.ctx, rig.market())
+    assert rig.held() == []
+    assert timedelta(seconds=115) <= rig.clock.now() - broken <= timedelta(seconds=140)
+
+
+def test_a_short_outage_of_the_database_is_waited_out(make, monkeypatch):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=2))
+    works = rig.db._connection
+    monkeypatch.setattr(
+        rig.db, "_connection", lambda: (_ for _ in ()).throw(sqlite3.OperationalError("locked"))
+    )
+    rig.wait(60)
+    monkeypatch.setattr(rig.db, "_connection", works)
+    rig.wait(10)
+    assert rig.held() == ["XAUUSD"]
+    assert rig.beat.status == "ok"
+
+
+def test_in_a_dry_run_a_mistake_does_not_touch_the_broker(make, monkeypatch):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    alarm_clock(rig, T + timedelta(minutes=2), lambda: monkeypatch.setattr(switches, "killed", None))
+    with suppress(TypeError):
+        trader.run(rig.ctx, rig.market())
+    assert rig.api.sent == []
+
+
+# -- recorded prices -------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def recorded(tmp_path, monkeypatch):
+    """Ten weeks of made-up gold in the store, quoted in cents, and an empty desk to play them to."""
+    store = BarStore(tmp_path / "bars")
+    prices = random_market(75, seed=5, start=datetime(2026, 8, 9, tzinfo=UTC))
+    store.write("histdata", "XAUUSD", prices.with_columns(pl.col("^[ab][ohlc]$").round(2)))
+    db = Database(tmp_path / "replay" / "desk.db")
+    settings = Settings(
+        home=tmp_path,
+        paper=PaperSettings(balance=100_000),
+        risk=RiskLimits(per_trade=0.0001, trades_per_day=40),  # no limit shall come between
+    )
+    yield Context(settings, Secrets(), db, store, ManualClock(T), tmp_path / "replay")
+    db.close()
+
+
+def test_the_desk_makes_exactly_the_trades_of_the_lab(recorded, monkeypatch):
+    """The same prices give the same trades, whether the lab counts or the whole desk trades.
+
+    One case is left out by the choice of the prices: a stop that is hit in the very minute in which the
+    next signal arrives. The lab takes that signal, while a replay looks once a minute and is late for it.
+    """
+    coin = trial(Coin())
+    monkeypatch.setattr(registry, "trials", lambda: (coin,))
+    published({coin: "APPROVED"}, recorded.settings.home)
+    # an order cannot carry a stop measured from a fill that nobody knows yet, so no slippage here
+    monkeypatch.setattr(paper, "FillModel", lambda: FillModel(entry_slippage=0.0))
+    first, last = date(2026, 10, 13), date(2026, 10, 15)
+    trader.replay(recorded, start=first, days=3, speed=0)
+
+    m1 = recorded.store.load("histdata", "XAUUSD")
+    bars = resample(m1, "XAUUSD", 15)
+    plan = avoid(bars, Coin().decide(bars), windows(official()))  # with an inflation report on the 14th
+    fills = FillModel(entry_slippage=0.0, commission_bp=MARKETS["XAUUSD"].commission_bp)
+    trades = simulate(Minutes.of(m1), bars, plan, fills)
+    trades = trades.where((trades.day >= first.toordinal()) & (trades.day <= last.toordinal()))
+    expected = [
+        (iso(from_micros(t.item())), int(side), round(entry, 6), iso(from_micros(e.item())), str(reason))
+        for t, side, entry, e, reason in zip(
+            trades.signal_time, trades.side, trades.entry, trades.exit_time, trades.reason, strict=True
+        )
+    ]
+    made = recorded.db.query("SELECT * FROM intents ORDER BY signal_time")
+    found = [
+        (r["signal_time"], r["side"], round(r["fill_price"], 6), r["close_time"][:16], r["exit_reason"])
+        for r in made
+    ]
+    assert found == [(*row[:3], row[3][:16], row[4]) for row in expected]
+    assert len(made) > 40
+    assert {r["exit_reason"] for r in made} == {"STOP", "TARGET", "TIME", "SIGNAL", "END_OF_DAY"}
+    assert [r["close_price"] for r in made] == pytest.approx(trades.exit.tolist())
+    assert [r["net"] / r["risk_money"] for r in made] == pytest.approx(trades.r.tolist(), abs=0.01)
+
+
+def test_a_replay_can_be_told_from_real_trading_and_leaves_nothing_open(recorded, monkeypatch):
+    wish = trial(Wish(hold="17:00"))
+    monkeypatch.setattr(registry, "trials", lambda: (wish,))
+    published({wish: "EXPERIMENT"}, recorded.settings.home)
+    trader.replay(recorded, start=date(2026, 10, 12), days=1, speed=0)
+    db = recorded.db
+    seen = board.read(db, board.AccountView)
+    assert seen is not None
+    assert (seen.value.source, seen.value.server, seen.value.is_demo) == ("replay", "symulacja", False)
+    assert db.query("SELECT * FROM intents")
+    assert db.query("SELECT * FROM intents WHERE state != 'CLOSED'") == []
+    assert db.one("SELECT max(ts) AS t FROM equity")["t"] < "2026-10-12T21:01"
+    with pytest.raises(ValueError, match="juz inne odtwarzanie"):
+        trader.replay(recorded, start=date(2026, 10, 13), days=1, speed=0)
+
+
+def test_a_replay_without_a_study_or_without_prices_says_what_is_missing(recorded, monkeypatch):
+    with pytest.raises(ValueError, match="brakuje wynikow badania"):
+        trader.replay(recorded, start=date(2026, 10, 12), days=1, speed=0)
+    silver = trial(Wish(), market="XAGUSD")
+    monkeypatch.setattr(registry, "trials", lambda: (silver,))
+    published({silver: "APPROVED"}, recorded.settings.home)
+    with pytest.raises(ValueError, match="danych rynkow"):
+        trader.replay(recorded, start=date(2026, 10, 12), days=1, speed=0)
