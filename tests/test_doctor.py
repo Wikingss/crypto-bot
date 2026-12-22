@@ -598,6 +598,7 @@ def test_a_measurement_that_does_not_fit_the_study_tells_nothing(desk, code):
     small_contracts(desk)
     detail = desk.checks()["symbols"].detail
     assert "sygnal" not in detail
+    assert detail.startswith("uwaga")
     assert detail.endswith("limit na transakcje 2.50 USD; broker nie ma: GRXEUR")
 
 
@@ -632,21 +633,41 @@ def test_markets_of_strategies_that_will_not_trade_do_not_matter(desk):
     assert detail.endswith("limit na transakcje 25.00 USD")
 
 
-def test_a_market_without_history_is_no_reason_to_stop(desk):
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (lambda api, bars: api._fail(-1), "swiece US500: terminal nie odpowiada"),
+        (lambda api, bars: bars[:0], "US500: brak swiec minutowych)"),
+    ],
+    ids=["an error", "nothing"],
+)
+def test_a_market_without_history_is_no_reason_to_stop(desk, answer, said):
     publish(desk, "EXPERIMENT", markets=["SPXUSD"])
     measured(desk, SPXUSD=[0.4, 0.4])
     desk.api.add("US500", 6000.0)
     read = desk.api.copy_rates_range
 
     def ask(symbol, *args):
-        return desk.api._fail(-1) if symbol == "US500" else read(symbol, *args)
+        bars = read(symbol, *args)
+        return answer(desk.api, bars) if symbol == "US500" else bars
 
     desk.api.copy_rates_range = ask
-    check = desk.checks()["symbols"]
-    assert check.ok
-    assert check.detail.startswith("uwaga")
-    assert "nie wiadomo: SPXUSD (swiece US500: terminal nie odpowiada" in check.detail
-    assert "miesiecznie" not in check.detail
+    found = desk.checks()
+    assert found["symbols"].ok
+    assert found["symbols"].detail.startswith("uwaga")
+    assert f"nie wiadomo: SPXUSD ({said}" in found["symbols"].detail
+    assert "miesiecznie" not in found["symbols"].detail
+    assert (found["spreads"].ok, found["spreads"].detail) == (True, "nie ma czego porownac z badaniem")
+
+
+def test_a_market_chosen_by_hand_that_may_not_be_traded_is_told(desk):
+    publish(desk, "EXPERIMENT", markets=["SPXUSD"])
+    measured(desk, SPXUSD=[0.4, 0.4])
+    desk.api.add("US500", 6000.0)
+    desk.configure("symbols", SPXUSD="US500")
+    desk.api.symbols["US500"]["trade_mode"] = CONSTANTS["SYMBOL_TRADE_MODE_CLOSEONLY"]
+    detail = desk.checks()["symbols"].detail
+    assert "nie wiadomo: SPXUSD (US500: broker nie pozwala teraz otwierac pozycji)" in detail
 
 
 @pytest.mark.parametrize("for_demo", [False, True])
@@ -694,6 +715,15 @@ def test_a_broker_that_takes_more_than_twice_as_much_is_told_with_both_numbers(d
         )
     else:
         assert check.detail.startswith("zwykly spread")
+
+
+def test_every_market_in_which_the_broker_is_dear_is_named(desk):
+    publish(desk, "EXPERIMENT", markets=["XAUUSD", "SPXUSD"])
+    measured(desk, paid={"XAUUSD": [1.5] * 24, "SPXUSD": [1.0] * 24})
+    desk.api.add("XAUUSD", 3600.0, spread=144)
+    desk.api.add("US500", 6000.0, spread=150)
+    detail = desk.checks()["spreads"].detail
+    assert "zloto 1.44 zamiast 0.54, SPXUSD (US500) 1.5 zamiast 0.6;" in detail
 
 
 def test_a_spread_is_compared_with_that_of_the_same_hour_and_not_by_the_present_quote(desk):
