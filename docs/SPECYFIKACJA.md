@@ -26,7 +26,7 @@ Celem nie jest kwota. Założenia właściciela: 1000 USD, tylko day trading, mi
 
 | Tryb | Co się dzieje | Jak włączyć |
 |---|---|---|
-| `DRY_RUN` | Prawdziwe notowania, zlecenia tylko na papierze. Tak zaczyna każda instalacja. | domyślnie, `desk mode dry` |
+| `DRY_RUN` | Prawdziwe notowania, zlecenia tylko na papierze, z saldem takim jak na rachunku demo (albo z `[paper] balance`). Tak zaczyna każda instalacja. | domyślnie, `desk mode dry` |
 | `DEMO` | Zlecenia trafiają na rachunek demo wpisany w ustawieniach. | `desk mode demo`: przechodzi wszystkie kontrole i prosi o przepisanie numeru rachunku |
 
 Strategie bez dowodu handlują w `DRY_RUN` zawsze, a w `DEMO` dopiero po `desk experiments on`.

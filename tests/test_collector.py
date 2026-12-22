@@ -14,7 +14,7 @@ import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 
-from desk import board, calendar_feed, scanner, switches
+from desk import board, calendar_feed, scanner
 from desk.broker.base import BrokerError
 from desk.broker.mt5 import Mt5Broker
 from desk.collector import Collector, run
@@ -22,7 +22,7 @@ from desk.config import BrokerSettings
 from desk.context import Context, open_context
 from desk.data.barstore import BarStore
 from desk.data.schema import UTC_TIME
-from desk.domain import Mode, Quote
+from desk.domain import Quote
 from desk.markets import MARKETS
 from desk.store.db import Database, Event, parse
 from tests.broker.fake_mt5 import FakeMt5, ManualClock
@@ -1357,14 +1357,8 @@ def test_the_scan_uses_the_risk_limit_that_the_trader_has_posted(launch):
     assert budget(process) == 7.5
 
 
-def test_before_the_first_word_of_the_trader_the_simulated_account_counts(launch):
-    assert budget(launch()) == 2.5  # a quarter of a percent of 1000
-
-
-def test_the_size_of_a_real_demo_account_is_not_guessed(launch):
-    process = launch()
-    switches.set_mode(process.ctx.db, Mode.DEMO, actor="test", now=NOW, reason="test")
-    assert budget(process) is None
+def test_before_the_first_word_of_the_trader_nothing_is_guessed(launch):
+    assert budget(launch()) is None
 
 
 def test_a_view_of_another_version_of_the_program_counts_as_none(launch):
@@ -1372,4 +1366,4 @@ def test_a_view_of_another_version_of_the_program_counts_as_none(launch):
     for name in ("RiskView", "SymbolsView"):
         row = {"name": name, "ts": "2026-12-22T14:00:00.000+00:00", "payload": '{"other": 1}'}
         process.ctx.db.insert("board", row)
-    assert budget(process) == 2.5
+    assert budget(process) is None

@@ -20,14 +20,14 @@ from pathlib import Path
 from desk import audit, board, gate, registry, scanner, switches
 from desk.broker.base import Broker, BrokerError
 from desk.broker.choose import choose
-from desk.broker.mt5 import Mt5Broker
+from desk.broker.mt5 import Mt5Broker, masked
 from desk.broker.paper import PaperBroker
 from desk.broker.replay import ReplayClock, ReplayMarket
 from desk.clock import Clock, flat_deadline, is_market_open, is_session, trading_day
 from desk.config import Settings
 from desk.context import Context
 from desk.data.barstore import BarStore
-from desk.domain import Check, ExitReason, Mode, Quote, Terminal
+from desk.domain import Account, Check, ExitReason, Mode, Quote, Terminal
 from desk.execution import Executor, Holding, flatten, intent_id
 from desk.history import Tape
 from desk.lab.report import load
@@ -66,6 +66,8 @@ _CALENDARS = ("forexfactory", "fed")
 #: Trades that are not finished, whether or not anybody knows their fate.
 _UNFINISHED = ("SENT", "UNKNOWN", "OPEN", "CLOSING")
 _MODE_CHANGE = "zmiana trybu pracy"
+#: What a replay begins with unless the settings say something else.
+_REPLAY_BALANCE = 1000.0
 #: How closing without the books has ended, and what it may have left open when nobody can tell.
 _FLAT, _UNKNOWN = "nic nie jest otwarte", "nie wiadomo jakich"
 
@@ -199,15 +201,31 @@ class Trader:
         return self._books
 
     def _broker(self, mode: Mode) -> Broker:
-        market, currency = self._market, "USD"
+        market, start, currency = self._market, self._settings.paper.balance, "USD"
         if not isinstance(market, ReplayMarket):
             if mode is Mode.DEMO:
                 return market
-            currency = market.account().currency
-        balance, commission = self._settings.paper.balance, self._commission
+            account = market.account()
+            start, currency = start or self._first_balance(account), account.currency
         return PaperBroker(
-            market, self._db, self._clock, balance=balance, currency=currency, commission_bp=commission
+            market,
+            self._db,
+            self._clock,
+            start=start or _REPLAY_BALANCE,
+            currency=currency,
+            commission_bp=self._commission,
         )
+
+    def _first_balance(self, account: Account) -> float:
+        """What the demo account had when the simulation began beside it. It goes its own way from there."""
+        key, balance = f"paper:{masked(account.login, account.server)}", account.balance
+        if (known := self._db.control(key)) is not None:
+            return float(known.value)
+        if balance <= 0:
+            raise BrokerError(f"rachunek ma saldo {balance:g}, wiec symulacja nie wie, z czym zaczac")
+        reason = f"symulacja zaczyna z {balance:.2f} {account.currency}, tyle ma rachunek demo"
+        self._db.set_control(key, str(balance), actor="trader", now=self._clock.now(), reason=reason)
+        return balance
 
     def _unfinished(self, mode: Mode) -> list[str]:
         """Symbols in which something is open or in doubt, by the books alone."""

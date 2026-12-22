@@ -80,7 +80,8 @@ CREATE TABLE paper (
     time_open   TEXT NOT NULL,
     magic       INTEGER NOT NULL,
     comment     TEXT NOT NULL,
-    checked     TEXT NOT NULL,
+    since       TEXT NOT NULL,     -- the first minute whose prices count for the stop and the target
+    account     TEXT,              -- the simulated account that got the result
     time_close  TEXT,
     price_close REAL,
     profit      REAL NOT NULL DEFAULT 0,

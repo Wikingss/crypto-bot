@@ -372,7 +372,8 @@ class _Exam:
             raise _Problem(f"{spec.name}: za krotka historia, by ocenic typowy stop")
         account, settings = self._market.account(), self._ctx.settings
         on_demo = self._for_demo or switches.mode(self._ctx.db) is Mode.DEMO
-        limit = settings.risk.per_trade * (account.balance if on_demo else settings.paper.balance)
+        simulated = None if on_demo else settings.paper.balance
+        limit = settings.risk.per_trade * (simulated or account.balance)
         risk = spec.min_risk(stop)
         text = (
             f"zloto to {spec.name}, najmniejsza pozycja {spec.volume_min:g} lota"
@@ -381,9 +382,10 @@ class _Exam:
         )
         if risk <= limit:
             return text
+        larger = "symulacji ([paper] balance w desk.toml)" if simulated else "konta demo"
         return (
             f"uwaga: {text}; zlecenia ponad limit beda odrzucane, pomoze mniejszy kontrakt"
-            " albo wieksze saldo konta demo"
+            f" albo wieksze saldo {larger}"
         )
 
     def sizing(self) -> str:

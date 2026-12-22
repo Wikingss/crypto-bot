@@ -226,6 +226,66 @@ def test_in_a_dry_run_nothing_leaves_the_desk(make):
     assert (account.balance, account.currency) == (1000.0, "USD")
 
 
+def dry(make, account: dict, **settings) -> Rig:
+    """A desk in DRY_RUN beside a demo account with this money, seconds before the signal."""
+    rig: Rig = make(**settings)
+    rig.api.account |= account
+    rig.api.history("XAUUSD", still())
+    rig.study(trial(Wish(at="10:00")))
+    rig.start()
+    return rig
+
+
+def test_the_simulation_has_the_money_of_the_demo_account(make):
+    """A cent account counts in cents: a thousand of them would be ten dollars, too few for any trade."""
+    rig = dry(make, {"balance": 100_000.0, "currency": "USC"})
+    rig.until(T + timedelta(seconds=30), every=1)
+    account = rig.view(board.AccountView)
+    assert (account.balance, account.currency) == (100_000.0, "USC")
+    assert (rig.trade["mode"], rig.trade["volume"]) == ("DRY_RUN", 50.0)
+    [start] = [e for e in rig.db.events(kind="control") if e.ref.startswith("paper:")]
+    assert "100000.00 USC" in start.payload["reason"]
+    assert str(LOGIN) not in start.ref
+
+
+def test_the_simulation_goes_its_own_way_from_there(make):
+    rig = dry(make, {"balance": 5000.0})
+    rig.api.account["balance"] = 4000.0  # something else trades on the demo account
+    rig.start()
+    assert rig.view(board.AccountView).balance == 5000.0
+    assert rig.alarms() == []
+
+
+def test_beside_another_demo_account_the_simulation_begins_anew(make):
+    rig = dry(make, {"balance": 5000.0})
+    rig.api.account |= {"login": 7_000_001, "balance": 2000.0}
+    other = {"broker": BrokerSettings(login=7_000_001, server=SERVER)}
+    rig.ctx = replace(rig.ctx, settings=rig.ctx.settings.model_copy(update=other))
+    rig.start()
+    assert rig.view(board.AccountView).balance == 2000.0
+    assert rig.alarms() == []
+
+
+def test_the_owner_can_choose_the_money_of_the_simulation(make):
+    rig = dry(make, {"balance": 50_000.0, "currency": "PLN"}, paper=PaperSettings(balance=10_000))
+    assert rig.view(board.AccountView).balance == 10_000.0
+    less = {"paper": PaperSettings(balance=1000)}
+    rig.ctx = replace(rig.ctx, settings=rig.ctx.settings.model_copy(update=less))
+    rig.start()
+    account = rig.view(board.AccountView)
+    assert (account.server, account.balance) == ("symulacja 1000.00 PLN", 1000.0)
+    assert rig.alarms() == []  # another account to begin with is no loss
+    assert rig.view(board.RiskView).halted == ""
+
+
+def test_an_empty_demo_account_is_told_and_not_remembered(make):
+    rig = dry(make, {"balance": 0.0})
+    assert "saldo 0" in rig.beat.detail
+    rig.api.account["balance"] = 1000.0
+    rig.wait(120)
+    assert rig.view(board.AccountView).balance == 1000.0
+
+
 def test_a_refusal_is_written_down_once_with_its_reasons(rig):
     rig.study(trial(Wish(at="10:00")), verdict="EXPERIMENT")
     registry.sync(rig.db, trader.load(rig.home / "research" / "results.json"), now=rig.clock.now())
@@ -1483,11 +1543,16 @@ def test_a_replay_can_be_told_from_real_trading_and_leaves_nothing_open(recorded
     wish = trial(Wish(hold="17:00"))
     monkeypatch.setattr(registry, "trials", lambda: (wish,))
     published({wish: "EXPERIMENT"}, recorded.settings.home)
+    recorded = replace(recorded, settings=Settings(home=recorded.settings.home))
     trader.replay(recorded, start=date(2026, 10, 12), days=1, speed=0)
     db = recorded.db
     seen = board.read(db, board.AccountView)
     assert seen is not None
-    assert (seen.value.source, seen.value.server, seen.value.is_demo) == ("replay", "symulacja", False)
+    assert (seen.value.source, seen.value.server, seen.value.is_demo) == (
+        "replay",
+        "symulacja 1000.00 USD",
+        False,
+    )
     assert db.query("SELECT * FROM intents")
     assert db.query("SELECT * FROM intents WHERE state != 'CLOSED'") == []
     assert db.one("SELECT max(ts) AS t FROM equity")["t"] < "2026-10-12T21:01"

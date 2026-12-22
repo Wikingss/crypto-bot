@@ -3,6 +3,9 @@
 It fills like the lab does, so its results can be compared with the study: an entry pays a quarter
 of the spread on top, a stop half of it, and a minute that touches both levels counts as a stop. Minute
 bars decide about stops, so nothing is missed between two looks or while the desk was off.
+
+The money to start with is part of the account's name. Whoever starts with another amount has another
+account: it knows nothing of the results of the first one and gets only what is still open there.
 """
 
 from __future__ import annotations
@@ -30,12 +33,12 @@ from desk.domain import (
 from desk.lab.simulate import FillModel
 from desk.store.db import Database, insert, iso, parse
 
-SERVER = "symulacja"
 #: Nothing is filled at a price older than this.
 _OLDEST_PRICE = timedelta(seconds=60)
 # answers with the numbers that MetaTrader uses for the same thing
 DONE, INVALID, INVALID_VOLUME, INVALID_STOPS, CLOSED = 10009, 10013, 10014, 10016, 10018
 NO_MONEY, POSITION_CLOSED = 10019, 10036
+_GONE = "pozycja jest juz zamknieta"
 
 
 class PaperBroker:
@@ -45,13 +48,14 @@ class PaperBroker:
         db: Database,
         clock: Clock,
         *,
-        balance: float,
+        start: float,
         currency: str,
         commission_bp: Mapping[str, float],
     ) -> None:
         """`commission_bp` is the round-trip commission by symbol, in basis points of the price."""
         self._market, self._db, self._clock = market, db, clock
-        self._start, self._currency, self._commission = balance, currency, commission_bp
+        self._start, self._currency, self._commission = start, currency, commission_bp
+        self._name = f"symulacja {start:.2f} {currency}"
         self._fills = FillModel()
 
     # -- prices come from the market itself ----------------------------------------------------
@@ -87,13 +91,14 @@ class PaperBroker:
 
     def account(self) -> Account:
         held = self.positions()
-        booked = self._db.one("SELECT TOTAL(profit + costs) AS s FROM paper WHERE time_close IS NOT NULL")
-        balance = self._start + (booked["s"] if booked else 0.0)
+        sql = "SELECT TOTAL(profit + costs) AS net FROM paper WHERE account = ?"
+        [booked] = self._db.query(sql, (self._name,))
+        balance = self._start + booked["net"]
         equity = balance + sum(p.profit for p in held)
         blocked = sum(self.margin(p.symbol, p.side, p.volume, p.price_open) for p in held)
         return Account(
             login=0,
-            server=SERVER,
+            server=self._name,
             is_demo=False,  # it is no account at any broker, so nothing may take it for one
             currency=self._currency,
             balance=balance,
@@ -190,7 +195,7 @@ class PaperBroker:
         if request.close_ticket:
             held = {r["identifier"]: r for r in self._open()}
             if request.close_ticket not in held:
-                return no(POSITION_CLOSED, "pozycja jest juz zamknieta")
+                return no(POSITION_CLOSED, _GONE)
             if side == held[request.close_ticket]["side"]:
                 return no(INVALID, "zamkniecie musi miec przeciwny kierunek")
             return OrderResult(Outcome.FILLED, 0, "", price=quote.entry_price(side), volume=request.volume)
@@ -209,30 +214,39 @@ class PaperBroker:
         return OrderResult(Outcome.FILLED, 0, "", price=price, volume=request.volume)
 
     def _enter(self, request: OrderRequest, answer: OrderResult) -> OrderResult:
-        now = self._clock.now()
+        now, side, volume = self._clock.now(), request.side, request.volume
+        commission = self._commission.get(request.symbol, 0.0) * 1e-4 * answer.price
+        costs = self.spec(request.symbol).loss_per_lot(commission) * volume if commission else 0.0
+        minute = now.replace(second=0, microsecond=0)
+        if not _reaching(self.minutes(request.symbol, minute, now), side, request.sl, request.tp).is_empty():
+            # it was there before the entry, and later nobody can tell whether it has come back
+            minute += timedelta(minutes=1)
         with self._db.write() as con:
             identifier = insert(
                 con,
                 "paper",
                 {
                     "symbol": request.symbol,
-                    "side": int(request.side),
-                    "volume": request.volume,
+                    "side": int(side),
+                    "volume": volume,
                     "price_open": answer.price,
                     "sl": request.sl,
                     "tp": request.tp,
                     "time_open": iso(now),
                     "magic": request.magic,
                     "comment": request.intent_id,
-                    "checked": iso(now),
+                    "since": iso(minute),
+                    "costs": -costs,
                 },
             )
         return OrderResult(
-            Outcome.FILLED, DONE, "symulacja", identifier, 2 * identifier, answer.price, request.volume
+            Outcome.FILLED, DONE, "symulacja", identifier, 2 * identifier, answer.price, volume
         )
 
     def _leave(self, request: OrderRequest, answer: OrderResult) -> OrderResult:
-        [row] = [r for r in self._open() if r["identifier"] == request.close_ticket]
+        row = next((r for r in self._open() if r["identifier"] == request.close_ticket), None)
+        if row is None:  # a level was reached in this very moment
+            return OrderResult(Outcome.REJECTED, POSITION_CLOSED, _GONE)
         self._finish(row, answer.price, self._clock.now(), "EXPERT")
         ticket = row["identifier"]
         return OrderResult(
@@ -242,56 +256,36 @@ class PaperBroker:
     # -- stops and targets -----------------------------------------------------------------------
 
     def _open(self) -> list[sqlite3.Row]:
-        """Open positions, after all minutes since the last look were compared with their levels."""
-        now, still = self._clock.now(), []
-        for row in self._db.query("SELECT * FROM paper WHERE time_close IS NULL ORDER BY identifier"):
-            # the running minute is read again next time, it may still reach a level
-            bars = self.minutes(row["symbol"], parse(row["checked"]).replace(second=0, microsecond=0), now)
-            if not self._hit(row, bars):
-                still.append(row)
-                if bars.height:
-                    with self._db.write() as con:
-                        con.execute(
-                            "UPDATE paper SET checked = ? WHERE identifier = ?",
-                            (iso(bars["t"][-1]), row["identifier"]),
-                        )
-        return still
+        """Open positions, after every minute since the entry was compared with their levels.
 
-    def _hit(self, row: sqlite3.Row, bars: pl.DataFrame) -> bool:
+        Every one at each look: after a break the terminal can have the latest minutes before the missing.
+        """
+        now = self._clock.now()
+        rows = self._db.query("SELECT * FROM paper WHERE time_close IS NULL ORDER BY identifier")
+        return [r for r in rows if not self._hit(r, now)]
+
+    def _hit(self, row: sqlite3.Row, now: datetime) -> bool:
         """Close the position in the first minute that touches a level. The stop comes first."""
         side, sl, tp = Side(row["side"]), row["sl"], row["tp"]
-        opened = parse(row["time_open"])
-        for bar in bars.iter_rows(named=True):
-            spread = max(bar["sp"], bar["ao"] - bar["bo"], bar["ah"] - bar["bh"])
-            shift = 0.0 if side is Side.LONG else spread  # a short is closed at the ask
-            start, high, low = (bar[k] + shift for k in ("bo", "bh", "bl"))
-            worst, best = (low, high) if side is Side.LONG else (high, low)
-            if (worst - sl) * side <= 0:
-                jumped = bar["t"] > opened and (start - sl) * side < 0
-                out = (start if jumped else sl) - side * self._fills.stop_slippage * spread
-                self._finish(row, out, bar["t"], "SL")
-                return True
-            if tp and (best - tp) * side >= 0:
-                self._finish(row, tp, bar["t"], "TP")
-                return True
-        return False
+        found = _reaching(self.minutes(row["symbol"], parse(row["since"]), now), side, sl, tp)
+        if found.is_empty():
+            return False
+        bar = found.row(0, named=True)
+        if bar["stopped"]:
+            jumped = bar["t"] > parse(row["time_open"]) and (bar["first"] - sl) * side < 0
+            out = (bar["first"] if jumped else sl) - side * self._fills.stop_slippage * bar["spread"]
+            self._finish(row, out, bar["t"], "SL")
+        else:
+            self._finish(row, tp, bar["t"], "TP")
+        return True
 
     def _finish(self, row: sqlite3.Row, price: float, moment: datetime, reason: str) -> None:
-        opened = parse(row["time_open"])
-        commission = self._commission.get(row["symbol"], 0.0) * 1e-4 * row["price_open"]
-        costs = self.spec(row["symbol"]).loss_per_lot(commission) * row["volume"] if commission else 0.0
+        closed, profit = max(moment, parse(row["time_open"])), self._result(row, price)
         with self._db.write() as con:
             con.execute(
-                "UPDATE paper SET time_close = ?, price_close = ?, profit = ?, costs = ?, reason = ?"
+                "UPDATE paper SET account = ?, time_close = ?, price_close = ?, profit = ?, reason = ?"
                 " WHERE identifier = ? AND time_close IS NULL",
-                (
-                    iso(max(moment, opened)),
-                    price,
-                    self._result(row, price),
-                    -costs,
-                    reason,
-                    row["identifier"],
-                ),
+                (self._name, iso(closed), price, profit, reason, row["identifier"]),
             )
 
     def _result(self, row: sqlite3.Row, price: float) -> float:
@@ -300,3 +294,18 @@ class PaperBroker:
             return 0.0
         money: float = self.spec(row["symbol"]).loss_per_lot(abs(move)) * row["volume"]
         return money if move > 0 else -money
+
+
+def _reaching(bars: pl.DataFrame, side: Side, sl: float, tp: float) -> pl.DataFrame:
+    """The minutes that touch the stop or the target, in the prices at which the position is closed."""
+    spread = pl.max_horizontal("sp", pl.col("ao") - pl.col("bo"), pl.col("ah") - pl.col("bh"))
+    shift = spread if side is Side.SHORT else pl.lit(0.0)  # a short is closed at the ask
+    worst, best = ("bl", "bh") if side is Side.LONG else ("bh", "bl")
+    seen = bars.select(
+        "t",
+        spread=spread,
+        first=pl.col("bo") + shift,
+        stopped=(pl.col(worst) + shift - sl) * int(side) <= 0,
+        gained=(pl.col(best) + shift - tp) * int(side) >= 0 if tp else pl.lit(False),
+    )
+    return seen.filter(pl.col("stopped") | pl.col("gained"))

@@ -23,7 +23,7 @@ import httpx
 import polars as pl
 from pydantic import ValidationError
 
-from desk import board, calendar_feed, scanner, switches
+from desk import board, calendar_feed, scanner
 from desk.alerts import passed
 from desk.broker.base import BrokerError, Market
 from desk.broker.choose import choose
@@ -32,7 +32,6 @@ from desk.clock import Clock, is_market_open
 from desk.context import Context
 from desk.data.barstore import BarStore
 from desk.data.schema import BAR_SCHEMA
-from desk.domain import Mode
 from desk.store.db import Database, dumps, iso, log, parse
 
 #: Where the broker's bars lie in the store. Only this process writes there.
@@ -417,11 +416,8 @@ def _choose(ctx: Context, market: Market) -> dict[str, str]:
 
 def _budget(ctx: Context) -> float:
     """What one trade may risk now, as the trader has posted it; zero when nobody knows."""
-    if (view := _posted(ctx.db, board.RiskView)) is not None:
-        return view.per_trade
-    if switches.mode(ctx.db) is Mode.DRY_RUN:
-        return ctx.settings.risk.per_trade * ctx.settings.paper.balance
-    return 0.0
+    view = _posted(ctx.db, board.RiskView)
+    return view.per_trade if view else 0.0
 
 
 def _posted[V: (board.RiskView, board.SymbolsView)](db: Database, view: type[V]) -> V | None:

@@ -44,8 +44,9 @@ class BrokerSettings(_Section):
 
 
 class PaperSettings(_Section):
-    balance: float = Field(1000.0, ge=100)
-    """Starting balance of the simulated account in DRY_RUN."""
+    balance: float | None = Field(None, ge=100)
+    """What the simulated account of DRY_RUN begins with, in the currency of the demo account. Without it
+    the simulation begins with as much as the demo account has."""
 
 
 class AiSettings(_Section):

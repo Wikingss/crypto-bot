@@ -1,17 +1,21 @@
 """The simulated account of DRY_RUN and the market made of recorded prices that feeds it in a replay."""
 
+from collections import deque
 from datetime import UTC, date, datetime, timedelta
 
 import polars as pl
 import pytest
 
 from desk.broker.base import BrokerError
+from desk.broker.mt5 import Mt5Broker
 from desk.broker.paper import PaperBroker
 from desk.broker.replay import ReplayClock, ReplayMarket
+from desk.config import BrokerSettings
 from desk.data.barstore import BarStore
 from desk.data.schema import BAR_SCHEMA
 from desk.domain import OrderRequest, Outcome, Side
 from desk.store.db import Database
+from tests.broker.fake_mt5 import FakeMt5, ManualClock
 
 #: Wednesday 14 January 2026, 10:00 New York
 T0 = datetime(2026, 1, 14, 15, tzinfo=UTC)
@@ -42,15 +46,16 @@ class World:
 
     def __init__(self, folder, rows, *, symbol="XAUUSD", feed="histdata", spread=SPREAD, **options):
         self.store = BarStore(folder / "bars")
-        self.store.write(feed, symbol, bars(rows, spread=spread))
+        self.store.write(feed, symbol, rows if isinstance(rows, pl.DataFrame) else bars(rows, spread=spread))
         self.clock = ReplayClock(T0 + timedelta(seconds=2))
         self.market = ReplayMarket(self.store, self.clock, [symbol], date(2026, 1, 14))
         self.db = Database(folder / "desk.db")
-        self.options = {"balance": 1000.0, "currency": "USD", "commission_bp": {}, **options}
+        self.options = {"start": 1000.0, "currency": "USD", "commission_bp": {}, **options}
         self.symbol = symbol
         self.broker = self.restart()
 
-    def restart(self) -> PaperBroker:
+    def restart(self, **options) -> PaperBroker:
+        self.options |= options
         self.broker = PaperBroker(self.market, self.db, self.clock, **self.options)
         return self.broker
 
@@ -63,12 +68,28 @@ class World:
         return OrderRequest(intent, self.symbol, side, volume, sl, tp, 100, 7, close_ticket=ticket)
 
 
+class Live(World):
+    """The same account on the prices of a terminal, which also shows the minute that is still running."""
+
+    def __init__(self, folder, rows, *, symbol="XAUUSD", spread=SPREAD, **options):
+        self.clock = ManualClock(T0 + timedelta(seconds=2))
+        self.api = FakeMt5(self.clock)
+        self.api.add("XAUUSD", 4000.0, spread=40, contract=1.0)
+        self.market = Mt5Broker(BrokerSettings(), self.clock, self.api)
+        self.market.connect()  # learns the server's time from the prices of many days
+        self.api.history(symbol, bars(rows, spread=spread))
+        self.db = Database(folder / "desk.db")
+        self.options = {"start": 1000.0, "currency": "USD", "commission_bp": {}, **options}
+        self.symbol = symbol
+        self.broker = self.restart()
+
+
 @pytest.fixture
 def world(tmp_path):
     made = []
 
-    def build(rows, **options):
-        made.append(World(tmp_path, rows, **options))
+    def build(rows, *, kind=World, **options):
+        made.append(kind(tmp_path, rows, **options))
         return made[-1]
 
     yield build
@@ -115,7 +136,7 @@ def test_only_finished_minutes_are_shown_and_never_the_future(world):
 
 def test_it_is_never_taken_for_a_demo_account(world):
     account = world([FLAT]).broker.account()
-    assert (account.is_demo, account.login, account.server) == (False, 0, "symulacja")
+    assert (account.is_demo, account.login, account.server) == (False, 0, "symulacja 1000.00 USD")
     assert (account.balance, account.equity, account.currency) == (1000.0, 1000.0, "USD")
 
 
@@ -140,6 +161,7 @@ def test_a_purchase_pays_the_ask_and_a_quarter_of_the_spread(world):
         (Side.LONG, 3990.0, (4000.0, 4000.0, 3989.0, 3995.0), 3990.0 - 0.2),
         (Side.SHORT, 4010.0, (4000.0, 4009.7, 4000.0, 4001.0), 4010.0 + 0.2),  # the ask reached it
         (Side.LONG, 3990.0, (3980.0, 3985.0, 3980.0, 3985.0), 3980.0 - 0.2),  # the market jumped over it
+        (Side.LONG, 3990.0, (4000.0, 4000.0, 3990.0, 3995.0), 3990.0 - 0.2),  # touched and no more
     ],
 )
 def test_a_stop_is_filled_worse_than_it_was_placed(world, side, stop, row, out):
@@ -156,12 +178,26 @@ def test_a_stop_is_filled_worse_than_it_was_placed(world, side, stop, row, out):
     assert w.broker.account().balance == pytest.approx(1000 + deal.profit)
 
 
-def test_a_target_is_filled_at_its_price_and_loses_to_a_stop_in_the_same_minute(world):
-    w = world([FLAT, (4000.0, 4012.0, 4000.0, 4011.0), FLAT])
+@pytest.mark.parametrize("high", [4012.0, 4010.0])
+def test_a_target_is_filled_at_its_price(world, high):
+    w = world([FLAT, (4000.0, high, 4000.0, 4005.0), FLAT])
     w.broker.send(w.order(tp=4010.0))
     w.wait(2)
     assert w.broker.deals(T0, w.clock.now())[-1].price == 4010.0
     assert w.broker.deals(T0, w.clock.now())[-1].reason == "TP"
+
+
+def test_a_short_pays_the_widest_spread_that_the_minute_has_shown(world):
+    """The recorded spread is the usual one of the minute, and at its opening it was wider."""
+    wide = pl.col("t") == T0 + timedelta(minutes=1)
+    rows = bars([FLAT, (4000.0, 4007.0, 4000.0, 4000.0), FLAT]).with_columns(
+        ao=pl.when(wide).then(pl.col("bo") + 3.0).otherwise(pl.col("ao")),
+        ah=pl.when(wide).then(pl.col("bh") + 2.0).otherwise(pl.col("ah")),
+    )
+    w = world(rows)
+    w.broker.send(w.order(Side.SHORT, sl=4010.0))
+    w.wait(2)
+    assert w.broker.deals(T0, w.clock.now())[-1].price == pytest.approx(4010.0 + 3.0 / 2)
 
 
 def test_a_minute_that_touches_both_levels_is_a_stop(world):
@@ -172,12 +208,84 @@ def test_a_minute_that_touches_both_levels_is_a_stop(world):
 
 
 def test_after_a_restart_the_missed_minutes_are_made_up(world):
-    w = world([FLAT, FLAT, (4000.0, 4000.0, 3980.0, 4000.0), FLAT, FLAT, FLAT])
-    w.broker.send(w.order())
+    stop, target = (4000.0, 4000.0, 3980.0, 4000.0), (4000.0, 4020.0, 4000.0, 4000.0)
+    w = world([FLAT, FLAT, stop, target, FLAT, FLAT])
+    w.broker.send(w.order(tp=4010.0))
     w.wait(5)
     w.restart()
     assert w.broker.positions() == []
-    assert w.broker.account().balance < 1000 - 2.5
+    assert w.broker.account().balance < 1000 - 2.5  # what came first counts
+
+
+@pytest.mark.parametrize("first", [1, 3])
+def test_a_stop_is_found_although_the_newest_minutes_arrive_first(world, first):
+    """After a break the terminal has the latest minutes at once and the missing ones a moment later."""
+    w = world([FLAT] * 5 + [(4000.0, 4000.0, 3980.0, 4000.0)] + [FLAT] * 10, kind=Live)
+    w.broker.send(w.order())
+    w.clock.advance(minutes=2)
+    assert len(w.broker.positions()) == 1
+    w.clock.advance(minutes=8)
+    w.api.downloads = deque([first])
+    w.broker.positions()
+    w.clock.advance(seconds=1)
+    assert w.broker.positions() == []
+    assert w.broker.deals(T0, w.clock.now())[-1].reason == "SL"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "says"),
+    [
+        ((4002.0, 4002.0, 3985.0, 4000.0), None, []),
+        ((4000.0, 4020.0, 4000.0, 4000.0), None, []),
+        ((4002.0, 4002.0, 3985.0, 4000.0), (3988.0, 3989.0, 3987.0, 3988.0), ["SL"]),
+    ],
+)
+def test_what_the_price_did_before_the_entry_does_not_count(world, before, after, says):
+    """Forty seconds of the minute are over when the order is filled, and nobody can tell them apart later."""
+    w = world([before, after or FLAT, FLAT, FLAT], kind=Live)
+    w.clock.advance(seconds=38)
+    w.broker.send(w.order(tp=4010.0))
+    w.clock.advance(minutes=2)
+    assert len(w.broker.positions()) == (not says)
+    assert [d.reason for d in w.broker.deals(T0, w.clock.now()) if not d.is_entry] == says
+
+
+def test_a_level_reached_after_the_entry_in_the_same_minute_counts(world):
+    w = world([(4000.0, 4000.0, 3985.0, 4000.0), FLAT, FLAT])
+    w.broker.send(w.order())
+    w.wait(2)
+    assert w.broker.deals(T0, w.clock.now())[-1].price == pytest.approx(3990.0 - 0.2)
+
+
+def test_a_minute_that_the_terminal_shows_too_late_is_filled_at_the_stop(world):
+    """It was below the stop before the entry. Nobody saw it, so at least the loss is not made up."""
+    w = world([(3985.0, 4000.0, 3985.0, 4000.0), FLAT, FLAT], kind=Live)
+    w.clock.advance(seconds=38)
+    w.api.downloads = deque([0])
+    w.broker.send(w.order())
+    w.clock.advance(minutes=2)
+    assert w.broker.positions() == []
+    assert w.broker.deals(T0, w.clock.now())[-1].price == pytest.approx(3990.0 - 0.2)
+
+
+def test_a_level_reached_while_the_position_is_being_closed(world):
+    w = world([FLAT] * 3 + [(4000.0, 4000.0, 3980.0, 3995.0)] + [FLAT] * 3, kind=Live)
+    w.broker.send(w.order())
+    w.clock.advance(minutes=2, seconds=57)
+    [position] = w.broker.positions()
+    answer = w.api.copy_rates_range
+
+    def slow(*args):
+        """The first look is made in the last second of a minute, the second one in the next minute."""
+        found = answer(*args)
+        w.clock.advance(seconds=1)
+        return found
+
+    w.api.copy_rates_range = slow
+    result = w.broker.send(w.order(Side.SHORT, sl=0.0, ticket=position.ticket))
+    assert (result.outcome, result.code) == (Outcome.REJECTED, 10036)
+    [_, deal] = w.broker.deals(T0, w.clock.now())
+    assert deal.reason == "SL"
 
 
 def test_a_position_is_closed_by_its_ticket(world):
@@ -204,6 +312,36 @@ def test_currencies_pay_a_commission(world):
     deal = w.broker.deals(T0, w.clock.now() + timedelta(seconds=1))[-1]
     assert deal.costs == pytest.approx(-0.6e-4 * 1.2 * 10_000, rel=1e-3)
     assert w.broker.account().balance == pytest.approx(1000 + deal.profit + deal.costs)
+
+
+def test_the_commission_is_known_from_the_entry_on(world):
+    """The desk may be off when the trade ends, and at its next start it has not chosen its symbols yet."""
+    rows = [(1.2, 1.2, 1.2, 1.2), (1.2, 1.2, 1.18, 1.19), (1.19, 1.19, 1.19, 1.19)]
+    costs = {"EURUSD": 0.6}
+    w = world(rows, symbol="EURUSD", feed="histdata-m1", spread=0.0001, commission_bp=costs)
+    w.broker.send(w.order(volume=0.1, sl=1.19))
+    assert w.broker.account().balance == 1000.0  # it is paid when the trade ends
+    w.wait(2)
+    w.restart(commission_bp={})
+    assert w.broker.positions() == []
+    assert w.broker.deals(T0, w.clock.now())[-1].costs == pytest.approx(-0.6e-4 * 1.2 * 10_000, rel=1e-3)
+
+
+def test_another_amount_to_start_with_is_another_account(world):
+    w = world([FLAT] * 5)
+    w.broker.send(w.order())
+    [position] = w.broker.positions()
+    w.wait(1)
+    w.broker.send(w.order(Side.SHORT, sl=0.0, ticket=position.ticket))
+    first = w.broker.account()
+    assert first.balance < 1000.0
+    w.broker.send(w.order(intent="def"))
+    second = w.restart(start=2000.0).account()
+    assert (second.server, second.balance) == ("symulacja 2000.00 USD", 2000.0)
+    [position] = w.broker.positions()  # what is open stays open, and its result goes to the new account
+    w.broker.send(w.order(Side.SHORT, sl=0.0, ticket=position.ticket))
+    assert w.broker.account().balance == pytest.approx(2000.0 - 0.125)
+    assert w.restart(start=1000.0).account().balance == first.balance
 
 
 @pytest.mark.parametrize(

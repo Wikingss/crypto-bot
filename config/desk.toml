@@ -15,8 +15,8 @@ server = ""          # dokładna nazwa serwera demo, np. "Broker-Demo"
 magic = 26122200     # znacznik wszystkich zleceń systemu
 # Hasła tu nie wpisuj: terminal pamięta je po pierwszym ręcznym logowaniu.
 
-[paper]
-balance = 1000.0     # wirtualne saldo w trybie DRY_RUN
+[paper]              # symulacja (DRY_RUN) zaczyna z takim saldem, jakie ma rachunek demo
+# balance = 1000.0   # albo z tą kwotą, w walucie rachunku; inna kwota to inny rachunek symulacji
 
 [risk]               # ułamki kapitału; górne granice są w kodzie i plik ich nie podniesie
 per_trade = 0.0025   # najwyżej 0.01

@@ -22,7 +22,7 @@ import pytest
 from desk import doctor, switches
 from desk.broker.base import Broker
 from desk.broker.mt5 import Mt5Broker
-from desk.config import BrokerSettings
+from desk.config import BrokerSettings, PaperSettings
 from desk.context import Context, open_context
 from desk.doctor import Probe, examine
 from desk.domain import Check, Mode, OrderRequest, Side, SymbolSpec
@@ -523,9 +523,16 @@ def test_a_position_too_large_for_the_account_is_told_but_allowed(desk):
 
 
 def test_before_the_demo_mode_the_simulated_balance_counts(desk):
-    assert "2.50 USD" in desk.checks(for_demo=False)["symbols"].detail  # 1000 in the settings
+    def limit() -> str:
+        return desk.checks(for_demo=False)["symbols"].detail
+
+    assert "25.00 USD" in limit()  # the simulation has the money of the demo account
+    paper = desk.ctx.settings.model_copy(update={"paper": PaperSettings(balance=1000)})
+    desk.ctx = replace(desk.ctx, settings=paper)
+    assert "2.50 USD" in limit()
+    assert "wieksze saldo symulacji" in limit()
     switches.set_mode(desk.ctx.db, Mode.DEMO, actor="test", now=NOW, reason="test")
-    assert "25.00 USD" in desk.checks(for_demo=False)["symbols"].detail
+    assert "25.00 USD" in limit()
 
 
 @pytest.mark.parametrize(
