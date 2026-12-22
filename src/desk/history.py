@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 
 from desk.broker.base import Market
-from desk.clock import NEW_YORK, flat_deadline, is_session, short_days
+from desk.clock import NEW_YORK, flat_deadline, is_session, short_days, trading_day
 from desk.data.schema import BAR_SCHEMA
 from desk.quant.bars import Bars, resample
 
@@ -31,6 +31,8 @@ _MARGIN = timedelta(minutes=5)
 _CITIES = (NEW_YORK, ZoneInfo("Europe/Berlin"))
 #: ... namely of the one by whose clock the days end alike. This much more disorder is no difference.
 _ALIKE = timedelta(minutes=30)
+#: A market is expected to have prices when it had some this long and this short before the same time of day.
+_AWAKE = (timedelta(minutes=20), timedelta(minutes=5))
 
 
 class Tape:
@@ -77,6 +79,10 @@ class Tape:
             self._bars[minutes] = resample(self.minutes, self.market, minutes, now=now)
         return self._bars[minutes]
 
+    def complete(self, now: datetime) -> bool:
+        """Has all that was asked for arrived? A new terminal first fetches the past from the broker."""
+        return self.covers(self._days.days, now)
+
     def covers(self, days: int, now: datetime) -> bool:
         """Is there enough history for a strategy that looks back so many calendar days?"""
         return self.minutes.height > 0 and self.minutes["t"][0] <= now - timedelta(days=days) + _EDGE
@@ -93,6 +99,29 @@ class Tape:
             median = past.median() if len(past) >= FEWEST_SPREAD_MINUTES else None
             self._spreads[hour] = float(median) if isinstance(median, float) else None
         return self._spreads[hour]
+
+    def awake(self, now: datetime) -> bool:
+        """Has this market been open for a while at this time of day on each of the last ordinary days?
+
+        By the clock of either city, so that nobody is missed in the weeks when they are apart.
+        """
+        day = trading_day(now)
+        if not _ordinary(day) or now >= self.closes(day):
+            return False
+        for city in _CITIES:
+            clock, days = now.astimezone(city), 0
+            for back in range(1, 3 * _DAYS):
+                then = clock - timedelta(days=back)  # the same time on the clock of that city
+                if days < _FEWEST_DAYS and _ordinary(trading_day(then)):
+                    days += 1
+                    if not all(self._priced(then - ago, then - ago + _AWAKE[-1]) for ago in _AWAKE):
+                        return False
+        return True
+
+    def _priced(self, start: datetime, stop: datetime) -> bool:
+        times = self.minutes["t"]
+        first = times.search_sorted(start.astimezone(UTC))
+        return first < len(times) and times[first] < stop
 
     def closes(self, day: date) -> datetime:
         """When the positions of that trading day have to be gone.
@@ -130,12 +159,12 @@ class Tape:
             .agg(pl.col("t").max())
             .sort("day")
         )
-        ends = [
-            (d, t + timedelta(minutes=1))
-            for d, t in last.iter_rows()
-            if is_session(d) and d not in short_days(d.year)
-        ]
+        ends = [(d, t + timedelta(minutes=1)) for d, t in last.iter_rows() if _ordinary(d)]
         return [e for i, e in enumerate(ends, _DAYS - len(ends)) if i >= 0 or e[0].weekday() == 4]
+
+
+def _ordinary(day: date) -> bool:
+    return is_session(day) and day not in short_days(day.year)
 
 
 def _disorder(hours: list[timedelta]) -> timedelta:

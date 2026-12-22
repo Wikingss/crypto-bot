@@ -564,6 +564,69 @@ def test_a_market_that_closes_early_is_left_before_it_closes(make):
     assert rig.trade["exit_reason"] == "END_OF_DAY"
 
 
+def test_after_a_restart_without_history_the_market_is_still_left_in_time(make, monkeypatch):
+    """How long this market is open was learned from its history, and the history cannot be read again."""
+    rig = make()
+    rig.api.history("EURUSD", still(1.15, 0.0001, ends=15))
+    rig.study(trial(Wish(at="10:00", stop=0.002), market="EURUSD"))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=5))
+    read = rig.api.copy_rates_range
+
+    def ask(symbol, *args):
+        return rig.api._fail(-1) if symbol == "EURUSD" else read(symbol, *args)
+
+    monkeypatch.setattr(rig.api, "copy_rates_range", ask)
+    rig.start()
+    assert "EURUSD" in rig.beat.detail
+    rig.until(at("14:54"), every=600)
+    assert rig.held() == ["EURUSD"]
+    rig.until(at("14:55"))
+    assert rig.held() == []
+
+
+@pytest.mark.parametrize("arrives", [30, 60, 120, 600])
+def test_a_history_that_the_terminal_still_downloads_is_asked_for_again(make, monkeypatch, arrives):
+    """A new terminal has the last month and fetches the rest in the background, once somebody wants it."""
+    rig = make()
+    rig.clock.time = T - timedelta(minutes=30)
+    rig.study(trial(Wish(at="10:00", memory=119)))
+    rig.demo()
+    whole, first = rig.api.copy_rates_range, rig.clock.now()
+
+    def ask(symbol, timeframe, since, until):
+        bars = whole(symbol, timeframe, since, until)
+        fetched = rig.clock.now() >= first + timedelta(seconds=arrives)
+        return bars if fetched else bars[bars["time"] >= (first - timedelta(days=30)).timestamp()]
+
+    monkeypatch.setattr(rig.api, "copy_rates_range", ask)
+    rig.start()
+    rig.until(T + timedelta(seconds=30), every=5)
+    assert rig.held() == ["XAUUSD"]
+    assert rig.beat.status == "ok"
+
+
+def test_a_history_that_is_really_shorter_is_not_asked_for_all_the_time(make, monkeypatch):
+    rig = make()
+    rig.api.first_bar = T - timedelta(days=60)
+    rig.study(trial(Wish(at="10:00", memory=119)))
+    rig.demo()
+    long, whole = [], rig.api.copy_rates_range
+
+    def ask(symbol, timeframe, since, until):
+        if until - since > timedelta(days=3).total_seconds():
+            long.append(rig.clock.now())
+        return whole(symbol, timeframe, since, until)
+
+    monkeypatch.setattr(rig.api, "copy_rates_range", ask)
+    rig.start()
+    rig.until(at("16:00"), every=10)
+    assert "za malo historii" in rig.beat.detail
+    assert len(long) < 80
+    assert not [t for t in long if t > at("15:00")]
+
+
 def test_a_strategy_can_ask_to_leave(make):
     rig = make()
     rig.study(trial(Wish(at="10:00", leave="11:00")))
@@ -641,6 +704,16 @@ def test_the_kill_switch_works_while_the_history_of_deals_is_silent(two):
     switches.kill(two.db, two.ctx.state_dir, actor="panel", now=two.clock.now(), reason="stop")
     two.wait(2)
     assert two.held() == []
+
+
+def test_the_journal_does_not_repeat_that_it_closes_what_the_broker_does_not_show(two):
+    two.api.broken["history_deals_get"] = -1
+    two.api.price("XAUUSD", 3590.0)
+    two.wait(5)
+    switches.kill(two.db, two.ctx.state_dir, actor="panel", now=two.clock.now(), reason="stop")
+    two.wait(60)
+    [closing] = [text for text in two.said("warning", kind="risk") if "zamykam" in text]
+    assert "(EURUSD)" in closing
 
 
 def test_the_day_ends_while_the_history_of_deals_is_silent(two):
@@ -1344,6 +1417,41 @@ def test_everybody_can_see_what_the_desk_sees(rig):
     assert "strategi" in euro.state
     assert (rig.beat.status, rig.beat.detail) == ("ok", "")
     assert rig.clock.now() - rig.beat.time <= timedelta(seconds=5)
+
+
+def test_a_clock_that_is_a_little_wrong_does_not_stop_the_desk_in_silence(rig):
+    """All signals are refused then, because every price seems to be old."""
+    rig.api.skew = -timedelta(seconds=15)
+    rig.until(T + timedelta(minutes=2), every=1)
+    assert rig.held() == []
+    assert rig.beat.status == "degraded"
+    assert "15 s" in rig.beat.detail
+    [market] = [r for r in rig.view(board.SymbolsView).rows if r.market == "XAUUSD"]
+    assert "15 s" in market.state
+    rig.wait(20 * 60, every=5)
+    [message] = [e for e in rig.db.events(min_severity="warning") if e.ref.startswith("phone:")]
+    assert "zegar" in message.payload["message"]
+    rig.api.skew = timedelta(0)
+    rig.wait(6)
+    assert rig.beat.status == "ok"
+
+
+def test_a_market_that_falls_silent_is_reported(rig):
+    rig.until(T + timedelta(minutes=5))
+    rig.api.freeze()
+    rig.wait(4 * 60, every=5)
+    assert rig.beat.status == "ok"
+    rig.wait(9 * 60, every=5)
+    assert rig.beat.status == "degraded"
+    assert not [e for e in rig.db.events(min_severity="warning") if e.ref.startswith("phone:")]
+    rig.wait(9 * 60, every=5)
+    [message] = [e for e in rig.db.events(min_severity="warning") if e.ref.startswith("phone:")]
+    assert "XAUUSD" in message.payload["message"]
+    rig.wait(60 * 60, every=5)
+    assert len([e for e in rig.db.events(min_severity="warning") if e.ref.startswith("phone:")]) == 1
+    rig.api.thaw()
+    rig.wait(6)
+    assert rig.beat.status == "ok"
 
 
 def test_a_market_that_sleeps_is_shown_as_closed(rig):

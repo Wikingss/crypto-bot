@@ -309,6 +309,30 @@ def test_a_symbol_without_a_price_keeps_its_last_value_and_holds_up_nothing_else
     assert [p.symbol for p in w.broker.positions()] == ["XAUUSD"]
 
 
+def test_a_position_in_a_symbol_that_is_gone_can_be_closed_without_a_result(world):
+    """The owner has changed the broker, and the new one has another name for gold."""
+    w = world([FLAT] * 20, kind=Live)
+    w.broker.send(w.order())
+    w.api.add("GOLD", 4100.0, contract=1.0)
+    del w.api.symbols["XAUUSD"]
+    answer = w.broker.send(w.order(Side.SHORT, ticket=1))
+    assert answer.outcome is Outcome.FILLED
+    assert "XAUUSD" in answer.message
+    assert w.broker.positions() == []
+    entry, leaving = w.broker.deals(T0, T0 + timedelta(hours=1))
+    assert (leaving.price, leaving.profit) == (entry.price, 0.0)
+
+
+def test_a_symbol_that_only_has_no_price_now_is_not_written_off(world, monkeypatch):
+    w = world([FLAT] * 20, kind=Live)
+    w.broker.send(w.order())
+    w.api.price("XAUUSD", 0.0, 0.0)
+    assert w.broker.send(w.order(Side.SHORT, ticket=1)).outcome is Outcome.REJECTED
+    monkeypatch.setitem(w.api.broken, "symbols_get", -1)
+    assert w.broker.send(w.order(Side.SHORT, ticket=1)).outcome is Outcome.REJECTED
+    assert len(w.broker.positions()) == 1
+
+
 def test_a_position_is_closed_by_its_ticket(world):
     w = world([FLAT] * 3)
     w.broker.send(w.order())

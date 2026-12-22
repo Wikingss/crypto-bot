@@ -282,6 +282,65 @@ def test_a_half_day_is_no_example_for_the_other_days():
     assert tape(early, now).closes(date(2026, 9, 7)) == flat_deadline(date(2026, 9, 7))
 
 
+@pytest.mark.parametrize(
+    ("moment", "awake"),
+    [
+        ("2026-10-21 03:00", True),
+        ("2026-10-21 21:50", True),
+        ("2026-10-21 21:56", False),  # the desk has left the market
+        ("2026-10-22 00:30", False),
+        ("2026-10-22 01:20", False),  # it has just begun
+        ("2026-10-22 01:31", True),
+        ("2026-10-24 12:00", False),  # Saturday
+    ],
+)
+def test_a_market_is_awake_when_it_usually_is(moment, awake):
+    dax = opened(date(2026, 9, 20), date(2026, 11, 13), BERLIN, "01:15", "22:00")
+    now = datetime.fromisoformat(moment).replace(tzinfo=BERLIN).astimezone(UTC)
+    assert tape(dax, now).awake(now) == awake
+
+
+def test_no_market_is_awake_on_a_holiday():
+    gold = opened(date(2026, 11, 20), date(2026, 12, 24), NEW_YORK, "00:00", "17:00")
+    now = datetime(2026, 12, 25, 15, tzinfo=UTC)
+    assert not tape(gold, now).awake(now)
+
+
+@pytest.fixture(scope="module")
+def dax() -> pl.DataFrame:
+    return opened(date(2026, 9, 20), date(2026, 11, 13), BERLIN, "01:15", "22:00")
+
+
+@pytest.fixture(scope="module")
+def gold() -> pl.DataFrame:
+    return random_market(days=75, start=datetime(2026, 9, 2, tzinfo=UTC))
+
+
+@pytest.mark.parametrize("name", ["dax", "gold"])
+def test_after_a_change_of_clocks_nobody_is_expected_in_vain(name, request):
+    """Berlin changes on 25 October and New York a week later, so one of the two clocks is wrong for each."""
+    minutes = request.getfixturevalue(name)
+    history, open_now = tape(minutes, datetime(2026, 11, 4, tzinfo=UTC)), set(minutes["t"])
+    times = [datetime(2026, 10, 25, 20, tzinfo=UTC) + timedelta(minutes=10 * i) for i in range(6 * 24 * 9)]
+    awake = [t for t in times if history.awake(t)]
+    assert len(awake) > 0.7 * len(open_now.intersection(times))
+    assert [t for t in awake if t not in open_now] == []
+
+
+def test_a_history_is_complete_when_its_beginning_has_arrived(gold):
+    now = datetime(2026, 11, 11, 15, tzinfo=UTC)
+    feed = Feed(gold.filter(pl.col("t") > now - timedelta(days=10)))
+    feed.now = now
+    known = Tape(feed, "GOLD", "XAUUSD", days=40)
+    while not known.load(now):
+        pass
+    assert not known.complete(now)
+    feed.bars = gold
+    while not known.load(now):
+        pass
+    assert known.complete(now)
+
+
 def test_with_too_few_days_only_the_general_deadline_is_known():
     dax = opened(date(2026, 10, 19), date(2026, 10, 21), BERLIN, "01:15", "22:00")
     assert tape(dax).closes(date(2026, 10, 21)) == flat_deadline(date(2026, 10, 21))

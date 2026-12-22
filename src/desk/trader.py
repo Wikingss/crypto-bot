@@ -33,6 +33,7 @@ from desk.history import Tape
 from desk.lab.report import load
 from desk.markets import MARKETS, Group
 from desk.performance import opening
+from desk.pulse import Pulse
 from desk.registry import Entry
 from desk.releases import FLAT_BEFORE, QUIET_BEFORE, Window, missing, official, windows
 from desk.riskbook import RiskBook
@@ -89,11 +90,13 @@ class _Day:
     """The market side. It is chosen anew every trading day."""
 
     date: date
+    begun: datetime
     symbols: dict[str, str]
     """The broker's name of every market that it offers."""
     unread: dict[str, Tape]
     """Histories that are still being loaded."""
     tapes: dict[str, Tape]
+    """Those that can be used. One of them is also unread while its beginning is still missing."""
     signals: Signals
     wishes: list[Opinion] = field(default_factory=list)
     """Signals that wait for their decision."""
@@ -101,6 +104,8 @@ class _Day:
     """When a symbol or a history that could not be had is asked for again, by market."""
     absent: dict[str, int] = field(default_factory=dict)
     """Markets of the strategies without a usable symbol so far, and the days of history they need."""
+    pulses: dict[str, Pulse] = field(default_factory=dict)
+    """Whether the prices of a market come, and come in time."""
 
 
 class Trader:
@@ -295,7 +300,7 @@ class Trader:
         self._say("system", text, ref="day")
         again = dict.fromkeys(absent, now + _DAY_AGAIN)
         signals = Signals(tapes, self._quiet)
-        return _Day(trading_day(now), symbols, unread, tapes, signals, again=again, absent=absent)
+        return _Day(trading_day(now), now, symbols, unread, tapes, signals, again=again, absent=absent)
 
     def _look_for_absent(self, day: _Day) -> None:
         """One answer that did not come must not cost a market its day."""
@@ -330,10 +335,16 @@ class Trader:
         now = self._clock.now()
         for market in [m for m in day.unread if now >= day.again.get(m, now)]:
             self._busy(f"historia {market}")
+            tape = day.unread[market]
             try:
-                if day.unread[market].load(now):
-                    day.tapes[market] = day.unread.pop(market)
-                    day.signals.troubles.pop(market, None)
+                if tape.load(now):
+                    if market not in day.tapes:
+                        day.tapes[market] = tape
+                        day.signals.troubles.pop(market, None)
+                    if tape.complete(now):
+                        del day.unread[market]
+                    # the broker may have no more, so the pause becomes as long as the waiting so far
+                    day.again[market] = now + max(_DAY_AGAIN, now - day.begun)
             except BrokerError as exc:
                 day.signals.troubles[market], day.again[market] = str(exc), now + _HISTORY_AGAIN
             if not isinstance(self._market, ReplayMarket):
@@ -345,7 +356,7 @@ class Trader:
         now, executor, risk = self._clock.now(), books.executor, books.book.state(())
         killed = switches.killed(self._db, self._ctx.state_dir)
         why = (_MODE_CHANGE if leaving else "") or killed or risk.halted or risk.over
-        held = [h for h in executor.holdings if h.state == "OPEN"]
+        held = [h for h in executor.holdings if h.state == "OPEN" and h.position is not None]
         if held and why:
             names = ", ".join(h.symbol for h in held)
             self._say("risk", f"zamykam wszystkie pozycje ({names}): {why}", severity="warning")
@@ -363,7 +374,7 @@ class Trader:
         leaves = min((holding.hold_until, *(w.flat for w in self._added(holding.market, now))))
         if now < min(closes, leaves):
             return None
-        return ExitReason.END_OF_DAY if closes < leaves else ExitReason.TIME
+        return ExitReason.END_OF_DAY if closes <= leaves else ExitReason.TIME
 
     def _closes(self, market: str, day: date) -> datetime:
         side = self._day
@@ -375,6 +386,8 @@ class Trader:
     def _listen(self, books: _Books, day: _Day, entries: Sequence[Entry]) -> None:
         """Ask the strategies about new bars. What they want closed is closed now, the rest waits."""
         quotes = {market: self._quote(tape.symbol) for market, tape in day.tapes.items()}
+        for market, tape in day.tapes.items():
+            day.pulses.setdefault(market, Pulse()).look(quotes[market], self._clock.now(), tape.awake)
         executor, closed = books.executor, False
         for opinion in day.signals.listen(entries, quotes, self._clock.now()):
             entry = opinion.entry
@@ -458,7 +471,9 @@ class Trader:
         if deep and not desk.risk.exposures:  # as in the lab: nothing is open that could win it back
             books.book.halt(f"{deep[0]}, nastepna transakcja juz sie nie miesci", now=now, fallen=True)
         if verdict.ok:
-            executor.open(signal, wish.market, verdict)
+            # into the books, because after a restart nobody may know when this market ends its day
+            end = min(signal.hold_until, self._closes(wish.market, trading_day(now)))
+            executor.open(replace(signal, hold_until=end), wish.market, verdict)
         return True
 
     def _windows(self, market: str, now: datetime) -> tuple[Window, ...]:
@@ -656,6 +671,9 @@ class Trader:
         )
         board.post_all(self._db, views, now)
         troubles = dict(day.signals.troubles) if day else {}
+        if day:
+            troubles = {m: p.trouble for m, p in day.pulses.items() if p.trouble} | troubles
+            self._tell_about_prices(day, now)
         details = [t if m in t else f"{m}: {t}" for m, t in troubles.items()]
         if day and day.absent:
             details.insert(0, f"bez instrumentu: {', '.join(day.absent)}")
@@ -663,6 +681,14 @@ class Trader:
             details.insert(0, self._day_trouble)
         self._beat("degraded" if details else "ok", "; ".join(details))
         self._posted = now
+
+    def _tell_about_prices(self, day: _Day, now: datetime) -> None:
+        """Without fresh prices every signal is refused, and otherwise nobody would notice."""
+        bad = [f"{m}: {p.trouble}" for m, p in day.pulses.items() if p.lasts(now) >= _ALARM]
+        ref = f"phone:prices:{day.date}"
+        if bad and not self._db.events(kind="error", ref=ref, limit=1):
+            text = "; ".join(bad) + ". Dopoki to trwa, nic sie tam nie otworzy. Jezeli to nie swieto na tym"
+            self._say("error", f"{text} rynku, sprawdz terminal i zegar", ref=ref, severity="warning")
 
     def _blocked(self, books: _Books, desk: gate.Desk, entries: Sequence[Entry]) -> Iterator[str]:
         """Everything that keeps every order from being sent now."""
@@ -718,13 +744,15 @@ class Trader:
         """Why nothing can be opened in this market now, or an empty text."""
         if market not in day.tapes and market not in day.unread:
             return "zadna strategia nie handluje na tym rynku"
+        if (pulse := day.pulses.get(market)) and pulse.trouble:
+            return pulse.trouble
         if quote is None:
             return "broker nie podaje notowania"
         if quote.age(now) > _ASLEEP:
             return f"brak nowych notowan od {quote.age(now).total_seconds() / 60:.0f} min"
         if trouble := day.signals.troubles.get(market):
             return trouble
-        if market in day.unread:
+        if market not in day.tapes:
             return "wczytywanie historii"
         pauses = [w.reason for w in self._windows(market, now) if w.start <= now < w.stop]
         if pauses:

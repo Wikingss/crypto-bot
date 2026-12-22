@@ -199,8 +199,21 @@ class PaperBroker:
     def send(self, request: OrderRequest) -> OrderResult:
         answer = self.check(request)
         if answer.outcome is not Outcome.FILLED:
-            return answer
+            return self._write_off(request) or answer
         return self._leave(request, answer) if request.close_ticket else self._enter(request, answer)
+
+    def _write_off(self, request: OrderRequest) -> OrderResult | None:
+        """End a position whose symbol the broker does not offer any more, without a result."""
+        with suppress(BrokerError):
+            row = next((r for r in self._open() if r["identifier"] == request.close_ticket), None)
+            if row is not None and row["symbol"] not in self.symbols():
+                self._finish(row, row["price_open"], self._clock.now(), "EXPERT")
+                text = f"broker nie ma juz instrumentu {row['symbol']}, wynik symulacji liczy sie jako zero"
+                ticket = row["identifier"]
+                return OrderResult(
+                    Outcome.FILLED, DONE, text, ticket, 2 * ticket + 1, row["price_open"], row["volume"]
+                )
+        return None
 
     def _examine(self, request: OrderRequest) -> OrderResult:
         def no(code: int, why: str) -> OrderResult:
