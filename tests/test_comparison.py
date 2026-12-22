@@ -2,6 +2,7 @@
 
 import shutil
 import sqlite3
+import threading
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -96,15 +97,17 @@ def test_a_signal_that_only_one_of_the_two_has_is_told_with_its_polish_time(repl
     where = "tylko w odtworzeniu" if replayed else "tylko w dzienniku"
     assert f"12.10.2026 16:30 XAUUSD, {GOLD.id}, sprzedaz: {where}" in text
     assert "zgodne" not in text
+    assert "nie licze" not in text
 
 
-def test_no_more_than_ten_differences_are_listed(replay, desk):
-    replay.decides(*(T + i * MINUTE for i in range(13)))
+@pytest.mark.parametrize(("count", "others"), [(13, ["- i jeszcze 3"]), (10, [])])
+def test_no_more_than_ten_differences_are_listed(replay, desk, count, others):
+    replay.decides(*(T + i * MINUTE for i in range(count)))
     text = describe(look(replay, desk))
     assert text.count("kupno") == 10
     assert "16:39" in text
     assert "16:40" not in text
-    assert "jeszcze 3" in text
+    assert [line for line in text.splitlines() if "jeszcze" in line] == others
 
 
 @pytest.mark.parametrize(
@@ -126,6 +129,20 @@ def test_what_the_desk_missed_while_it_did_not_work_is_no_difference(replay, des
     assert ("nie pracowal" in excuse) == excused
     assert ("1 z odtworzenia: system wtedy nie pracowal" in describe(found)) == excused
     assert ("16:30" in describe(found)) != excused
+
+
+def test_a_desk_works_in_either_mode_and_no_minute_counts_twice(replay, desk):
+    """In the minute in which the owner changes the mode there is a line of both."""
+    replay.decides(T)
+    with desk.db.write() as con:
+        con.execute("UPDATE equity SET mode = 'DEMO' WHERE ts >= ?", (iso(T - 5 * MINUTE),))
+        sql = "INSERT INTO equity SELECT 'DRY_RUN', ts, balance, equity, open_risk FROM equity WHERE ts = ?"
+        con.execute(sql, (iso(T - 5 * MINUTE),))
+    assert excuses(look(replay, desk)) == [""]
+    with desk.db.write() as con:
+        con.execute("DELETE FROM equity WHERE ts = ?", (iso(T - 8 * MINUTE),))
+    [excuse] = excuses(look(replay, desk))
+    assert "nie pracowal" in excuse
 
 
 def test_a_suspended_strategy_is_silent_and_no_difference(replay, desk):
@@ -162,6 +179,7 @@ def test_a_strategy_that_only_one_of_the_two_knows_is_no_difference(tmp_path, de
         ({"opened": T - HOUR}, True),  # still open, and noted for the last time an hour before
         ({"closed": T + timedelta(seconds=20)}, True),
         ({"closed": T - MINUTE}, False),
+        ({"closed": T - MINUTE, "updated": iso(T + HOUR)}, False),  # noticed an hour later
         ({"opened": T + 2 * HOUR}, False),
         ({"opened": T, "market": "XAGUSD"}, False),
         ({"opened": T, "strategy_id": INDEX.id}, False),
@@ -218,6 +236,18 @@ def test_the_books_of_the_desk_are_only_read(replay, desk):
         con.execute("DELETE FROM equity")
         assert look(replay, desk).both == 1
         assert desk.db.path.read_bytes() == before
+
+
+def test_a_desk_that_is_writing_just_now_is_waited_for(replay, desk):
+    """It writes all the time, and nobody wants to play the days once more because of that."""
+    replay.decides(T)
+    desk.decides(T)
+    writer = sqlite3.connect(desk.db.path, isolation_level=None, check_same_thread=False)
+    writer.execute("BEGIN EXCLUSIVE")
+    ready = threading.Timer(0.3, writer.close)
+    ready.start()
+    assert look(replay, desk).both == 1
+    ready.join()
 
 
 def test_books_that_a_crash_has_cut_off_are_left_for_the_desk_to_repair(tmp_path, replay, desk):
