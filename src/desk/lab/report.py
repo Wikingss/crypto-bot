@@ -27,6 +27,8 @@ class Score(_Part):
     trades: int
     mean_r: float
     """Net result of an average trade."""
+    std_r: float
+    """Standard deviation of the net result of one trade."""
     cost_r: float
     """Spread, slippage and commission of an average trade."""
     sharpe: float

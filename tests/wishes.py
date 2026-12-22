@@ -108,8 +108,8 @@ def entry(
 def published(verdicts: Mapping[Trial, str], home: Path, *, quarter: date = date(2027, 1, 1)) -> None:
     """Write the study of a lab that gave these trials these verdicts."""
     score = lab.Score(
-        start=date(2010, 1, 4), end=date(2023, 12, 29), trades=900, mean_r=0.05, cost_r=0.04, sharpe=0.8,
-        t=2.4, profit_factor=1.1, win_rate=0.42, max_drawdown_r=20.0, positive_years=0.7,
+        start=date(2010, 1, 4), end=date(2023, 12, 29), trades=900, mean_r=0.05, std_r=1.5, cost_r=0.04,
+        sharpe=0.8, t=2.4, profit_factor=1.1, win_rate=0.42, max_drawdown_r=20.0, positive_years=0.7,
     )  # fmt: skip
     rows = [
         lab.Trial(

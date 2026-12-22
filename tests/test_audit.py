@@ -6,7 +6,7 @@ import pytest
 
 from desk import audit, registry
 from desk.domain import Mode
-from desk.lab.report import load
+from desk.lab.report import LabReport, load
 from desk.quant.strategy import code_fingerprint
 from desk.store.db import Database
 from tests.factories import intent
@@ -18,7 +18,7 @@ TRIAL = trial(Wish())
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
-    """A register with one strategy, whose sealed years gave 0.05 R per trade."""
+    """A register with one strategy, whose trades gave 0.05 R in the sealed years and scattered by 1.5."""
     monkeypatch.setattr(registry, "trials", lambda: (TRIAL,))
     published({TRIAL: "EXPERIMENT"}, tmp_path)
     made = Database(tmp_path / "desk.db")
@@ -53,23 +53,28 @@ def test_a_strategy_far_below_its_promise_is_stopped_and_the_owner_hears_why(db)
     found = check(db)
     assert (found.trades, found.total_r) == (20, pytest.approx(-20.0))
     assert found.expected_r == pytest.approx(1.0)
-    assert found.limit_r == pytest.approx(1.0 - 2.5 * 0.8 * 20**0.5)
+    assert found.limit_r == pytest.approx(1.0 - 2.5 * 1.5 * 20**0.5)
     assert status(db) == "SUSPENDED"
     [event] = db.events(kind="strategy", min_severity="critical")
     assert event.actor == "audytor"
-    for part in ("-20.0 R", "20 transakcjach", "+1.0 R", "-7.9 R"):
+    for part in ("-20.0 R", "20 transakcjach", "+1.0 R", "-15.8 R"):
         assert part in event.payload["message"]
 
 
+def newer(folder, **score) -> LabReport:
+    """The study with another result in the sealed years."""
+    old = load(folder / "research" / "results.json")
+    assert old is not None
+    trials = [old.trials[0].model_copy(update={"holdout": old.trials[0].holdout.model_copy(update=score)})]
+    more = {"created": old.created + timedelta(days=90), "trials": trials, "data": {"XAUUSD": "b" * 16}}
+    return old.model_copy(update=more)
+
+
 def test_the_study_in_force_makes_the_promise_and_not_the_newest_one(db, tmp_path):
-    old = load(tmp_path / "research" / "results.json")
-    better = old.trials[0].holdout.model_copy(update={"mean_r": 0.5})
-    trials = [old.trials[0].model_copy(update={"holdout": better})]
-    newer = {"created": old.created + timedelta(days=90), "trials": trials, "data": {"XAUUSD": "b" * 16}}
     trades(db, *[0.0] * 20)
-    registry.sync(db, old.model_copy(update=newer), now=NOW - timedelta(days=50))
+    registry.sync(db, newer(tmp_path, mean_r=0.5), now=NOW - timedelta(days=50))
     assert check(db).expected_r == pytest.approx(10.0)
-    registry.sync(db, old, now=NOW - timedelta(days=40))
+    registry.sync(db, load(tmp_path / "research" / "results.json"), now=NOW - timedelta(days=40))
     assert check(db).expected_r == pytest.approx(1.0)
 
 
@@ -80,16 +85,28 @@ def test_a_few_trades_prove_nothing(db):
 
 
 def test_a_bad_month_that_luck_explains_is_no_reason(db):
-    trades(db, *[-1.0, 1.0, -1.0] * 8)  # -8 R; with this scatter luck reaches down to -11 R
+    trades(db, *[-1.0, 1.0, -1.0] * 8)  # -8 R; with the scatter of the study luck reaches down to -17 R
     found = check(db)
     assert found.limit_r < found.total_r < found.expected_r
     assert status(db) == "EXPERIMENT"
 
 
-def test_the_scatter_of_the_trades_themselves_decides_what_luck_explains(db):
-    trades(db, *[-2.0, 3.0, -3.0] * 8)
-    wide = check(db).limit_r
-    assert wide < -25
+def test_small_losses_without_one_of_the_rare_wins_are_not_as_certain_as_they_look(db):
+    trades(db, *[-0.45, -0.55] * 12)
+    assert check(db).total_r == pytest.approx(-12.0)
+    assert status(db) == "EXPERIMENT"
+
+
+def test_one_huge_loss_cannot_hide_behind_the_scatter_that_it_makes(db):
+    trades(db, *[0.0] * 19, -30.0)
+    assert check(db).failed
+    assert status(db) == "SUSPENDED"
+
+
+def test_a_study_that_was_too_calm_is_not_believed(db, tmp_path):
+    registry.sync(db, newer(tmp_path, std_r=0.1), now=NOW - timedelta(days=50))
+    trades(db, *[-0.2] * 20)
+    assert check(db).limit_r == pytest.approx(1.0 - 2.5 * 0.8 * 20**0.5)
     assert status(db) == "EXPERIMENT"
 
 

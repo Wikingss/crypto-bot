@@ -256,8 +256,8 @@ def test_a_busy_database_is_not_called_damaged(desk):
 
 
 SCORE = report.Score(
-    start=date(2010, 1, 4), end=date(2023, 12, 29), trades=900, mean_r=0.05, cost_r=0.04, sharpe=0.8, t=2.4,
-    profit_factor=1.1, win_rate=0.42, max_drawdown_r=20.0, positive_years=0.7,
+    start=date(2010, 1, 4), end=date(2023, 12, 29), trades=900, mean_r=0.05, std_r=1.5, cost_r=0.04,
+    sharpe=0.8, t=2.4, profit_factor=1.1, win_rate=0.42, max_drawdown_r=20.0, positive_years=0.7,
 )  # fmt: skip
 
 

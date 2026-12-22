@@ -6,7 +6,8 @@ import numpy as np
 import polars as pl
 import pytest
 
-from desk.lab.accounts import months, summary
+from desk.lab import accounts
+from desk.lab.accounts import outlook
 from desk.lab.evaluate import CASES, evaluate, score, side_checks
 from desk.lab.study import SCENARIOS, Period, Study
 from desk.lab.universe import trials
@@ -57,6 +58,14 @@ def report(edges, later=None):
     return evaluate(before, after, TRIALS, created=NOW, draws=400)
 
 
+@pytest.fixture(scope="module", autouse=True)
+def few_draws():
+    """Ten orders of the signals of one minute would only cost time here."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(accounts, "ORDERS", 2)
+        yield
+
+
 @pytest.fixture(scope="module")
 def strong():
     return report({GOOD: 0.15, ALSO: 0.13})
@@ -70,6 +79,7 @@ def test_a_score_describes_one_period():
     assert (found.start, found.end) == (date(2010, 1, 4), date(2017, 12, 29))
     assert found.trades == s.days.size
     assert found.mean_r == pytest.approx(x.mean())
+    assert found.std_r == pytest.approx(trades["r"].std())
     assert found.sharpe == pytest.approx(x.mean() / x.std(ddof=1) * np.sqrt(252))
     assert found.win_rate == pytest.approx((x > 0).mean())
     assert found.positive_years in [k / 8 for k in range(9)]
@@ -86,7 +96,9 @@ def test_a_score_tells_buying_from_selling():
     assert found.sell_r == pytest.approx(trades.filter(sold)["r"].mean())
     only = score(s.daily["base"][:, GOOD], s.days, trades)
     assert (only.buys, only.sell_r) == (only.trades, None)
-    assert score(s.daily["base"][:, GOOD], s.days, trades.clear()).buy_r is None
+    nothing = score(s.daily["base"][:, GOOD], s.days, trades.clear())
+    assert (nothing.buy_r, nothing.std_r) == (None, 0.0)
+    assert score(s.daily["base"][:, GOOD], s.days, trades.head(1)).std_r == 0.0
 
 
 def test_a_real_edge_passes_every_gate_and_is_approved(strong):
@@ -165,10 +177,10 @@ def test_accounts_are_shown_for_the_strategies_that_may_trade_now_too(strong):
     allowed = [t.id for t in strong.trials if t.verdict != "REJECTED"]
     own = []
     for period, seed in ((RESEARCH, 1), (HOLDOUT, 2)):
-        everything = study(period, {GOOD: 0.15, ALSO: 0.13}, seed=seed).trades
-        trades = everything.filter(pl.col("trial").is_in(allowed)).sort("entry_time", "trial", "symbol")
-        own += [summary(months(trades, case, period.start, period.end), case) for case in CASES]
-    assert [c.model_copy(update={"period": ""}) for c in strong.running] == own
+        whole = study(period, {GOOD: 0.15, ALSO: 0.13}, seed=seed)
+        trades = whole.trades.filter(pl.col("trial").is_in(allowed))
+        own += [outlook(whole.days, trades, case) for case in CASES]
+    assert strong.running == own
     assert [c.period for c in strong.running] == ["2010-01 do 2017-12"] * 7 + ["2018-01 do 2019-12"] * 7
     assert strong.running[7:] != strong.accounts
 

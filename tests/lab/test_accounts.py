@@ -75,6 +75,42 @@ def test_the_summary_tells_the_average_month_from_the_typical_one():
     assert found.losing_months == pytest.approx(0.4)
 
 
+def test_signals_of_one_minute_come_in_any_order_but_gold_is_always_first():
+    """That is how the desk ranks them; how the scanner sorted the rest in past years is not known."""
+    names = ("GRXEUR", "NSXUSD", "SPXUSD", "XAUUSD")
+    rows = [
+        {"at": at(2, hour), "symbol": name, "r": hour + place / 10}
+        for hour in (12, 13)
+        for place, name in enumerate(names)
+    ]
+    frame = trades(*rows)
+    found = [order.to_dicts() for order in accounts.orders(frame)]
+    assert len(found) == accounts.ORDERS
+    for order in found:
+        assert sorted(order, key=lambda t: (t["entry_time"], t["symbol"])) == frame.to_dicts()
+        assert [t["entry_time"] for t in order] == sorted(t["entry_time"] for t in order)
+        assert order[0]["symbol"] == order[4]["symbol"] == "XAUUSD"
+    assert {order[1]["symbol"] for order in found} == set(names[:3])
+    assert [order.to_dicts() for order in accounts.orders(frame)] == found
+
+
+def test_an_account_does_not_live_on_a_lucky_order_of_its_signals():
+    """Two indices call for the same bet in the same minute, and always the first by name wins."""
+    rows = [
+        {"at": at(2, month=m), "symbol": s, "entry": 6000.0, "stop": 25.0, "r": r}
+        for m in (3, 4)
+        for s, r in (("NSXUSD", 1.0), ("SPXUSD", -1.0))
+    ]
+    setup, frame = case(1000, "0.01 oz"), trades(*rows)
+    found = accounts.outlook(frame["day"].to_numpy(), frame, setup)
+    assert (found.months, found.traded, found.period) == (2, 0.5, "2026-03 do 2026-04")
+    own = [accounts.summary(months(order, setup), setup) for order in accounts.orders(frame)]
+    assert {o.losing_months for o in own} == {0.0, 0.5, 1.0}
+    for name in ("month_p05", "month_median", "month_p95", "month_mean", "losing_months", "max_drawdown"):
+        assert getattr(found, name) == pytest.approx(sum(getattr(o, name) for o in own) / accounts.ORDERS)
+    assert abs(found.month_mean) < 0.0025 / 2
+
+
 def test_months_without_trades_are_part_of_the_picture():
     found = months(trades({"at": at(2)}, {"at": at(4, month=5)}), case(10_000, "1 oz"))
     assert [m.start.month for m in found] == [3, 4, 5]

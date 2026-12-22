@@ -26,6 +26,7 @@ def score(mean: float, last: date) -> Score:
         end=last,
         trades=4321,
         mean_r=mean,
+        std_r=1.2345678,
         cost_r=0.0734567,
         sharpe=-1.4284599,
         t=-5.56,

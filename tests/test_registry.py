@@ -13,8 +13,8 @@ from desk.store.db import Database
 
 NOW = datetime(2027, 1, 4, 12, tzinfo=UTC)
 SCORE = Score(
-    start=date(2010, 1, 4), end=date(2023, 12, 29), trades=900, mean_r=0.05, cost_r=0.04, sharpe=0.8, t=2.4,
-    profit_factor=1.1, win_rate=0.42, max_drawdown_r=20.0, positive_years=0.7,
+    start=date(2010, 1, 4), end=date(2023, 12, 29), trades=900, mean_r=0.05, std_r=1.5, cost_r=0.04,
+    sharpe=0.8, t=2.4, profit_factor=1.1, win_rate=0.42, max_drawdown_r=20.0, positive_years=0.7,
 )  # fmt: skip
 GOLD, INDEX = (next(t for t in trials() if t.cell == cell) for cell in ("trend-gold", "noise-indices"))
 

@@ -14,9 +14,8 @@ import numpy as np
 import polars as pl
 
 from desk.domain import Side
-from desk.lab.accounts import Case, months, summary
+from desk.lab.accounts import Case, outlook
 from desk.lab.report import (
-    AccountCase,
     Curve,
     Gate,
     LabReport,
@@ -123,11 +122,7 @@ def evaluate(
     ]
     unseen = after or picked.since(end - 3 * 365)
     allowed = pl.col("trial").is_in([t.id for t in trials if t.verdict != "REJECTED"])
-    running = [
-        (part.days, part.trades.filter(allowed).sort("entry_time", "trial", "symbol"))
-        for part in (research, holdout)
-        if part and candidates
-    ]
+    running = [(p.days, p.trades.filter(allowed)) for p in (research, holdout) if p and candidates]
     return LabReport(
         created=created,
         code=code_fingerprint(),
@@ -142,8 +137,8 @@ def evaluate(
             _portfolio(equal, "Wszystkie próby po równo, bez wybierania: punkt odniesienia", end),
         ],
         curves=[_curve(line, sealed_from) for line in lines],
-        accounts=[_account(unseen.days, unseen.trades, case, yen) for case in CASES],
-        running=[_account(*part, case, yen) for part in running for case in CASES],
+        accounts=[outlook(unseen.days, unseen.trades, case, yen) for case in CASES],
+        running=[outlook(*part, case, yen) for part in running for case in CASES],
         notes=list(notes),
         gates=gates,
         quarter=quarter,
@@ -200,6 +195,7 @@ def score(daily: Floats, days: Ints, trades: pl.DataFrame) -> Score:
         end=date.fromordinal(int(days[-1])),
         trades=r.size,
         mean_r=float(r.mean()) if r.size else 0.0,
+        std_r=float(r.std(ddof=1)) if r.size > 1 else 0.0,
         cost_r=float(trades["cost_r"].to_numpy().mean()) if r.size else 0.0,
         sharpe=moments(daily).sharpe * float(np.sqrt(TRADING_DAYS)),
         t=float(daily.mean()) / error if error > 1e-12 else 0.0,
@@ -324,13 +320,6 @@ def _curve(series: _Series, sealed_from: str | None) -> Curve:
         total_r=[round(float(x), 4) for x in total[last]],
         holdout_from=sealed_from,
     )
-
-
-def _account(days: Ints, trades: pl.DataFrame, case: Case, yen: Mapping[int, float] | None) -> AccountCase:
-    first, last = (date.fromordinal(int(days[i])) for i in (0, -1))
-    covered = {date.fromordinal(int(day)).replace(day=1) for day in days}
-    found = [month for month in months(trades, case, first, last, yen) if month.start in covered]
-    return summary(found, case).model_copy(update={"period": f"{first:%Y-%m} do {last:%Y-%m}"})
 
 
 def _trades_of(choices: Sequence[Choice], study: Study) -> pl.DataFrame:

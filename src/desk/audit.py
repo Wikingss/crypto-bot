@@ -20,9 +20,10 @@ from desk.store.db import Database
 #: Fewer trades prove nothing, whatever their result.
 FEWEST = 20
 #: Standard deviations below the promise that are no longer put down to luck. One look at an honest
-#: strategy is wrong in 0.6% of cases, daily looks over a quarter in a few percent.
+#: strategy is wrong in 0.6% of cases, daily looks over a quarter in 0.1% to 5%, as measured on quarters
+#: drawn from the study's own trades.
 SURE = 2.5
-#: Smallest scatter of one trade that is believed, in R. Twenty equal losses are no sign of certainty.
+#: Smallest scatter of one trade that is believed, in R, whatever the study has seen.
 _SCATTER = 0.8
 
 
@@ -110,7 +111,9 @@ def _trades(db: Database, mode: Mode, name: str) -> list[sqlite3.Row]:
 def _judge(name: str, promise: Score, trades: list[sqlite3.Row]) -> Review:
     results = np.array([t["r_multiple"] for t in trades], dtype=np.float64)
     n = results.size
-    scatter = max(float(results.std(ddof=1)) if n > 1 else 0.0, _SCATTER)
+    # The scatter of the study, not of these few trades: small losses in a row look like certainty, and
+    # one huge loss would widen the very limit that has to catch it.
+    scatter = max(promise.std_r, _SCATTER)
     expected = n * promise.mean_r
     return Review(
         strategy_id=name,

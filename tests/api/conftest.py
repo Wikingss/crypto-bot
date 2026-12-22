@@ -54,8 +54,8 @@ def client(ctx: Context) -> TestClient:
 
 def lab_report(*names: str, verdict: Verdict = "REJECTED", code: str = "abc") -> LabReport:
     score = Score(
-        start=date(2009, 1, 1), end=date(2020, 1, 1), trades=1200, mean_r=0.05, cost_r=0.04, sharpe=0.7,
-        t=2.1, profit_factor=None, win_rate=0.4, max_drawdown_r=30, positive_years=0.6,
+        start=date(2009, 1, 1), end=date(2020, 1, 1), trades=1200, mean_r=0.05, std_r=1.5, cost_r=0.04,
+        sharpe=0.7, t=2.1, profit_factor=None, win_rate=0.4, max_drawdown_r=30, positive_years=0.6,
     )  # fmt: skip
     found = [
         Trial(

@@ -55,6 +55,7 @@ LAB = {
         "end": "Ostatni dzień okresu",
         "trades": "Liczba transakcji",
         "mean_r": "Średni wynik transakcji w R, po wszystkich kosztach",
+        "std_r": "Odchylenie standardowe wyniku jednej transakcji w R",
         "cost_r": "Średni koszt transakcji w R: spread, poślizg i prowizja",
         "sharpe": "Roczny współczynnik Sharpe'a z wyników dziennych, razem z dniami bez transakcji",
         "t": "Średni wynik dzienny podzielony przez jego niepewność; poniżej 2 to może być przypadek",

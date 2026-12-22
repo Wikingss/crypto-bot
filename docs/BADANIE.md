@@ -18,17 +18,17 @@ Tabela pokazuje cztery strategie, które mogą działać na demo, w dwóch waria
 
 | Konto | Złoto u brokera od | Ryzyko na transakcję | Średni miesiąc jak w 2024–2026 | 9 na 10 miesięcy między | Średni miesiąc jak w 2010–2023 | 9 na 10 miesięcy między |
 |---|---|---|---|---|---|---|
-| 1000 USD | 1 uncji (zwykły broker) | 0,25% | +1 USD | −16 a +22 USD | −1 USD | −23 a +23 USD |
-| 1000 USD | 0,1 uncji | 0,25% | +9 USD | −13 a +33 USD | −4 USD | −32 a +34 USD |
-| 1000 USD | 0,01 uncji | 0,25% | +11 USD | −12 a +43 USD | −4 USD | −33 a +35 USD |
-| 1000 USD | 0,01 uncji | 1% (najwyższe dozwolone) | +35 USD | −59 a +165 USD | −10 USD | −93 a +140 USD |
-| 10 000 USD | 1 uncji (zwykły broker) | 0,25% | +101 USD | −149 a +340 USD | −38 USD | −325 a +358 USD |
-| 10 000 USD | 0,01 uncji | 0,25% | +123 USD | −175 a +488 USD | −42 USD | −345 a +385 USD |
-| 10 000 USD | 0,01 uncji | 1% (najwyższe dozwolone) | +352 USD | −840 a +1864 USD | −92 USD | −922 a +1487 USD |
+| 1000 USD | 1 uncji (zwykły broker) | 0,25% | +1 USD | −16 a +22 USD | −1 USD | −22 a +24 USD |
+| 1000 USD | 0,1 uncji | 0,25% | +9 USD | −13 a +32 USD | −4 USD | −32 a +31 USD |
+| 1000 USD | 0,01 uncji | 0,25% | +11 USD | −12 a +43 USD | −4 USD | −33 a +36 USD |
+| 1000 USD | 0,01 uncji | 1% (najwyższe dozwolone) | +31 USD | −59 a +156 USD | −10 USD | −94 a +148 USD |
+| 10 000 USD | 1 uncji (zwykły broker) | 0,25% | +80 USD | −162 a +329 USD | −36 USD | −322 a +357 USD |
+| 10 000 USD | 0,01 uncji | 0,25% | +100 USD | −172 a +454 USD | −39 USD | −341 a +384 USD |
+| 10 000 USD | 0,01 uncji | 1% (najwyższe dozwolone) | +305 USD | −731 a +1841 USD | −77 USD | −927 a +1480 USD |
 
 Co z tego wynika:
 
-- **20 USD dziennie na 1000 USD jest poza zasięgiem w każdym wariancie.** To około 400 USD miesięcznie. Najlepszy z 35 miesięcy przy najwyższym ryzyku dał 227 USD. Nawet w tych dobrych latach na minusie kończyło się od 29% do 57% miesięcy, zależnie od konta.
+- **20 USD dziennie na 1000 USD jest poza zasięgiem w każdym wariancie.** To około 400 USD miesięcznie. Najlepszy z 35 miesięcy przy najwyższym ryzyku dał 225 USD. Nawet w tych dobrych latach na minusie kończyło się od 27% do 56% miesięcy, zależnie od konta.
 - Kolumny 2024–2026 są zbyt ładne. Te cztery strategie wybrałem, znając już te lata.
 - **Na 1000 USD o wszystkim decyduje najmniejsza pozycja u brokera.** U zwykłego brokera wchodzi 13% transakcji i ani jedna na złocie, bo najmniejsza pozycja ryzykuje za dużo.
 - Tabela zakłada, że na indeksach najmniejsza pozycja to 0,10 USD na punkt. Gdy broker pozwala dopiero od 1 USD na punkt, a na złocie od 1 uncji, konto 1000 USD nie zawarłoby przez te 35 miesięcy **ani jednej transakcji**. Sprawdź to przed wyborem brokera: [INSTALACJA.md](INSTALACJA.md).
@@ -38,6 +38,8 @@ Co z tego wynika:
 **Osobno złoto.** Gdyby trend na złocie szedł dalej tak jak w 2024–2026, dawałby na 1000 USD przy ryzyku 0,25% średnio około 10 USD miesięcznie przy pozycjach od 0,01 uncji (miesiące od −20 do +47 USD) i około 8 USD przy pozycjach od 0,1 uncji (od −14 do +42 USD). Gdyby wrócił do tego, co robił w 2010–2023, traciłby średnio około 3 USD miesięcznie. Nie wiem, który wariant się powtórzy.
 
 **Sprostowanie z 22 grudnia 2026.** Pierwsza wersja tej tabeli opisywała nie te cztery strategie, ale całą regułę wyboru, która w latach 2024–2026 co kwartał trzymała inne, głównie na indeksach. Podawała przez to za małe wahania: na 1000 USD od −6 do +13 USD miesięcznie. Błąd znalazł niezależny recenzent. Strategie, transakcje i ich wyniki w R się nie zmieniły, a danych odłożonych nie otwierałem ponownie. Liczby dla samej reguły są nadal w `results.json` pod nazwą `accounts`, a dla czterech strategii pod nazwą `running`.
+
+**Drugie sprostowanie z tego samego dnia.** Trzy indeksy często dają sygnał w tej samej minucie i w tę samą stronę, a limity wpuszczają tylko jeden. Tabela brała wtedy pierwszy według alfabetu, czyli DAX, a to był przypadkiem najlepszy wybór: na 10 000 USD średni miesiąc wychodził 101 USD zamiast 80. System wybiera inaczej: najpierw złoto, potem według oceny skanera, której dla dawnych lat nikt nie zapisał. Dlatego teraz sygnały z jednej minuty idą w losowej kolejności, po złocie, a każda liczba jest średnią z dziesięciu losowań. Na 1000 USD prawie nic się nie zmieniło. To też znalazł niezależny recenzent.
 
 ## Cztery eksperymenty
 

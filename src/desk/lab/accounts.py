@@ -4,13 +4,18 @@ Every calendar month starts with a fresh account, because that is the question a
 asks. Sizes and refusals come from the same `desk.risk.assess` that guards the live desk. Between
 entry and exit the account is valued at its closed result, so the floating loss of an open position
 is not seen here.
+
+Several markets often give a signal in the same minute, and the limits let in only one of them. On the
+desk gold comes first and the scanner sorts the rest. Nobody has recorded how it would have sorted them
+in past years, so they come by lot here, and every number is an average over `ORDERS` such draws.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from statistics import fmean
 from typing import Any
 
 import numpy as np
@@ -19,7 +24,10 @@ import polars as pl
 from desk.domain import Side, SymbolSpec
 from desk.lab.report import AccountCase
 from desk.markets import MARKETS, Group, bet
+from desk.quant.bars import Ints
 from desk.risk import Exposure, RiskLimits, RiskState, assess
+
+ORDERS = 10
 
 
 @dataclass(frozen=True)
@@ -112,6 +120,29 @@ def spec_for(symbol: str, price: float, gold: str, *, yen: float | None = None) 
         execution_mode=2,
         currency_profit="USD",
     )
+
+
+def outlook(
+    days: Ints, trades: pl.DataFrame, case: Case, yen: Mapping[int, float] | None = None
+) -> AccountCase:
+    """The months of an account over these days. A month without any prices is not a quiet month."""
+    first, last = (date.fromordinal(int(days[i])) for i in (0, -1))
+    covered = {date.fromordinal(int(day)).replace(day=1) for day in days}
+    draws = [
+        summary([m for m in months(order, case, first, last, yen) if m.start in covered], case)
+        for order in orders(trades)
+    ]
+    names = "traded", "month_mean", "month_p05", "month_median", "month_p95", "losing_months", "max_drawdown"
+    average = {name: fmean(getattr(draw, name) for draw in draws) for name in names}
+    return draws[0].model_copy(update=average | {"period": f"{first:%Y-%m} do {last:%Y-%m}"})
+
+
+def orders(trades: pl.DataFrame) -> Iterator[pl.DataFrame]:
+    """The same trades in time order, those of one minute by lot after gold."""
+    gold = [m.name for m in MARKETS.values() if m.group is Group.GOLD]
+    for seed in range(ORDERS):
+        lot = pl.Series("lot", np.random.default_rng(seed).random(trades.height))
+        yield trades.with_columns(lot).sort("entry_time", ~pl.col("symbol").is_in(gold), "lot").drop("lot")
 
 
 def months(
