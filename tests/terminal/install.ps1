@@ -10,18 +10,12 @@ $signature = Get-AuthenticodeSignature -LiteralPath $setup
 Write-Host "$($signature.Status): $($signature.SignerCertificate.Subject)"
 if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'MetaQuotes') { throw 'not signed by MetaQuotes' }
 
-Start-Process -FilePath $setup -ArgumentList '/auto'
-$terminal = Join-Path $env:ProgramFiles 'MetaTrader 5\terminal64.exe'
+# with /auto it installs without questions and does not start the terminal
 $clock = [Diagnostics.Stopwatch]::StartNew()
-while (-not (Get-Process -Name terminal64 -ErrorAction SilentlyContinue)) {
-    if ($clock.Elapsed.TotalMinutes -gt 6) {
-        Get-Process | Sort-Object ProcessName | Format-Table Id, ProcessName, MainWindowTitle | Out-String | Write-Host
-        if (-not (Test-Path -LiteralPath $terminal)) { throw 'no terminal after six minutes' }
-        Start-Process -FilePath $terminal
-        break
-    }
-    Start-Sleep -Seconds 2
-}
-Write-Host "terminal after $([int] $clock.Elapsed.TotalSeconds) s, version $((Get-Item -LiteralPath $terminal).VersionInfo.FileVersion)"
-Start-Sleep -Seconds 30  # it finds servers and may open an account by itself
-Get-Process | Where-Object { $_.MainWindowTitle } | Format-Table Id, ProcessName, MainWindowTitle | Out-String | Write-Host
+$installer = Start-Process -FilePath $setup -ArgumentList '/auto' -PassThru
+if (-not $installer.WaitForExit(6 * 60 * 1000)) { throw 'the installer has not ended in six minutes' }
+$terminal = Join-Path $env:ProgramFiles 'MetaTrader 5\terminal64.exe'
+while (-not (Test-Path -LiteralPath $terminal) -and $clock.Elapsed.TotalMinutes -lt 6) { Start-Sleep -Seconds 2 }
+Start-Sleep -Seconds 5
+Write-Host "installed after $([int] $clock.Elapsed.TotalSeconds) s, version $((Get-Item -LiteralPath $terminal).VersionInfo.FileVersion)"
+Get-Process | Where-Object { $_.ProcessName -match 'mt5|terminal64|metaeditor' } | Format-Table Id, ProcessName, MainWindowTitle | Out-String | Write-Host

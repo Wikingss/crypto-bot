@@ -26,5 +26,9 @@ jobs:
       - run: uv sync --locked --no-dev
       - run: tests/terminal/install.ps1
       - run: uv run --no-sync python tests/terminal/look.py
+      # what the owner sees when nobody has logged in yet
+      - run: uv run --no-sync python -m desk --state "$env:RUNNER_TEMP/state" doctor
+        if: always()
+        continue-on-error: true
       - run: tests/terminal/picture.ps1
         if: always()
