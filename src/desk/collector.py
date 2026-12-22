@@ -30,12 +30,10 @@ from desk.broker.choose import choose
 from desk.broker.mt5 import Mt5Broker
 from desk.clock import Clock, is_market_open
 from desk.context import Context
-from desk.data.barstore import BarStore
+from desk.data.barstore import BROKER, BarStore
 from desk.data.schema import BAR_SCHEMA
 from desk.store.db import Database, dumps, iso, log, parse
 
-#: Where the broker's bars lie in the store. Only this process writes there.
-FEED = "broker"
 #: Seconds between two looks. Nearly all of them find that nothing is due yet.
 PAUSE = 5.0
 
@@ -229,9 +227,9 @@ class Collector:
 
     def _look_at_files(self, market: str, end: datetime) -> _Past:
         """Find out where to go on. Damaged files are put aside, not deleted."""
-        folder, since = self._store.root / FEED / market, end - FIRST
+        folder, since = self._store.root / BROKER / market, end - FIRST
         known: list[datetime] = []
-        for month in self._store.months(FEED, market):
+        for month in self._store.months(BROKER, market):
             file = folder / f"{month}.parquet"
             if (times := _times(file)) is None:
                 file.replace(file.with_suffix(".damaged"))
@@ -253,7 +251,7 @@ class Collector:
         if stop - start > SILENCE:
             self._beat("busy", f"pobieranie historii {market}")
         bars = self._market.minutes(symbol, start, stop)
-        new = bars.join(self._store.load(FEED, market, start, stop), on=list(BAR_SCHEMA), how="anti")
+        new = bars.join(self._store.load(BROKER, market, start, stop), on=list(BAR_SCHEMA), how="anti")
         # newest file first: what a kill cuts off lies before the first stored bar, and is asked for again
         self._write(market, new.sort("t", descending=True))
         return bars
@@ -261,10 +259,10 @@ class Collector:
     def _write(self, market: str, bars: pl.DataFrame) -> None:
         for _ in range(5):
             with suppress(OSError):  # Windows replaces no file that somebody is reading just now
-                self._store.write(FEED, market, bars)
+                self._store.write(BROKER, market, bars)
                 return
             self._clock.sleep(0.2)
-        self._store.write(FEED, market, bars)
+        self._store.write(BROKER, market, bars)
 
     # -- contract terms ----------------------------------------------------------------------
 
@@ -318,7 +316,7 @@ class Collector:
         with suppress(*_FAILURES):
             quote = self._market.quote(symbol)
         try:
-            minutes = self._store.load(FEED, market, now - scanner.HISTORY, now)
+            minutes = self._store.load(BROKER, market, now - scanner.HISTORY, now)
         except _FAILURES:
             self._pasts.pop(market, None)  # the next look puts a damaged file aside
         return scanner.Candidate(market, symbol, spec, quote, minutes, budget)

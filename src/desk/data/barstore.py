@@ -12,6 +12,9 @@ import polars as pl
 
 from desk.data.schema import BAR_SCHEMA
 
+#: The feed of the broker's own bars. Only the collector writes there; the others come from the lab's import.
+BROKER = "broker"
+
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._#-]{0,63}")
 
 
