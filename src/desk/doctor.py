@@ -1,0 +1,488 @@
+"""Everything that has to hold before the desk may trade, asked in a fixed order and answered in Polish.
+
+A detail that begins with "uwaga" belongs to a check that has passed and still deserves a look: the
+desk is safe like this, but it will do less than its owner may expect.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import socket
+import sqlite3
+import struct
+import sys
+from collections import Counter
+from collections.abc import Callable
+from datetime import date, timedelta
+from functools import cached_property
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+
+import polars as pl
+
+from desk import scanner, switches
+from desk.broker.base import Broker, BrokerError
+from desk.broker.choose import Choice, choose
+from desk.broker.mt5 import SYMBOL_TRADE_MODE_FULL, masked
+from desk.clock import Clock, is_session, trading_day
+from desk.context import Context
+from desk.domain import Check, Mode, Side, Terminal
+from desk.lab.report import load
+from desk.markets import MARKETS
+from desk.quant.bars import Bars, resample
+from desk.quant.daily import average_range
+from desk.quant.strategies.common import RANGE_DAYS
+from desk.quant.strategy import code_fingerprint
+from desk.releases import missing, official
+from desk.store.db import JournalBroken
+
+NAMES = (
+    "python",
+    "config",
+    "disk",
+    "database",
+    "strategies",
+    "calendar",
+    "clock",
+    "terminal",
+    "build",
+    "account",
+    "login",
+    "server_time",
+    "symbols",
+    "sizing",
+    "history",
+    "foreign_positions",
+    "mcp_ports",
+    "session",
+    "ai",
+    "alerts",
+)
+GOLD = "XAUUSD"
+#: Of December 2026. With builds around 6230 several users could not connect from Python (-10005).
+OLDEST_BUILD = 6380
+HISTORY = timedelta(days=200)
+
+_FREE_BYTES = 5e9
+_CLOCK_SECONDS = 2.0
+_TOLERANCE = 0.05
+#: Sessions that may be missing in the history: a broker can stay closed on a local holiday.
+_HOLES = 3
+#: Local servers through which any program, also a language model, could place orders past the desk.
+_MCP_PORTS = {
+    22345: "w MetaEditorze (Narzedzia > Opcje > MCP)",
+    22346: "w terminalu (Narzedzia > Opcje > MCP, Enable internal server)",
+}
+_TIME_SERVERS = (("time.cloudflare.com", 123), ("time.google.com", 123), ("time.windows.com", 123))
+_SECONDS_1900_TO_1970 = 2_208_988_800
+
+
+class Probe:
+    """The questions to the computer itself, apart so that tests can answer them."""
+
+    def python(self) -> tuple[int, int, int]:
+        return sys.version_info[:3]
+
+    def package(self, name: str) -> str:
+        """Installed version; raises `PackageNotFoundError`."""
+        return version(name)
+
+    def free_bytes(self, path: Path) -> float:
+        """Free space on the disk of a path that need not exist yet."""
+        return shutil.disk_usage(next((p for p in (path, *path.parents) if p.exists()), path)).free
+
+    def clock_error(self, clock: Clock) -> float:
+        """Seconds by which our clock runs ahead of the first time server that answers."""
+        problems = []
+        for address in _TIME_SERVERS:
+            try:
+                return _ahead_of(address, clock)
+            except OSError as exc:
+                problems.append(f"{address[0]}: {exc}")
+        raise OSError(
+            "zaden serwer czasu nie odpowiedzial, sprawdz internet i czy zapora przepuszcza UDP 123"
+            f" ({'; '.join(problems)})"
+        )
+
+    def port_open(self, port: int) -> bool:
+        """Does a program on this computer listen there?"""
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1):
+                return True
+        except OSError:
+            return False
+
+    def interactive(self) -> bool | None:
+        """Do we run on somebody's desktop, without which the terminal does not work? Windows only."""
+        if sys.platform != "win32":
+            return None
+        import ctypes
+
+        session = ctypes.c_ulong()
+        if not ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session)):
+            raise ctypes.WinError()
+        return session.value != 0  # session 0 belongs to services
+
+
+_THIS_COMPUTER = Probe()
+
+
+def examine(
+    ctx: Context, broker: Broker | None, *, for_demo: bool, probe: Probe = _THIS_COMPUTER
+) -> list[Check]:
+    """Every check of `NAMES`, whatever happens. Connects the broker itself and leaves it connected.
+
+    With `for_demo` the answers decide whether orders may be sent, so what is only a remark for the
+    simulated account becomes a refusal. It can take minutes: the terminal may have to start first and to
+    download half a year of bars.
+    """
+    exam = _Exam(ctx, broker, for_demo, probe)
+    return [_answer(name, getattr(exam, name)) for name in NAMES]
+
+
+class _Problem(Exception):
+    """The answer is no, for this reason."""
+
+
+def _answer(name: str, question: Callable[[], str]) -> Check:
+    passed = False
+    try:
+        text, passed = question(), True
+    except (_Problem, BrokerError, JournalBroken) as exc:
+        text = str(exc)
+    except Exception as exc:  # noqa: BLE001 - what cannot be checked has not passed
+        text = f"nie udalo sie sprawdzic: {type(exc).__name__}: {exc}"
+    return Check(name, passed, " ".join(text.split()))
+
+
+class _Exam:
+    """One method for every name. They run in order: `terminal` connects for those after it."""
+
+    def __init__(self, ctx: Context, broker: Broker | None, for_demo: bool, probe: Probe) -> None:
+        self._ctx, self._broker, self._for_demo, self._probe = ctx, broker, for_demo, probe
+        self._state: Terminal | None = None
+        self._clockless = ""
+        """Why the connected broker cannot tell any time."""
+
+    # -- the computer and the program --------------------------------------------------------
+
+    def python(self) -> str:
+        running = self._probe.python()
+        name = f"Python {'.'.join(map(str, running))}"
+        if not (3, 12) <= running[:2] <= (3, 14):
+            raise _Problem(f"{name}, a potrzebny jest 3.12, 3.13 albo 3.14")
+        try:
+            return f"{name}, MetaTrader5 {self._probe.package('MetaTrader5')}"
+        except PackageNotFoundError as exc:
+            raise _Problem(f"{name}, ale brak pakietu MetaTrader5 (istnieje tylko dla Windows)") from exc
+
+    def config(self) -> str:
+        settings = self._ctx.settings
+        if strange := [name for name in settings.symbols if name not in MARKETS]:
+            raise _Problem(f"[symbols]: nieznany rynek {', '.join(strange)}, mozliwe: {', '.join(MARKETS)}")
+        risk = settings.risk
+        return (
+            f"ryzyko {risk.per_trade:.2%} na transakcje, najwyzej {risk.daily_loss:.1%} straty dziennie"
+            f" i {risk.drawdown:.0%} od szczytu"
+        )
+
+    def disk(self) -> str:
+        free = min(self._probe.free_bytes(p) for p in (self._ctx.settings.data_dir, self._ctx.state_dir))
+        if free < _FREE_BYTES:
+            raise _Problem(f"wolne tylko {free / 1e9:.1f} GB, potrzeba {_FREE_BYTES / 1e9:.0f} GB")
+        return f"wolne {free / 1e9:.0f} GB"
+
+    def database(self) -> str:
+        try:
+            result = self._ctx.db.query("PRAGMA integrity_check")[0][0]
+        except sqlite3.OperationalError:  # busy or not readable now, which is no damage
+            raise
+        except sqlite3.DatabaseError as exc:
+            result = str(exc)
+        if result != "ok":
+            raise _Problem(
+                f"baza jest uszkodzona ({result}): zatrzymaj system i przywroc ostatnia kopie z"
+                f" {self._ctx.state_dir / 'backup'}"
+            )
+        return f"baza zdrowa, dziennik nienaruszony, wpisow: {self._ctx.db.verify_journal()}"
+
+    def strategies(self) -> str:
+        path = self._ctx.settings.home / "research" / "results.json"
+        try:
+            report = load(path)
+        except ValueError as exc:
+            raise _Problem(f"{path.name}: raport z badan uszkodzony albo z innej wersji programu") from exc
+        if report is None:
+            return "uwaga: brak raportu z badan, wiec zadna strategia nie moze handlowac"
+        if report.code != code_fingerprint():
+            raise _Problem(
+                f"strategie zmienily sie od badan (zbadany kod {report.code}, obecny {code_fingerprint()}):"
+                " potrzebna jest zbadana wersja programu albo nowe badania"
+            )
+        count = Counter(trial.verdict for trial in report.trials)
+        text = (
+            f"badania z {report.created:%d.%m.%Y}, dopuszczone: {count['APPROVED']},"
+            f" eksperymentalne: {count['EXPERIMENT']}"
+        )
+        if count["APPROVED"] or (count["EXPERIMENT"] and switches.experiments(self._ctx.db)):
+            return text
+        if count["EXPERIMENT"]:
+            return f"uwaga: {text}; na koncie demo zagraja dopiero po poleceniu: desk experiments on"
+        return f"uwaga: {text}; system bedzie tylko obserwowal rynek"
+
+    def calendar(self) -> str:
+        if lacking := missing(official(), self._ctx.clock.now()):
+            raise _Problem(f"brak terminow: {', '.join(lacking)}; zaktualizuj program")
+        return f"terminy publikacji znane do {official()[-1].time:%Y-%m-%d}"
+
+    def clock(self) -> str:
+        error = self._probe.clock_error(self._ctx.clock)
+        if abs(error) > _CLOCK_SECONDS:
+            raise _Problem(
+                f"zegar komputera {'spieszy sie' if error > 0 else 'spoznia sie'} o {abs(error):.1f} s:"
+                " wlacz synchronizacje czasu w ustawieniach Windows"
+            )
+        return f"zegar komputera dokladny do {abs(error):.2f} s"
+
+    # -- the terminal and the account --------------------------------------------------------
+
+    def terminal(self) -> str:
+        if self._broker is None:
+            raise _Problem("program dziala bez polaczenia z MetaTraderem")
+        try:
+            self._broker.connect()
+        except BrokerError as exc:
+            self._clockless = str(exc)
+        self._state = self._broker.terminal()  # tells the reason itself when nothing is connected
+        if not self._state.connected:
+            raise _Problem("terminal nie ma polaczenia z serwerem brokera")
+        if not self._state.trade_allowed:
+            raise _Problem(
+                "handel automatyczny jest wylaczony: wlacz przycisk Algo Trading, a w Opcje > Expert"
+                " Advisors zezwol na handel z Pythona"
+            )
+        return f"polaczony z brokerem, handel automatyczny wlaczony, ping {self._state.ping_ms:.0f} ms"
+
+    @property
+    def _market(self) -> Broker:
+        """The connected broker. The reason why there is none has already been told by `terminal`."""
+        if self._broker is None or self._state is None:
+            raise _Problem("nie sprawdzono: brak polaczenia z terminalem")
+        return self._broker
+
+    @property
+    def _timed(self) -> Broker:
+        """The same for prices, bars and positions, which nobody can read without the server's clock."""
+        broker = self._market
+        if self._clockless:
+            raise _Problem("nie sprawdzono: nieznany czas serwera brokera")
+        return broker
+
+    def build(self) -> str:
+        build = self._market.terminal().build
+        if build < OLDEST_BUILD:
+            raise _Problem(
+                f"terminal {build} jest za stary, potrzebny co najmniej {OLDEST_BUILD}: zaloguj sie w nim"
+                " do brokera, sam pobierze aktualizacje"
+            )
+        return f"terminal {build}"
+
+    def account(self) -> str:
+        found = self._market.account()
+        shown = masked(found.login, found.server)
+        if not found.is_demo:
+            raise _Problem(f"rachunek {shown} nie jest kontem demo, a system pracuje tylko na demo")
+        if not found.trade_allowed:
+            raise _Problem(f"na rachunku {shown} programy nie moga handlowac (haslo inwestora?)")
+        kind = "hedging" if found.hedging else "netting"
+        return f"konto demo {shown}, saldo {found.balance:.2f} {found.currency}, {kind}"
+
+    def login(self) -> str:
+        chosen, where = self._ctx.settings.broker, "w config/desk.toml, sekcja [broker]"
+        if chosen.login and not chosen.server:
+            raise _Problem(f"podano numer konta bez nazwy serwera: uzupelnij server {where}")
+        if not chosen.login:
+            todo = f"wpisz numer (login) i serwer (server) konta demo {where}"
+            if self._for_demo:
+                raise _Problem(todo)
+            return f"uwaga: przed wlaczeniem trybu demo {todo}"
+        found = self._market.account()
+        if (found.login, found.server) != (chosen.login, chosen.server):
+            raise _Problem(
+                f"w terminalu jest rachunek {masked(found.login, found.server)},"
+                f" a wybrany to {masked(chosen.login, chosen.server)}"
+            )
+        return f"system pracuje tylko na rachunku {masked(chosen.login, chosen.server)}"
+
+    # -- the market --------------------------------------------------------------------------
+
+    def server_time(self) -> str:
+        zone = getattr(self._market, "zone", None)
+        if self._clockless:
+            raise _Problem(self._clockless)
+        return f"zegar serwera brokera rozpoznany{f': {zone.name}' if zone else ''}"
+
+    @cached_property
+    def _choices(self) -> dict[str, Choice]:
+        return choose(self._timed, self._ctx.settings.symbols)
+
+    @property
+    def _gold(self) -> str:
+        if GOLD not in self._choices:
+            raise _Problem(
+                "broker nie ma zlota pod znana nazwa: wpisz jego nazwe w config/desk.toml,"
+                f" sekcja [symbols], jako {GOLD}"
+            )
+        return self._choices[GOLD].symbol
+
+    @cached_property
+    def _gold_bars(self) -> tuple[Bars, str]:
+        """Hourly gold bars as far back as the terminal answers, and why it did not go further.
+
+        Asked backwards in steps, because a terminal can answer a period before its first bar with an
+        error, and then the shorter history it does have would stay unknown.
+        """
+        now, parts, reason = self._ctx.clock.now(), list[pl.DataFrame](), ""
+        end = now
+        while end > now - HISTORY:
+            try:
+                part = self._market.minutes(self._gold, end - timedelta(days=28), end)
+            except BrokerError as exc:
+                reason = str(exc)
+                break
+            if part.is_empty():
+                break
+            parts.append(part)
+            end -= timedelta(days=28)
+        if not parts:
+            raise _Problem(reason or f"{self._gold}: brak swiec minutowych")
+        return resample(pl.concat(reversed(parts)), GOLD, 60), reason
+
+    def symbols(self) -> str:
+        spec = self._market.spec(self._gold)
+        if spec.trade_mode != SYMBOL_TRADE_MODE_FULL:
+            raise _Problem(f"{spec.name}: broker nie pozwala teraz otwierac pozycji")
+        stop = scanner.STOP * float(average_range(self._gold_bars[0], RANGE_DAYS)[-1])
+        if not stop > 0:
+            raise _Problem(f"{spec.name}: za krotka historia, by ocenic typowy stop")
+        account, settings = self._market.account(), self._ctx.settings
+        on_demo = self._for_demo or switches.mode(self._ctx.db) is Mode.DEMO
+        limit = settings.risk.per_trade * (account.balance if on_demo else settings.paper.balance)
+        risk = spec.min_risk(stop)
+        text = (
+            f"zloto to {spec.name}, najmniejsza pozycja {spec.volume_min:g} lota"
+            f" ({spec.volume_min * spec.contract_size:g} oz) przy typowym stopie {stop:.2f} ryzykuje"
+            f" {risk:.2f} {account.currency}, a limit to {limit:.2f} {account.currency}"
+        )
+        if risk <= limit:
+            return text
+        return (
+            f"uwaga: {text}; zlecenia ponad limit beda odrzucane, pomoze mniejszy kontrakt"
+            " albo wieksze saldo konta demo"
+        )
+
+    def sizing(self) -> str:
+        wrong = []
+        for symbol in (choice.symbol for choice in self._choices.values()):
+            spec, price = self._market.spec(symbol), self._market.quote(symbol).mid
+            distance = max(1, round(price * 0.01 / spec.tick_size)) * spec.tick_size
+            ours = spec.loss_per_lot(distance)
+            for side in Side:
+                theirs = self._market.loss(symbol, side, 1.0, price, price - side * distance)
+                if abs(ours - theirs) > _TOLERANCE * theirs:
+                    wrong.append(f"{symbol}: {ours:.2f} zamiast {theirs:.2f}")
+                    break
+        if wrong:
+            raise _Problem(f"strata na lot inna niz w kalkulatorze brokera: {'; '.join(wrong)}")
+        names = ", ".join(choice.symbol for choice in self._choices.values())
+        return f"kwoty zgodne z kalkulatorem brokera: {names}"
+
+    def history(self) -> str:
+        bars, reason = self._gold_bars
+        known, today = set(bars.day.tolist()), trading_day(self._ctx.clock.now()).toordinal()
+        length = today - min(known)
+        if length < HISTORY.days:
+            raise _Problem(
+                f"terminal ma tylko {length} dni swiec minutowych zlota, potrzeba {HISTORY.days}: ustaw"
+                " Opcje > Wykresy > Max. bars in chart na Unlimited i uruchom terminal ponownie"
+                f"{f' ({reason})' if reason else ''}"
+            )
+        holes = [d for d in range(min(known), today) if d not in known and is_session(date.fromordinal(d))]
+        if len(holes) > _HOLES:
+            raise _Problem(
+                f"w swiecach minutowych zlota brakuje {len(holes)} sesji, pierwsza to"
+                f" {date.fromordinal(holes[0])}: otworz w terminalu wykres M1 zlota i sprobuj za kilka minut"
+            )
+        return f"co najmniej {length} dni swiec minutowych zlota"
+
+    def foreign_positions(self) -> str:
+        rows = self._ctx.db.query(
+            "SELECT id, position_ticket FROM intents"
+            " WHERE mode = 'DEMO' AND state IN ('SENT', 'UNKNOWN', 'OPEN', 'CLOSING')"
+        )
+        names, tickets = {r["id"] for r in rows}, {r["position_ticket"] for r in rows}
+        foreign = [
+            f"{p.symbol} {p.volume:g}"
+            for p in self._timed.positions()
+            if p.comment not in names and p.identifier not in tickets
+        ]
+        if not foreign:
+            return "brak obcych pozycji na rachunku"
+        text = f"na rachunku sa pozycje spoza systemu: {', '.join(foreign)}"
+        if self._for_demo:
+            raise _Problem(f"{text}; zamknij je albo wybierz osobne konto demo")
+        return f"uwaga: {text}"
+
+    # -- around the desk ---------------------------------------------------------------------
+
+    def mcp_ports(self) -> str:
+        if busy := [port for port in _MCP_PORTS if self._probe.port_open(port)]:
+            places = "; ".join(f"port {port}, wylacz {_MCP_PORTS[port]}" for port in busy)
+            raise _Problem(f"dziala serwer AI MetaTradera, ktory moze skladac zlecenia: {places}")
+        return "serwery AI MetaTradera wylaczone"
+
+    def session(self) -> str:
+        interactive = self._probe.interactive()
+        if interactive is False:
+            raise _Problem(
+                "program dziala bez pulpitu uzytkownika (jako usluga), a terminal go wymaga:"
+                " zaloguj sie i uruchom go zadaniem Desk"
+            )
+        return "pulpit uzytkownika" if interactive else "nie dotyczy, to nie jest Windows"
+
+    def ai(self) -> str:
+        settings = self._ctx.settings.ai
+        if not settings.enabled:
+            return "agenci AI wylaczeni w ustawieniach"
+        if not self._ctx.secrets.anthropic_api_key:
+            raise _Problem("brak ANTHROPIC_API_KEY w pliku .env: wpisz klucz albo ustaw [ai] enabled = false")
+        return f"klucz ustawiony, limit {settings.daily_usd:.2f} USD dziennie"
+
+    def alerts(self) -> str:
+        lacking = []
+        if not self._ctx.secrets.alert_url:
+            lacking.append("brak DESK_ALERT_URL, wiec alarmy widac tylko w panelu")
+        if not self._ctx.secrets.ping_url:
+            lacking.append("brak DESK_PING_URL, wiec nikt nie zauwazy awarii calego komputera")
+        return f"uwaga: {'; '.join(lacking)}" if lacking else "adresy powiadomien ustawione"
+
+
+def _ahead_of(address: tuple[str, int], clock: Clock) -> float:
+    """Ask one time server (SNTP, RFC 4330). An answer that is not one to our question is an `OSError`."""
+    mark = os.urandom(8)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as line:
+        line.settimeout(3)
+        line.connect(address)
+        sent = clock.now().timestamp()
+        line.send(b"\x23" + bytes(39) + mark)
+        answer = line.recv(1024)
+        received = clock.now().timestamp()
+    if len(answer) < 48 or answer[24:32] != mark or not 0 < answer[1] < 16 or not any(answer[40:48]):
+        raise OSError("nieprzydatna odpowiedz")
+    arrived, left = (
+        seconds + fraction / 2**32 - _SECONDS_1900_TO_1970
+        for seconds, fraction in struct.iter_unpack("!II", answer[32:48])
+    )
+    ahead: float = ((sent - arrived) + (received - left)) / 2
+    return ahead
