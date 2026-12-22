@@ -987,7 +987,9 @@ def replay(ctx: Context, recording: Recording, *, speed: float) -> None:
     ctx.db.log("trader", "system", {"message": recordings.describe(recording)}, now=begin)
     clock = ReplayClock(begin + timedelta(seconds=1), speed)
     market = ReplayMarket(ctx.store, clock, recording.markets, last, recording.feed)
-    desk = Trader(replace(ctx, clock=clock), market)
+    # every recording has the names of the lab, also when the owner had to write down one of the broker's
+    settings = ctx.settings.model_copy(update={"symbols": {}})
+    desk = Trader(replace(ctx, clock=clock, settings=settings), market)
     while (now := clock.now()) < end:
         desk.step()
         pause = 60 if is_market_open(now) else 900

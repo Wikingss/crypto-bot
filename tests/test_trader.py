@@ -2579,7 +2579,7 @@ def test_a_replay_can_be_told_from_real_trading_and_leaves_nothing_open(recorded
 
 
 def test_the_server_can_replay_the_prices_of_its_own_broker(recorded, monkeypatch):
-    """It has no files of the lab, or old ones."""
+    """It has no files of the lab, or old ones, and its owner may have had to spell a name of the broker."""
     wish = trial(Wish(hold="17:00"))
     monkeypatch.setattr(registry, "trials", lambda: (wish,))
     published({wish: "EXPERIMENT"}, recorded.settings.home)
@@ -2587,7 +2587,8 @@ def test_the_server_can_replay_the_prices_of_its_own_broker(recorded, monkeypatc
     prices = store.load("histdata", "XAUUSD")
     store.write(BROKER, "XAUUSD", prices.with_columns(pl.col("^[ab][ohlc]$") + 1000))
     (store.root / "histdata" / "XAUUSD" / "2026-10.parquet").unlink()
-    recording = play(recorded, date(2026, 10, 12), 1)
+    own = recorded.settings.model_copy(update={"symbols": {"XAUUSD": "Kruszec"}})
+    recording = play(replace(recorded, settings=own), date(2026, 10, 12), 1)
     assert recording.feed == BROKER
     fills = [r["fill_price"] for r in recorded.db.query("SELECT fill_price FROM intents")]
     assert fills
