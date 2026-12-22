@@ -960,6 +960,8 @@ def order(**changes) -> OrderRequest:
         "tp": 3620.0,
         "max_deviation_points": 30,
         "magic": 26_122_200,
+        "price": 3600.18,
+        "expires": NOW + timedelta(days=30),
     }
     return OrderRequest(**fields | changes)
 
@@ -1196,6 +1198,10 @@ def test_the_package_gets_only_plain_numbers_and_known_keys(api, monkeypatch):
         {"magic": -1},
         {"close_ticket": 0},
         {"close_ticket": -5},
+        {"price": 0.0},  # nobody could say whether the volume still fits
+        {"price": float("nan")},
+        {"price": float("inf")},
+        {"expires": None},
     ],
 )
 def test_an_order_that_makes_no_sense_never_leaves_the_program(api, broken):
@@ -1307,6 +1313,152 @@ def test_a_surprise_while_preparing_an_order_is_a_refusal_and_not_a_crash(api, m
         assert result.outcome is Outcome.REJECTED
         assert "TypeError" in result.message
     assert api.sent == []
+
+
+# -- between the decision and the order ------------------------------------------------------------
+
+
+def entry(side: Side, **changes) -> OrderRequest:
+    """An order whose volume was worked out for the first quote: 3600.00 / 3600.18."""
+    price = 3600.18 if side is Side.LONG else 3600.0
+    return order(side=side, price=price, sl=price - 10 * side, tp=0.0, **changes)
+
+
+def late(api: FakeMt5, monkeypatch, function: str, seconds: float, meanwhile=lambda: None) -> list[str]:
+    """One answer takes this long, and it is the one from before. Returns the names of all calls."""
+    calls, whole = [], getattr(api, function)
+
+    def answer(*args):
+        found = whole(*args)
+        calls.append(function)
+        if len(calls) == 1:
+            api.clock.advance(seconds=seconds)
+            meanwhile()
+        return found
+
+    monkeypatch.setattr(api, function, answer)
+    return calls
+
+
+@pytest.mark.parametrize("move", [0.31, -0.31, 5.0, -5.0])
+@pytest.mark.parametrize("side", [Side.LONG, Side.SHORT])
+def test_an_entry_stays_here_when_the_price_has_run_away(api, side, move):
+    """Its volume was worked out for another price, and its stop has not moved."""
+    broker = connected(api)
+    api.price("XAUUSD", 3600.0 + move)
+    for ask in (broker.check, broker.send):
+        answer = ask(entry(side))
+        assert (answer.outcome, answer.code) == (Outcome.REJECTED, 0)
+        assert "cena" in answer.message
+    assert api.sent == []
+
+
+@pytest.mark.parametrize(
+    ("side", "bid", "left"),
+    [
+        (Side.LONG, 3600.3, 0),
+        (Side.LONG, 3600.12, 18),
+        (Side.LONG, 3599.7, 30),
+        (Side.SHORT, 3599.7, 0),
+        (Side.SHORT, 3599.88, 18),
+        (Side.SHORT, 3600.3, 30),
+    ],
+)
+def test_what_the_price_has_already_lost_is_not_accepted_a_second_time(api, side, bid, left):
+    """The broker counts the deviation from the price in the order, the risk from the one before."""
+    broker = connected(api)
+    api.price("XAUUSD", bid)
+    assert broker.send(entry(side)).outcome is Outcome.FILLED
+    assert api.sent[0]["deviation"] == left
+
+
+def test_an_entry_leaves_in_time_or_not_at_all(api, clock):
+    broker = connected(api)
+    assert broker.send(entry(Side.LONG, expires=clock.now())).outcome is Outcome.FILLED
+    for ask in (broker.check, broker.send):
+        answer = ask(entry(Side.LONG, expires=clock.now() - timedelta(milliseconds=1)))
+        assert (answer.outcome, answer.code) == (Outcome.REJECTED, 0)
+        assert "czas" in answer.message
+    assert len(api.sent) == 1
+
+
+@pytest.mark.parametrize("function", ["symbol_info", "symbol_info_tick", "account_info"])
+def test_the_clock_is_looked_at_after_the_last_question(api, clock, monkeypatch, function):
+    broker = connected(api)
+    late(api, monkeypatch, function, 75)
+    answer = broker.send(entry(Side.LONG, expires=clock.now() + timedelta(seconds=60)))
+    assert (answer.outcome, answer.code, api.sent) == (Outcome.REJECTED, 0, [])
+
+
+@pytest.mark.parametrize("function", ["symbol_info", "symbol_info_tick", "account_info"])
+def test_a_price_that_has_grown_old_over_the_questions_is_asked_again(api, monkeypatch, function):
+    broker = connected(api)
+    calls = late(api, monkeypatch, function, 10, lambda: api.price("XAUUSD", 3600.1))
+    assert broker.send(entry(Side.LONG)).outcome is Outcome.FILLED
+    assert len(calls) > 1
+    [sent] = api.sent
+    assert (sent["price"], sent["deviation"]) == (3600.28, 20)
+
+
+@pytest.mark.parametrize("function", ["symbol_info_tick", "account_info"])
+def test_a_price_that_ran_away_during_the_questions_is_noticed(api, monkeypatch, function):
+    broker = connected(api)
+    late(api, monkeypatch, function, 10, lambda: api.price("XAUUSD", 3605.0))
+    answer = broker.send(entry(Side.LONG))
+    assert (answer.outcome, api.sent) == (Outcome.REJECTED, [])
+    assert "cena" in answer.message
+
+
+def test_a_terminal_that_is_always_slow_gets_no_entry(api, clock, monkeypatch):
+    broker, tick = connected(api), api.symbol_info_tick
+    monkeypatch.setattr(api, "symbol_info_tick", lambda *args: (clock.advance(seconds=5), tick(*args))[1])
+    answer = broker.send(entry(Side.LONG))
+    assert (answer.outcome, api.sent) == (Outcome.REJECTED, [])
+    assert "wolno" in answer.message
+
+
+@pytest.mark.parametrize("function", ["symbol_info", "symbol_info_tick", "account_info"])
+def test_silence_before_an_entry_leaves_does_not_cost_the_entry(api, monkeypatch, function):
+    """Nothing has left yet, so the question can be asked again without any danger."""
+    broker, whole, silent = connected(api), getattr(api, function), [2]
+
+    def answer(*args):
+        if silent[0]:
+            silent[0] -= 1
+            return api._fail(-10005)
+        return whole(*args)
+
+    monkeypatch.setattr(api, function, answer)
+    assert broker.send(entry(Side.LONG)).outcome is Outcome.FILLED
+    assert len(api.sent) == 1
+
+
+@pytest.mark.parametrize(("seconds", "asked"), [(0, 5), (25, 3)])
+def test_silence_is_not_listened_to_for_ever(api, clock, monkeypatch, seconds, asked):
+    """Each question can take long, and meanwhile nobody looks after the other positions."""
+    broker, questions = connected(api), []
+
+    def answer(*args):
+        questions.append(args)
+        clock.advance(seconds=seconds)
+        return api._fail(-10005)
+
+    monkeypatch.setattr(api, "symbol_info_tick", answer)
+    result = broker.send(entry(Side.LONG, expires=clock.now() + timedelta(seconds=60)))
+    assert (result.outcome, result.code, api.sent) == (Outcome.REJECTED, -10005, [])
+    assert len(questions) == asked
+
+
+@pytest.mark.parametrize("hedging", [True, False])
+def test_a_position_is_closed_at_any_price_and_at_any_time(clock, monkeypatch, hedging):
+    api = FakeMt5(clock, hedging=hedging)
+    broker = connected(api)
+    broker.send(order(sl=3000.0, tp=0.0))
+    [position] = broker.positions()
+    late(api, monkeypatch, "account_info", 600, lambda: api.price("XAUUSD", 3300.0))
+    assert broker.send(closing(position, price=0.0, expires=None)).outcome is Outcome.FILLED
+    assert api.sent[-1]["deviation"] == 30
+    assert broker.positions() == []
 
 
 DONE = {10009: Outcome.FILLED, 10010: Outcome.PARTIAL}

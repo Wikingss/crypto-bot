@@ -165,6 +165,8 @@ _CHUNK = timedelta(days=28)
 _DOWNLOAD_TRIES, _DOWNLOAD_PATIENCE, _DOWNLOAD_PAUSE = 30, 4, 2.0
 _LISTEN_SECONDS = 10
 _FIRST_QUOTE_SECONDS = 5
+#: How often an entry is prepared, the seconds in between, and how long its answers may take.
+_TRIES, _TRY_PAUSE, _QUICK = 5, 0.5, timedelta(seconds=3)
 #: The list of positions can lag behind a confirmed order. After this time it is believed again.
 _LIST_DELAY = timedelta(minutes=1)
 #: Largest disagreement at which the broker's own tick value is still believed.
@@ -414,7 +416,7 @@ class Mt5Broker:
         _validate(request)
         try:
             target = self._target(request)
-            order = self._order(request)
+            order = self._ready(request)
         except Exception as exc:  # noqa: BLE001 - whatever it is, nothing has left yet
             return _not_sent(exc)
         try:
@@ -451,31 +453,60 @@ class Mt5Broker:
             raise _refused(10038)
         return listed
 
+    def _ready(self, request: OrderRequest) -> dict[str, Any]:
+        """The order as it can leave this very moment.
+
+        Nothing has left yet, so an entry is simply prepared again when a question got no answer, and also
+        when the answers took long, because its price is an old one by then. Whoever closes a position
+        repeats the order anyway.
+        """
+        if request.close_ticket is not None:
+            return self._order(request)
+        problem = BrokerError("nie wyslano, bo terminal odpowiada za wolno i cena w zleceniu bylaby stara")
+        for _ in range(_TRIES):
+            begun = self._clock.now()
+            try:
+                order = self._order(request)
+            except BrokerError as exc:
+                if exc.code >= 0 or (request.expires and self._clock.now() > request.expires):
+                    raise
+                problem = exc
+            else:
+                if timedelta() <= self._clock.now() - begun <= _QUICK:
+                    return order
+            self._clock.sleep(_TRY_PAUSE)
+        raise problem
+
     def _order(self, request: OrderRequest) -> dict[str, Any]:
         """The request in the package's words, for the demo account and nothing else.
 
         The account is looked at last, so that it cannot change while a new symbol waits for its first
-        quote.
+        quote, and the clock after it.
         """
-        tick = self._tick(request.symbol)
-        order = {
+        tick, info = self._tick(request.symbol), self._info(request.symbol)
+        price = tick.ask if request.side is Side.LONG else tick.bid
+        order: dict[str, Any] = {
             "action": TRADE_ACTION_DEAL,
             "symbol": request.symbol,
             "type": _ORDER_TYPES[request.side],
             "volume": float(request.volume),
-            "price": float(tick.ask if request.side is Side.LONG else tick.bid),
+            "price": float(price),
             "deviation": int(request.max_deviation_points),
             "magic": int(request.magic),
             "comment": request.intent_id,
             "type_time": ORDER_TIME_GTC,
-            "type_filling": _filling(self._info(request.symbol)),
+            "type_filling": _filling(info),
         }
         if request.close_ticket is None:
             order |= {"sl": float(request.sl), "tp": float(request.tp)}
+            # the broker counts from the price in the order, and part of the slippage may be used up by now
+            order["deviation"] -= max(0, request.worse(price, _positive(info, "point", request.symbol)))
         else:  # without the ticket a hedging account would open an opposite position instead
             order["position"] = int(request.close_ticket)
         if not self.account().is_demo:
             raise BrokerError("rachunek nie jest na pewno kontem demo, niczego nie wyslano")
+        if why := request.outdated(price, info.point, self._clock.now()):
+            raise BrokerError(why)
         return order
 
     def _read(self, answer: Any) -> OrderResult:
@@ -753,6 +784,8 @@ def _validate(request: OrderRequest) -> None:
         "stop loss": not closing and not 0 < request.sl < math.inf,
         "take profit": not closing and not 0 <= request.tp < math.inf,
         "odchylenie ceny": request.max_deviation_points < 0,
+        "cena": not closing and not 0 < request.price < math.inf,
+        "termin": not closing and request.expires is None,
         "magic": request.magic < 0,
         "numer pozycji": request.close_ticket is not None and request.close_ticket <= 0,
     }

@@ -701,7 +701,8 @@ def buy(desk: Desk, name: str, magic: int | None = None) -> int:
     broker = desk.broker()
     broker.connect()
     magic = desk.ctx.settings.broker.magic if magic is None else magic
-    result = broker.send(OrderRequest(name, "EURUSD", Side.LONG, 0.01, 1.07, 0.0, 10, magic))
+    wanted = {"price": broker.quote("EURUSD").ask, "expires": desk.ctx.clock.now()}
+    result = broker.send(OrderRequest(name, "EURUSD", Side.LONG, 0.01, 1.07, 0.0, 10, magic, **wanted))
     return result.order
 
 

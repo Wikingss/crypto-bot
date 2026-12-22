@@ -66,7 +66,11 @@ class World:
     def order(
         self, side=Side.LONG, volume=0.25, sl=3990.0, tp=0.0, ticket=None, intent="abc"
     ) -> OrderRequest:
-        return OrderRequest(intent, self.symbol, side, volume, sl, tp, 100, 7, close_ticket=ticket)
+        order = OrderRequest(intent, self.symbol, side, volume, sl, tp, 100, 7, close_ticket=ticket)
+        if ticket is not None:
+            return order
+        price = self.market.quote(self.symbol).entry_price(side)
+        return replace(order, price=price, expires=self.clock.now() + timedelta(minutes=1))
 
 
 class Live(World):
@@ -294,7 +298,8 @@ def test_a_symbol_without_a_price_keeps_its_last_value_and_holds_up_nothing_else
     w = world([FLAT, *[(4004.0, 4004.0, 4004.0, 4004.0)] * 20], kind=Live)
     w.api.add("EURUSD", 1.08, spread=8, digits=5, contract=100_000.0)
     w.broker.send(w.order())
-    w.broker.send(replace(w.order(sl=1.0, intent="other"), symbol="EURUSD", volume=0.01))
+    euro = {"symbol": "EURUSD", "volume": 0.01, "price": 1.08008}
+    w.broker.send(replace(w.order(sl=1.0, intent="other"), **euro))
     w.api.price("XAUUSD", 4004.0)
     w.wait(2)
     before, account = w.broker.positions(), w.broker.account()
@@ -407,6 +412,19 @@ def test_an_impossible_order_is_refused_before_and_while_sending(world, change):
     request = w.order(**change)
     assert w.broker.check(request).outcome is Outcome.REJECTED
     assert w.broker.send(request).outcome is Outcome.REJECTED
+    assert w.broker.positions() == []
+
+
+def test_the_simulation_makes_no_entry_that_would_never_have_left_for_a_broker(world):
+    w = world([FLAT] * 3)
+    good = w.order()
+    late = replace(good, expires=w.clock.now() - timedelta(seconds=1))
+    ran = [replace(good, price=good.price + move) for move in (1.01, -1.01)]
+    for request in (late, *ran):
+        for ask in (w.broker.check, w.broker.send):
+            answer = ask(request)
+            assert (answer.outcome, answer.code) == (Outcome.REJECTED, 0)
+            assert "nie wyslano" in answer.message
     assert w.broker.positions() == []
 
 

@@ -231,6 +231,8 @@ class PaperBroker:
                 return no(INVALID, "zamkniecie musi miec przeciwny kierunek")
             return OrderResult(Outcome.FILLED, 0, "", price=quote.entry_price(side), volume=request.volume)
 
+        if why := request.outdated(quote.entry_price(side), spec.point, self._clock.now()):
+            return no(0, why)
         steps = request.volume / spec.volume_step
         if not spec.volume_min <= request.volume <= spec.volume_max or abs(steps - round(steps)) > 1e-6:
             return no(INVALID_VOLUME, f"niedozwolona wielkosc {request.volume:g}")

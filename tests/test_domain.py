@@ -1,10 +1,11 @@
 """Core value types: sizing arithmetic and refusal of impossible values."""
 
 import dataclasses
+from datetime import UTC, datetime
 
 import pytest
 
-from desk.domain import Mode, Side, SymbolSpec
+from desk.domain import Mode, OrderRequest, Side, SymbolSpec
 
 
 def gold(**changes) -> SymbolSpec:
@@ -73,6 +74,21 @@ def test_a_position_without_a_real_stop_cannot_be_sized(distance):
 def test_only_full_trading_in_both_directions_is_a_market():
     modes = {mode: gold(trade_mode=mode).tradable for mode in range(6)}  # 4 is "full" in MetaTrader
     assert modes == {0: False, 1: False, 2: False, 3: False, 4: True, 5: False}
+
+
+@pytest.mark.parametrize(
+    ("price", "point"), [(3600.18, 0.01), (1.08234, 0.00001), (24310.5, 0.1), (157.0, 1.0)]
+)
+@pytest.mark.parametrize("side", Side)
+@pytest.mark.parametrize("moved", [-30, -1, 0, 1, 29, 30])
+def test_the_move_of_a_price_is_counted_in_whole_points(price, point, side, moved):
+    """Binary fractions must not turn thirty points into a little more than thirty."""
+    now = datetime(2026, 11, 10, 15, tzinfo=UTC)
+    order = OrderRequest("a", "X", side, 1.0, 1.0, 0.0, 30, 7, price=price, expires=now)
+    later = round(price + moved * point, 5)
+    assert order.worse(later, point) == moved * side
+    assert order.outdated(later, point, now) == ""
+    assert order.outdated(round(later + (1 if moved > 0 else -1) * 31 * point, 5), point, now)
 
 
 def test_side_knows_its_direction_and_opposite():

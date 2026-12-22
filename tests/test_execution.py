@@ -177,21 +177,41 @@ def test_an_order_that_has_not_left_in_time_is_dropped(one, busy):
     assert len(one.db.events(kind="books", min_severity="warning")) == 1
 
 
-def test_an_order_does_not_leave_long_after_its_signal(one):
-    """The terminal has thought about the question before the order while the price ran away."""
+def slowly(one, seconds, price=3600.0) -> None:
+    """The terminal thinks about the question before the order while the price goes on."""
     check = one.api.order_check
 
-    def slow(request):
-        one.clock.advance(seconds=61)
-        return check(request)
+    def answer(request):
+        found = check(request)
+        one.clock.advance(seconds=seconds)
+        one.api.price("XAUUSD", price)
+        return found
 
-    one.api.order_check = slow
-    one.open()
+    one.api.order_check = answer
+
+
+@pytest.mark.parametrize(
+    ("seconds", "price", "why"), [(61, 3600.0, "czas"), (40, 3605.0, "cena"), (40, 3596.0, "cena")]
+)
+def test_an_order_does_not_leave_when_its_signal_or_its_price_has_grown_old(one, seconds, price, why):
+    """The volume belongs to the price that the gate has seen: any other would risk another amount."""
+    slowly(one, seconds, price)
+    one.open(deviation=100)
     assert one.api.sent == []
     assert one.intent["state"] == "REJECTED"
-    assert "61 s" in one.intent["message"]
+    assert why in one.intent["message"]
     assert one.desk.doubts == ()
     assert not one.halted
+    [said] = one.db.events(kind="order")
+    assert said.severity == "warning"
+
+
+def test_a_small_move_before_the_order_is_part_of_the_slippage_that_the_gate_has_allowed(one):
+    slowly(one, 40, 3600.4)
+    one.open(deviation=100)
+    [sent] = one.api.sent
+    assert (sent["price"], sent["deviation"]) == (3600.58, 60)
+    assert one.intent["state"] == "OPEN"
 
 
 @pytest.mark.parametrize(("seconds", "asked"), [(0, 6), (25, 3)])
@@ -284,7 +304,13 @@ def test_an_order_that_is_filled_in_two_parts_counts_as_a_whole(one):
 
 
 def test_the_risk_follows_from_the_real_entry_and_the_real_stop(one):
-    one.api.price("XAUUSD", 3601.0)  # the price moved between the decision and the order
+    send = one.api.order_send
+
+    def fill(request):
+        one.api.price("XAUUSD", 3601.0)  # it moved while the order was on its way
+        return send(request)
+
+    one.api.order_send = fill
     one.open()
     assert one.intent["fill_price"] == 3601.18
     assert one.desk.exposures()[0].risk == pytest.approx(11.0)
@@ -738,7 +764,8 @@ def test_the_emergency_exit_needs_no_books(one):
 def test_the_emergency_exit_tries_every_position(one):
     one.open()
     one.api.add("XAGUSD", 40.0, digits=3, contract=5000)
-    order = OrderRequest("b", "XAGUSD", Side.LONG, 0.01, 39.0, 0.0, 100, MAGIC)
+    wanted = {"price": 40.018, "expires": one.clock.now()}
+    order = OrderRequest("b", "XAGUSD", Side.LONG, 0.01, 39.0, 0.0, 100, MAGIC, **wanted)
     assert one.broker.send(order).code == 10009
     one.api.script(retcode=10021)
     left = execution.flatten(one.broker, MAGIC)

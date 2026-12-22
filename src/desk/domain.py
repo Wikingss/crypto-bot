@@ -228,6 +228,28 @@ class OrderRequest:
     max_deviation_points: int
     magic: int
     close_ticket: int | None = None
+    price: float = 0.0
+    """For an entry: the price for which its volume was worked out."""
+    expires: datetime | None = None
+    """For an entry: later it must not leave any more."""
+
+    def worse(self, price: float, point: float) -> int:
+        """By how many points the price is worse than the one the volume was worked out for."""
+        return round((price - self.price) / point) * self.side
+
+    def outdated(self, price: float, point: float, now: datetime) -> str:
+        """Why this must not leave any more, or an empty text. A position goes at any price and any time.
+
+        A price that has moved the other way counts as well: the stop stays where it is, so this would be
+        a trade that no strategy has asked for.
+        """
+        if self.close_ticket is not None:
+            return ""
+        if self.expires is None or now > self.expires:
+            return "nie wyslano, bo minal czas tego sygnalu"
+        if abs(self.worse(price, point)) > self.max_deviation_points:
+            return f"nie wyslano, bo cena uciekla z {self.price:.10g} na {price:.10g}"
+        return ""
 
 
 @dataclass(frozen=True, slots=True)

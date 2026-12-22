@@ -13,7 +13,6 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import partial
 from typing import Any
 
 from desk.broker.base import Broker, BrokerError
@@ -172,12 +171,14 @@ class Executor:
             tp=verdict.tp,
             max_deviation_points=verdict.deviation,
             magic=self._magic,
+            price=verdict.price,
+            expires=signal.bar_close + SIGNAL_AGE,
         )
         self._busy(f"zlecenie {request.symbol}")
-        answer = self._check(signal, request)
+        answer = self._check(request)
         if answer.outcome is Outcome.FILLED:
             self._set(name, state="SENT")
-            answer = self._ask(partial(self._send, signal), request)
+            answer = self._ask(self._broker.send, request)
         said = {"code": answer.code, "message": answer.message, "broker_order": answer.order or None}
         if answer.outcome is Outcome.REJECTED:
             self._set(name, state="REJECTED", **said)
@@ -191,24 +192,16 @@ class Executor:
         if answer.outcome is not Outcome.REJECTED:
             self._look_for(name)
 
-    def _check(self, signal: Signal, request: OrderRequest) -> OrderResult:
+    def _check(self, request: OrderRequest) -> OrderResult:
         """What the broker thinks of an order. Nothing leaves here, so silence is simply asked again."""
         answer = self._ask(self._broker.check, request)
         for _ in range(_LOOKS):
             silent = answer.code < 0  # it was the terminal that did not answer, not the broker who refused
-            if not silent or self._clock.now() - signal.bar_close > SIGNAL_AGE:
+            if not silent or (request.expires and self._clock.now() > request.expires):
                 break
             self._clock.sleep(_LOOK_PAUSE)
             answer = self._ask(self._broker.check, request)
         return answer
-
-    def _send(self, signal: Signal, request: OrderRequest) -> OrderResult:
-        """The question before the order and the notes about it can take minutes, and prices move on."""
-        age = self._clock.now() - signal.bar_close
-        if age > SIGNAL_AGE:
-            text = f"nie wyslano, bo sygnal ma juz {age.total_seconds():.0f} s"
-            return OrderResult(Outcome.REJECTED, 0, text)
-        return self._broker.send(request)
 
     def close(self, holding: Holding, reason: ExitReason) -> None:
         """Close a position. When that does not work at once, `reconcile` keeps trying."""
