@@ -48,9 +48,14 @@ def running(by) -> pl.DataFrame:
 def test_a_session_is_measured_by_the_sessions_before_it(tmp_path):
     store = kept(tmp_path, PRICES)
     store.write(BROKER, "GRXEUR", without(NOON, NOON + 3 * HOUR))
+    store.write(BROKER, "SPXUSD", without(NOON, NOON + 2.5 * HOUR))
     found = shares(store, DAY)
-    assert found == {"XAUUSD": 1.0, "GRXEUR": pytest.approx(20 / 23)}
-    assert found["GRXEUR"] < SHORT  # three hours are a hole
+    assert found == {
+        "XAUUSD": 1.0,
+        "GRXEUR": pytest.approx(20 / 23),
+        "SPXUSD": pytest.approx(20.5 / 23),
+    }
+    assert found["GRXEUR"] < SHORT < found["SPXUSD"]  # three hours are a hole; quiet days lack nearly as much
     assert shares(store, DAY, ["XAUUSD", "EURUSD"]) == {"XAUUSD": 1.0}
 
 

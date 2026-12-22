@@ -213,8 +213,8 @@ class Collector:
         for day in sessions(last - 6 * DAY, last):
             ref, session = f"quotes:{day}", f"notowania z sesji {day:%d.%m.%Y}"
             told = self._db.events(kind="error", ref=ref, limit=1)
-            warning = told[0].payload["message"] if told and told[0].severity == "warning" else ""
-            named = {market for market in MARKETS if market in warning}
+            # nothing once it is over: only a warning names markets
+            named = {market for market in MARKETS if told and market in told[0].payload["message"]}
             shares = quality.shares(self._store, day, readable)
             if text := _faults(shares, quality.spikes(self._store, day, readable)):
                 if not told:

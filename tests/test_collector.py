@@ -660,11 +660,14 @@ def test_a_clock_that_was_ahead_lets_no_running_session_be_judged(world):
     assert world.errors() == []
 
 
-def wild(world: World, sizes: dict[datetime, float]) -> list[float]:
-    """The terminal shows several times the price in some minutes. Returns the percentages that are told."""
-    prices = random_market(days=60, start=END - 31 * DAY)
+def wild(world: World, sizes: dict[datetime, float], prices: pl.DataFrame | None = None) -> list[float]:
+    """The terminal shows so many times the price in some minutes. Returns the percentages that are told."""
+    bars = random_market(days=60, start=END - 31 * DAY) if prices is None else prices
     times = pl.col("t").replace_strict(sizes, default=1.0, return_dtype=pl.Float64)
-    world.api.history("XAUUSD", prices.with_columns(pl.col("bh") * times, pl.col("bc") * times))
+    high, low = times.clip(lower_bound=1), times.clip(upper_bound=1)
+    world.api.history(
+        "XAUUSD", bars.with_columns(pl.col("bh") * high, pl.col("bl") * low, pl.col("bc") * times)
+    )
     collector = world.start()
     collector.step()
     [text] = look(world, collector, 2)
@@ -677,10 +680,24 @@ def test_a_price_that_is_wrong_for_a_minute_is_told_in_polish_time(world):
     assert world.errors()[0].payload["message"].startswith(said)
 
 
-def test_of_many_wrong_prices_the_largest_are_named_and_the_others_counted(world):
-    many = {MONDAY + n * 10 * MINUTE: 2.0 + n for n in range(8)}
-    assert wild(world, many) == pytest.approx([800, 700, 600], abs=1)
-    assert world.errors()[0].payload["message"].endswith(" i jeszcze 5")
+@pytest.mark.parametrize(
+    ("times", "named", "end"),
+    [
+        ([1.2, 1.3, 1.4, 0.5, 1.6, 1.1, 1.3, 1.2], [60, -50, 40], " i jeszcze 5"),
+        ([1.2, 3.0, 1.4], [200, 40, 20], "%"),
+    ],
+)
+def test_of_many_wrong_prices_the_largest_are_named_and_the_others_counted(world, times, named, end):
+    many = {MONDAY + n * 10 * MINUTE: times for n, times in enumerate(times)}
+    assert wild(world, many) == pytest.approx(named, abs=1)
+    assert world.errors()[0].payload["message"].endswith(end)
+
+
+def test_a_session_with_a_hole_and_a_wrong_price_has_one_warning(world):
+    hole = pl.col("t").is_between(MONDAY, MONDAY + 3 * HOUR, closed="left")
+    prices = random_market(days=60, start=END - 31 * DAY).filter(~hole)
+    assert wild(world, {MONDAY + 5 * HOUR: 10}, prices) == pytest.approx([900], abs=1)
+    assert world.errors()[0].payload["message"].startswith(f"{HOLE}; podejrzane, skok ceny")
 
 
 def test_a_market_that_cannot_be_read_is_judged_when_it_can_be(world):
