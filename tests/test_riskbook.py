@@ -258,11 +258,49 @@ def test_money_paid_in_is_no_profit(db):
     assert b.state(()).over == "strata dnia 20.00 przekroczyla dzienny limit 20.00"
 
 
+def test_money_that_nobody_has_explained_yet_is_not_there_to_be_risked(db):
+    b = book(db)
+    settled(b, 1000.0)
+    b.update(1500.0, 1490.0, NOW + timedelta(minutes=1), settled=True)
+    state = b.state(())
+    assert (state.balance, state.equity, state.day_start) == (1000.0, 990.0, 1000.0)
+    b.update(1500.0, 1490.0, NOW + timedelta(minutes=1, seconds=1), settled=True)
+    state = b.state(())
+    assert (state.balance, state.equity, state.day_start) == (1500.0, 1490.0, 1500.0)
+    [row] = db.query("SELECT balance, equity FROM equity ORDER BY ts DESC LIMIT 1")
+    assert tuple(row) == (1500.0, 1490.0)  # the curve shows the account as it is
+
+
 def test_a_payment_that_came_while_the_desk_was_off_is_noticed(db):
     settled(book(db), 1000.0)
     b = book(db)
     settled(b, 1500.0, NOW + timedelta(hours=1))
     assert (b.state(()).day_start, b.state(()).peak) == (1500.0, 1500.0)
+
+
+def test_a_day_begins_when_it_is_clear_whose_money_it_is(db):
+    """The target was hit while the desk was off, and the books hear of it only after the first look."""
+    b = book(db)
+    settled(b, 1000.0)
+    b.update(1000.0, 989.0, NOW + timedelta(hours=1))
+    later = NOW + timedelta(days=1)
+    b = book(db)
+    b.update(1005.0, 1005.0, later)
+    assert b.state(()).over  # it is still yesterday
+    ended(db, 5.0)
+    b.update(1005.0, 1005.0, later + timedelta(seconds=1), settled=True)
+    assert (b.state(()).day_start, b.state(()).over) == (1005.0, "")
+
+
+def test_a_difference_that_is_only_rounding_does_not_hold_up_the_day(db):
+    b = book(db)
+    settled(b, 951.01)
+    ended(db, 0.96)
+    ended(db, 0.6)
+    assert 952.57 - (0.96 + 0.6) > 951.01
+    settled(b, 952.57, NOW + timedelta(days=1))
+    assert b.state(()).day_start == 952.57
+    assert said(db) == []
 
 
 def test_a_payment_at_the_turn_of_the_day_is_counted_once(db):
@@ -339,8 +377,8 @@ def test_another_account_counts_from_its_own_money(db):
     settled(b, 9000.0, NOW + timedelta(hours=7), account="3@C")
     state = b.state(())
     assert (state.day_start, state.peak, state.over) == (9000.0, 9000.0, "")
-    assert not any("przybylo" in text for text in said(db))
-    assert said(db)[-1] == "inny rachunek niz dotad, limity licza sie od jego kapitalu 9000.00"
+    text = "inny rachunek niz dotad, limity licza sie od jego kapitalu"
+    assert said(db)[-3:] == ["handel zatrzymany: nieznany blad brokera", f"{text} 900.00", f"{text} 9000.00"]
 
 
 def test_todays_trades_are_counted_from_the_journal(db):

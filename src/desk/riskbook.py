@@ -20,9 +20,6 @@ from desk.domain import Mode
 from desk.risk import Exposure, RiskLimits, RiskState, allowance
 from desk.store.db import Database, insert, iso, log, parse
 
-#: Smaller differences between amounts of money are rounding.
-_CENT = 0.01
-
 type _Ask = Callable[[str, Sequence[Any]], sqlite3.Row | None]
 
 
@@ -91,26 +88,32 @@ class RiskBook:
         """
         if not all(math.isfinite(x) and x > 0 for x in (balance, equity)):
             raise ValueError(f"niepoprawne saldo rachunku: {balance}, kapital {equity}")
-        self._balance, self._equity = balance, equity
         [trades] = self._db.query("SELECT TOTAL(net) AS net FROM intents WHERE mode = ?", (self._mode.value,))
-        paid_in = balance - trades["net"]
-        certain = settled and self._paid_in is not None and abs(paid_in - self._paid_in) < _CENT / 2
+        paid_in = round(balance - trades["net"], 2)  # so that only money can make a difference
+        certain = settled and paid_in == self._paid_in
         self._paid_in = paid_in
         look = _Look(account, trading_day(now).isoformat(), equity, paid_in, certain, not exposures)
         minute, old = now.replace(second=0, microsecond=0), self._recall(self._db.one)
-        if minute == self._written and old == self._next(old, None, look)[0]:
-            return  # every write waits for the disk
-        with self._db.write() as con:
-            old = self._recall(lambda sql, args: con.execute(sql, args).fetchone())
-            known = con.execute(
-                "SELECT * FROM risk_days WHERE mode = ? AND day = ?", (self._mode.value, look.day)
-            ).fetchone()
-            memory, news = self._next(old, known, look)
-            self._keep(con, memory, now)
-            for item in news:
-                _tell(con, item, now)
-            self._snapshot(con, minute, sum(max(e.risk, 0.0) for e in exposures))
-        self._written = minute
+        memory, _ = self._next(old, None, look)
+        if minute != self._written or memory != old:  # every write waits for the disk
+            with self._db.write() as con:
+                old = self._recall(lambda sql, args: con.execute(sql, args).fetchone())
+                known = con.execute(
+                    "SELECT * FROM risk_days WHERE mode = ? AND day = ?", (self._mode.value, look.day)
+                ).fetchone()
+                memory, news = self._next(old, known, look)
+                self._keep(con, memory, now)
+                for item in news:
+                    _tell(con, item, now)
+                open_risk = sum(max(e.risk, 0.0) for e in exposures)
+                con.execute(
+                    "INSERT OR IGNORE INTO equity(mode, ts, balance, equity, open_risk)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (self._mode.value, iso(minute), balance, equity, open_risk),
+                )
+            self._written = minute
+        strange = max(paid_in - memory.paid_in, 0.0)  # nobody knows yet where it comes from
+        self._balance, self._equity = balance - strange, equity - strange
 
     def _next(
         self, old: _Memory | None, known: sqlite3.Row | None, look: _Look
@@ -124,32 +127,34 @@ class RiskBook:
             news.append(_News(f"inny rachunek niz dotad, limity licza sie od jego kapitalu {equity:.2f}"))
 
         extra = look.paid_in - old.paid_in
-        paid = extra if look.certain and (extra >= _CENT or (look.flat and extra <= -_CENT)) else 0.0
-        gift, own = max(paid, 0.0), equity - max(extra - paid, 0.0)
+        clear = look.certain and (extra > 0 or look.flat)
+        gift, strange = (max(extra, 0.0), 0.0) if clear else (0.0, max(extra, 0.0))
         if gift:
             news.append(
                 _News(f"na rachunku przybylo {gift:.2f} spoza transakcji, limity licza sie z ta kwota")
             )
 
-        if old.day == look.day:
+        day = old.day if strange else look.day  # a new one begins when it is clear whose money it is
+        if day == old.day:
             start, over = old.start + gift, old.over
         elif known is None:
-            start, over = own, ""
+            start, over = equity, ""
         else:  # the clock was wrong for a while, and this day had begun before
-            start, over = max(known["start"], own), known["over"]
+            start, over = max(known["start"], equity), known["over"]
         loss, limit = start - equity, self._limits.daily_loss * start
         if not over and loss >= limit:
             over = f"strata dnia {loss:.2f} przekroczyla dzienny limit {limit:.2f}"
-            ref = f"phone:day:{self._mode.value}:{look.day}"
+            ref = f"phone:day:{self._mode.value}:{day}"
             news.append(_News(f"{over}, dzis nic juz nie otworze", ref, "warning"))
 
-        peak, halted, fallen = max(old.high_water + gift, own), old.halted, old.fallen
+        peak, halted, fallen = max(old.high_water + gift, equity - strange), old.halted, old.fallen
         fall = peak - equity
         if not fallen and fall >= self._limits.drawdown * peak:
             reason = f"obsuniecie {fall:.2f} od szczytu {peak:.2f}, limit {self._limits.drawdown:.1%}"
             halted, fallen = f"{halted}; {reason}" if halted else reason, 1
             news.append(self._halting(reason))
-        return _Memory(look.account, look.day, start, over, peak, old.paid_in + paid, halted, fallen), news
+        paid_in = look.paid_in if clear else old.paid_in
+        return _Memory(look.account, day, start, over, peak, paid_in, halted, fallen), news
 
     def halt(self, reason: str, *, now: datetime, fallen: bool = False) -> None:
         """Stop all new trades until a person has looked at it. The first reason is kept.
@@ -228,18 +233,6 @@ class RiskBook:
         insert(con, "risk_state", state)
         con.execute("DELETE FROM risk_days WHERE mode = ? AND day = ?", (self._mode.value, memory.day))
         insert(con, "risk_days", day)
-
-    def _snapshot(self, con: sqlite3.Connection, minute: datetime, open_risk: float) -> None:
-        con.execute(
-            "INSERT OR IGNORE INTO equity(mode, ts, balance, equity, open_risk) VALUES (?, ?, ?, ?, ?)",
-            (
-                self._mode.value,
-                iso(minute),
-                self._balance,
-                self._equity,
-                open_risk,
-            ),
-        )
 
 
 def resume(db: Database, mode: Mode, *, actor: str, now: datetime, reason: str) -> None:
