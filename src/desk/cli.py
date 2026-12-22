@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import date, datetime
+from functools import partial
 from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -31,8 +32,10 @@ from desk.domain import Mode
 from desk.store.db import Database, dumps, iso, log, parse
 
 if TYPE_CHECKING:
+    from desk.broker.base import Broker
     from desk.clock import Clock
     from desk.context import Context
+    from desk.domain import Check
 
 CONFIG = Path("config") / "desk.toml"
 #: Command of each process, its name among the signs of life, and the module that does the work.
@@ -267,18 +270,52 @@ def _doctor(args: argparse.Namespace) -> None:
 def _examined(ctx: Context, *, for_demo: bool) -> bool:
     """Print every check. True when there are any and all of them hold."""
     from desk import doctor
-    from desk.broker.mt5 import Mt5Broker
 
     print("Sprawdzam, to moze potrwac do 2 minut.", flush=True)
-    settings = ctx.settings
-    broker = Mt5Broker(settings.broker, ctx.clock, gold=settings.symbols.get(doctor.GOLD, ""))
-    try:
+    with _broker(ctx) as broker:
         checks = doctor.examine(ctx, broker, for_demo=for_demo)
+    for check in checks:
+        _show(ctx, check)
+    return bool(checks) and all(check.ok for check in checks)
+
+
+@contextmanager
+def _broker(ctx: Context) -> Iterator[Broker]:
+    from desk.broker.mt5 import Mt5Broker
+    from desk.doctor import GOLD
+
+    broker = Mt5Broker(ctx.settings.broker, ctx.clock, gold=ctx.settings.symbols.get(GOLD, ""))
+    try:
+        yield broker
     finally:
         broker.close()
-    for check in checks:
-        _say(ctx, f"{'ok' if check.ok else 'BLAD':<5} {check.name:<18} {check.detail}")
-    return bool(checks) and all(check.ok for check in checks)
+
+
+def _show(ctx: Context, check: Check) -> None:
+    _say(ctx, f"{'ok' if check.ok else 'BLAD':<5} {check.name:<18} {check.detail}")
+
+
+def _try_order(args: argparse.Namespace) -> None:
+    from desk import tryout
+    from desk.supervisor import AlreadyRunning, exclusive
+
+    passed = None
+    with _desk(args) as ctx:
+        print("Otwieram i od razu zamykam najmniejsza pozycje na koncie demo.", flush=True)
+        try:
+            with (
+                exclusive(ctx.state_dir / f"{tryout.KEY}.lock", ctx.clock),
+                _until_stopped(),  # however often it is asked for, it cannot disturb the closing
+                _broker(ctx) as broker,
+            ):
+                passed = tryout.attempt(ctx, broker, partial(_show, ctx), market=args.market)
+        except AlreadyRunning as exc:
+            raise _Refused(str(exc)) from exc
+        if passed is None:
+            raise _Refused("przerwano; sprawdz w terminalu, czy na rachunku nie ma otwartej pozycji")
+        if not passed:
+            raise _Refused("zlecenie nie przeszlo calej drogi, powod jest wyzej")
+    print("Cala droga zlecenia dziala: program, terminal, broker i z powrotem.")
 
 
 def _mode(args: argparse.Namespace) -> None:
@@ -588,6 +625,8 @@ def _parser() -> _Parser:
     report = add("report", _report, "podsumowanie dnia, domyslnie ostatniej zakonczonej sesji")
     report.add_argument("--day", type=date.fromisoformat, metavar="RRRR-MM-DD", help="wybrany dzien")
     add("doctor", _doctor, "sprawdz, czy wszystko jest gotowe do pracy")
+    trial = add("try-order", _try_order, "otworz i od razu zamknij najmniejsza pozycje na koncie demo")
+    trial.add_argument("market", nargs="?", default="", metavar="RYNEK", help="domyslnie zloto")
 
     kill = add("kill", _kill, "WYLACZNIK AWARYJNY: zatrzymaj handel natychmiast")
     kill.add_argument("words", nargs="*", metavar="POWOD", help="to samo co --reason")

@@ -49,6 +49,8 @@ QUIET = timedelta(minutes=10)
 #: Deaths in a row, without quiet minutes in between, that wake the owner.
 ALARM = 3
 HANGS = timedelta(hours=1)
+#: A request of the trader to close the terminal is forgotten after this long.
+REQUEST = timedelta(minutes=5)
 PING = timedelta(seconds=60)
 OUTAGE = timedelta(seconds=30)
 #: The last trades of a day are settled within minutes after its end.
@@ -117,6 +119,17 @@ if sys.platform == "win32":
             if visiting:
                 _kernel32.FreeConsole()
 
+    def _close_windows(pid: int) -> None:
+        program = Path(os.environ["SYSTEMROOT"], "System32", "taskkill.exe")
+        subprocess.run(  # noqa: S603 - without /F it does the same as a click on the cross
+            [str(program), "/PID", str(pid)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=PATIENCE,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            check=False,
+        )
+
     def _lock(file: IO[bytes]) -> bool:
         file.seek(0)
         try:
@@ -137,6 +150,9 @@ else:
 
     def _ask(process: subprocess.Popen[bytes]) -> None:
         process.terminate()
+
+    def _close_windows(pid: int) -> None:
+        os.kill(pid, signal.SIGTERM)
 
     def _lock(file: IO[bytes]) -> bool:
         try:
@@ -209,6 +225,14 @@ class _Found:
         self._process.kill()
 
 
+class _Terminal(_Found):
+    """MetaTrader keeps its settings when its window is closed, and may lose them when it is killed."""
+
+    def ask(self) -> None:
+        if self.poll() is None:
+            _close_windows(self.pid)
+
+
 def spawn(command: Sequence[str], log: Path, cwd: Path) -> Child:
     """Start a process that writes to a file, so that it needs neither a window nor a living parent."""
     environment = os.environ | {
@@ -271,11 +295,11 @@ def close_terminal(program: Path, clock: Clock) -> str:
     for process in psutil.process_iter(["exe"]):
         with contextlib.suppress(OSError):
             if process.info["exe"] and os.path.samefile(process.info["exe"], program):
-                found.append(_Found(process))
+                found.append(_Terminal(process))
     if not found:
         return "nie znaleziono programu MetaTrader"
     stays = end(found, clock)
-    return "program MetaTrader nie daje sie zamknac" if stays else "zamknieto tez program MetaTrader"
+    return "program MetaTrader nie daje sie zamknac" if stays else "zamknieto program MetaTrader"
 
 
 def _new_page(log: Path, now: datetime) -> Path:
@@ -439,6 +463,8 @@ class Supervisor:
         self._surprises: set[str] = set()
         self._writable = True
         self._outage: _Outage | None = None
+        self._killed = False
+        """The owner knows that the kill switch is on."""
         self._summed: date | None = None
         self._copied: date | None = None
         self._copying = Backoff()
@@ -458,6 +484,8 @@ class Supervisor:
         self._writable = attempt("znak zycia nadzorcy", self._beat)
         fine.append(self._writable)
         if not errors:
+            fine.append(attempt("wylacznik awaryjny", self._watch_the_switch))
+            fine.append(attempt("terminal", self._wake_terminal))
             fine.append(attempt("podsumowanie dnia", self._summarise))
             fine.append(attempt("kopia bazy", self._copy))
             fine.append(attempt("alarmy", lambda: self._alerts.flush(self._now())))
@@ -541,6 +569,18 @@ class Supervisor:
             what, again = f"{what} drugi raz w ciagu godziny; {closed}", True
         self._ended(worker, what, alarm=again)
 
+    def _wake_terminal(self) -> None:
+        """Close a terminal that runs and answers nobody. The trader, who asks for it, starts it anew."""
+        db = self._ctx.db
+        for asked in db.events(ref=board.MUTE, limit=1):
+            done = f"{board.MUTE}:{asked.id}"
+            if passed(asked.ts, self._now(), REQUEST) or db.events(ref=done, limit=1):
+                return
+            # first the note, so that one request can never close it twice
+            if self._tell("warning", "terminal nie odpowiada, zostanie uruchomiony od nowa", ref=done):
+                program = Path(self._ctx.settings.broker.terminal)
+                self._tell("warning", close_terminal(program, self._ctx.clock))
+
     def _recovered(self, worker: _Worker) -> None:
         worker.backoff.reset()
         if worker.alarmed:
@@ -564,6 +604,14 @@ class Supervisor:
         well = not stopped and all(w.works(now) for w in self._workers)
         if well and self._watchdog.attempt(now, "GET"):
             self._pinged = now
+
+    def _watch_the_switch(self) -> None:
+        """The owner hears of the kill switch, whoever has touched it: panel, command or file."""
+        why = switches.killed(self._ctx.db, self._ctx.state_dir)
+        if bool(why) is not self._killed:
+            text = f"{why}; pozycje sa zamykane, nowych nie bedzie" if why else "wylacznik awaryjny zwolniony"
+            if self._tell("warning" if why else "info", text, ref=f"{PHONE}kill"):
+                self._killed = bool(why)
 
     # -- once a day --------------------------------------------------------------------------
 
@@ -646,7 +694,7 @@ class Supervisor:
             text = f"desk zatrzymany, a na rachunku demo sa otwarte pozycje: {count}"
             self._tell("critical", f"{text}; pilnuje ich tylko stop loss u brokera")
         else:
-            self._tell("info", "desk zatrzymany")
+            self._tell("info", "desk zatrzymany", ref=f"{PHONE}stop")
         self._alerts.flush(self._now())
 
     def _tell(self, severity: str, text: str, *, kind: str = "system", ref: str = "") -> bool:

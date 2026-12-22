@@ -18,6 +18,7 @@ TRADING = {
     "desk.riskbook",
     "desk.supervisor",
     "desk.trader",
+    "desk.tryout",
 }
 
 

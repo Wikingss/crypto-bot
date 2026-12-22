@@ -100,7 +100,7 @@ def intent_id(mode: Mode, signal: Signal) -> str:
 
 
 class Executor:
-    """Orders of one mode. There may be only one at a time, in the trader."""
+    """Orders of one mode. There may be only one at a time for the same books, in the trader."""
 
     def __init__(
         self,

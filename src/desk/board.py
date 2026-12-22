@@ -26,6 +26,8 @@ SILENCE = {
 #: A process that waits for an outside answer (an order takes up to three minutes) says so first.
 BUSY = timedelta(seconds=300)
 STATUSES = ("ok", "busy", "degraded", "error")
+#: Mark of the journal entry with which the trader asks the supervisor to start the terminal anew.
+MUTE = "mute"
 
 
 @dataclass(frozen=True, slots=True)

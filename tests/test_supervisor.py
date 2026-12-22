@@ -895,8 +895,8 @@ def test_a_position_that_the_trader_closes_while_leaving_wakes_nobody(desk, monk
 
     monkeypatch.setattr(trader, "ask", leave)
     desk.supervisor.stop()
-    assert desk.internet.messages == []
-    assert desk.journal("info")[-1] == "desk zatrzymany"
+    assert desk.internet.messages == ["desk zatrzymany"]
+    assert "priority" not in desk.internet.requests[-1].headers
 
 
 def test_a_process_that_nothing_can_stop_is_counted_once(real, desk, worker, tmp_path, monkeypatch):
@@ -927,7 +927,8 @@ def test_stopping_a_simulation_wakes_nobody(desk):
     desk.run(30)
     intent(desk.db)
     desk.supervisor.stop()
-    assert desk.internet.messages == []
+    assert desk.internet.messages == ["desk zatrzymany"]
+    assert "priority" not in desk.internet.requests[-1].headers
 
 
 # -- real processes --------------------------------------------------------------------------------
@@ -1214,6 +1215,42 @@ def test_the_desk_starts_even_when_the_supervisor_cannot_write_its_log(alone, wo
     assert alone.db.events(kind="system")[0].payload["message"] == "desk zatrzymany"
 
 
+# -- the kill switch -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["panel", "file"])
+def test_the_owner_hears_of_the_kill_switch_at_once(desk, how):
+    desk.run(30)
+    if how == "panel":
+        switches.kill(desk.db, desk.ctx.state_dir, actor="panel", now=desk.clock.now(), reason="proba")
+    else:
+        (desk.ctx.state_dir / switches.KILL_FILE).touch()
+    desk.step()
+    [message] = desk.internet.messages
+    assert message.startswith("wylacznik awaryjny")
+    assert "proba" in message or how == "file"
+    desk.run(600)
+    assert desk.internet.messages == [message]
+    switches.release(desk.db, desk.ctx.state_dir, actor="cli", now=desk.clock.now(), reason="po probie")
+    desk.run(30)
+    assert desk.internet.messages[1:] == ["wylacznik awaryjny zwolniony"]
+
+
+def test_after_a_restart_the_owner_is_reminded_that_nothing_is_traded(db, tmp_path):
+    switches.kill(db, tmp_path, actor="cli", now=NOW, reason="urlop")
+    desk = Desk(db, tmp_path, NOW)
+    desk.run(30)
+    [message] = desk.internet.messages
+    assert "urlop" in message
+    desk.http.close()
+
+
+def test_the_owner_hears_that_the_desk_was_stopped(desk):
+    desk.run(30)
+    desk.supervisor.stop()
+    assert desk.internet.messages == ["desk zatrzymany"]
+
+
 # -- the terminal ----------------------------------------------------------------------------------
 
 
@@ -1260,7 +1297,7 @@ def test_the_terminal_is_closed_when_the_trader_hangs_again_within_an_hour(db, t
     assert ours.wait(5) is not None
     assert other.poll() is None
     (alarm,) = desk.journal("critical")
-    assert "zamknieto tez program MetaTrader" in alarm
+    assert "zamknieto program MetaTrader" in alarm
     desk.http.close()
 
 
@@ -1274,7 +1311,7 @@ def test_a_terminal_that_does_not_run_is_called_missing(desk):
 
 def test_a_terminal_that_cannot_be_closed_is_not_called_missing(db, tmp_path, terminal, monkeypatch):
     ours = terminal("MT5")
-    monkeypatch.setattr(supervisor._Found, "ask", lambda _: None)  # as if the system refused
+    monkeypatch.setattr(supervisor._Terminal, "ask", lambda _: None)  # as if the system refused
     monkeypatch.setattr(supervisor._Found, "kill", lambda _: None)
     desk = Desk(db, tmp_path, NOW, broker={"terminal": str(tmp_path / "MT5" / "terminal64.exe")})
     desk.run(30)
@@ -1326,6 +1363,67 @@ def test_two_hangs_far_apart_or_of_another_process_leave_the_terminal_alone(db, 
     assert desk.lives("collector") > 2
     assert ours.poll() is None
     desk.http.close()
+
+
+def asks(desk: Desk, ago: float = 0.0) -> None:
+    """The trader has tried for minutes to reach a terminal that runs and answers nobody."""
+    moment = desk.clock.now() - timedelta(seconds=ago)
+    desk.db.log(
+        "trader", "error", {"message": "nie odpowiada"}, now=moment, ref=board.MUTE, severity="warning"
+    )
+
+
+def test_a_terminal_that_answers_nobody_is_closed_when_the_trader_asks(db, tmp_path, terminal):
+    ours, other = terminal("MT5"), terminal("Inny terminal")
+    desk = Desk(db, tmp_path, NOW, broker={"terminal": str(tmp_path / "MT5" / "terminal64.exe")})
+    desk.clock.on_sleep = lambda: time.sleep(0.01)  # a real program needs real time to go
+    desk.run(30)
+    asks(desk)
+    desk.step()
+    assert ours.wait(5) is not None
+    assert other.poll() is None
+    assert "zamknieto program MetaTrader" in desk.journal("warning")[-1]
+    assert desk.journal("critical") == []
+    assert desk.lives("trader") == 1  # it is the one that starts the terminal again
+    desk.http.close()
+
+
+def test_one_request_closes_the_terminal_once(db, tmp_path, terminal):
+    program = {"terminal": str(tmp_path / "MT5" / "terminal64.exe")}
+    terminal("MT5")
+    desk = Desk(db, tmp_path, NOW, broker=program)
+    desk.clock.on_sleep = lambda: time.sleep(0.01)
+    asks(desk)
+    desk.step()
+    again = terminal("MT5")
+    desk.run(600)
+    desk.supervisor.stop()
+    desk.http.close()
+    after = Desk(db, tmp_path, desk.clock.now(), broker=program)  # nor does the next supervisor
+    after.run(30)
+    assert again.poll() is None
+    asks(after)
+    after.clock.on_sleep = lambda: time.sleep(0.01)
+    after.step()
+    assert again.wait(5) is not None
+    after.http.close()
+
+
+def test_a_request_from_long_ago_means_nothing(db, tmp_path, terminal):
+    ours = terminal("MT5")
+    desk = Desk(db, tmp_path, NOW, broker={"terminal": str(tmp_path / "MT5" / "terminal64.exe")})
+    asks(desk, ago=360)
+    desk.run(30)
+    assert ours.poll() is None
+    desk.http.close()
+
+
+def test_a_terminal_that_does_not_run_is_not_waited_for(desk):
+    asks(desk)
+    before = desk.clock.now()
+    desk.step(0)
+    assert desk.clock.now() - before < timedelta(seconds=1)
+    assert "nie znaleziono programu MetaTrader" in desk.journal("warning")[-1]
 
 
 # -- command lines ---------------------------------------------------------------------------------

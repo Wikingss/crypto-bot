@@ -33,7 +33,7 @@ from desk.lab.report import load
 from desk.markets import MARKETS, Group
 from desk.performance import opening
 from desk.registry import Entry
-from desk.releases import Window, missing, official, windows
+from desk.releases import FLAT_BEFORE, QUIET_BEFORE, Window, missing, official, windows
 from desk.riskbook import RiskBook
 from desk.signals import Opinion, Signals
 from desk.store.db import Database, iso, parse
@@ -46,6 +46,10 @@ _POST = timedelta(seconds=5)
 _RETRIES = (5, 10, 20, 40, 60)
 #: The owner hears of a lost connection after this long, and sooner while something is open.
 _ALARM, _ALARM_HOLDING = timedelta(minutes=15), timedelta(minutes=2)
+#: A terminal that runs and answers nobody is started anew after this long, at most once an hour.
+_MUTE, _MUTE_HOLDING, _MUTE_AGAIN = timedelta(minutes=10), timedelta(minutes=3), timedelta(hours=1)
+#: The errors of the package from here down mean that the program itself could not be reached.
+_NO_TERMINAL = -10000
 #: The database may be out of reach this long before the positions are closed without it.
 _OUTAGE = timedelta(minutes=2)
 #: Whoever stops the desk waits fifteen seconds for it.
@@ -56,6 +60,8 @@ _LEAST_DAYS = 40
 _HISTORY_AGAIN, _DAY_AGAIN = timedelta(minutes=10), timedelta(minutes=1)
 #: A quote older than this means that the market sleeps.
 _ASLEEP = timedelta(seconds=60)
+#: Sources of the added pauses that stand for a release.
+_CALENDARS = ("forexfactory", "fed")
 #: Trades that are not finished, whether or not anybody knows their fate.
 _UNFINISHED = ("SENT", "UNKNOWN", "OPEN", "CLOSING")
 _MODE_CHANGE = "zmiana trybu pracy"
@@ -104,6 +110,10 @@ class Trader:
         self._reached = False
         """The terminal has answered since the last failure."""
         self._trouble, self._failures, self._again = "", 0, datetime.min.replace(tzinfo=UTC)
+        self._used = False
+        """The terminal has answered in this life of the process."""
+        self._mute: datetime | None = None
+        self._asked: datetime | None = None
         self._lost: datetime | None = None
         self._lost_told = False
         self._outage: datetime | None = None
@@ -116,6 +126,7 @@ class Trader:
                 trouble = self._look(now)
             except BrokerError as exc:
                 trouble = self._cut_off(str(exc))
+                self._mind_the_terminal(exc, now)
             self._watch(trouble, now)
             if trouble:
                 self._post_trouble(trouble)
@@ -135,7 +146,7 @@ class Trader:
                 return self._trouble
             self._busy("laczenie z terminalem")
             self._market.connect()
-            self._reached = True
+            self._reached, self._used, self._mute = True, True, None
         books = self._account_side()
         if not self._market.terminal().connected:
             return "terminal nie ma polaczenia z serwerem brokera"
@@ -263,11 +274,12 @@ class Trader:
             executor.reconcile()
 
     def _due(self, holding: Holding, now: datetime) -> ExitReason | None:
-        """Is it time to leave, by the strategy's plan or because the day ends?"""
+        """Is it time to leave, by the strategy's plan, before a release or because the day ends?"""
         closes = self._closes(holding.market, trading_day(holding.opened))
-        if now < min(closes, holding.hold_until):
+        leaves = min((holding.hold_until, *(w.flat for w in self._added(holding.market, now))))
+        if now < min(closes, leaves):
             return None
-        return ExitReason.END_OF_DAY if closes < holding.hold_until else ExitReason.TIME
+        return ExitReason.END_OF_DAY if closes < leaves else ExitReason.TIME
 
     def _closes(self, market: str, day: date) -> datetime:
         side = self._day
@@ -364,14 +376,18 @@ class Trader:
         return True
 
     def _windows(self, market: str, now: datetime) -> tuple[Window, ...]:
-        """The releases, and the pauses that somebody has added. A pause can only prevent a trade."""
-        rows = self._db.query("SELECT * FROM blackouts WHERE stop > ?", (iso(now),))
-        added = [
-            Window(parse(r["start"]), parse(r["start"]), parse(r["stop"]), r["reason"])
-            for r in rows
-            if not r["symbols"] or market in r["symbols"].split(",")
-        ]
-        return (*self._quiet, *added)
+        """The releases, and the pauses that somebody has added."""
+        return (*self._quiet, *self._added(market, now))
+
+    def _added(self, market: str, now: datetime) -> list[Window]:
+        """A pause can only prevent a trade, unless a calendar has a release at another time than the list."""
+        found = []
+        for row in self._db.query("SELECT * FROM blackouts WHERE stop > ?", (iso(now),)):
+            if not row["symbols"] or market in row["symbols"].split(","):
+                start, stop = parse(row["start"]), parse(row["stop"])
+                flat = start + QUIET_BEFORE - FLAT_BEFORE if row["source"] in _CALENDARS else stop
+                found.append(Window(start, flat, stop, row["reason"]))
+        return found
 
     # -- looking ---------------------------------------------------------------------------------
 
@@ -416,6 +432,23 @@ class Trader:
         self._reached, self._failures = False, self._failures + 1
         self._trouble, self._again = text, self._clock.now() + timedelta(seconds=pause)
         return text
+
+    def _mind_the_terminal(self, exc: BrokerError, now: datetime) -> None:
+        """Have a program that runs and answers nobody started anew. The supervisor can do that.
+
+        One that has never answered yet is left alone: its owner may be logging in there right now.
+        """
+        self._mute = (self._mute or now) if exc.code <= _NO_TERMINAL else None
+        if self._mute is None or (self._asked and now - self._asked < _MUTE_AGAIN):
+            return
+        lasts = now - self._mute
+        if lasts < (_MUTE_HOLDING if self._unfinished(Mode.DEMO) else _MUTE):
+            return
+        if self._used or self._db.one("SELECT 1 FROM instruments LIMIT 1"):
+            self._asked = now
+            minutes = f"{lasts.total_seconds() / 60:.0f} min"
+            text = f"terminal nie odpowiada od {minutes}, trzeba go uruchomic od nowa: {exc}"
+            self._say("error", text, ref=board.MUTE, severity="warning")
 
     def _watch(self, trouble: str, now: datetime) -> None:
         """Wake the owner when nobody has been able to look after the desk for too long."""

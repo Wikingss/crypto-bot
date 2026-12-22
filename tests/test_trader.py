@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 import polars as pl
 import pytest
 
-from desk import board, registry, switches, trader
+from desk import board, calendar_feed, registry, switches, trader
 from desk.broker import paper
 from desk.broker.base import BrokerError
 from desk.broker.mt5 import Mt5Broker
@@ -22,7 +22,7 @@ from desk.execution import Executor
 from desk.lab.simulate import FillModel, Minutes, simulate
 from desk.markets import MARKETS
 from desk.quant.bars import from_micros, resample
-from desk.releases import avoid, official, windows
+from desk.releases import Release, avoid, official, windows
 from desk.risk import RiskLimits
 from desk.riskbook import RiskBook
 from desk.store.db import Database, iso, parse
@@ -648,6 +648,77 @@ def test_the_desk_starts_without_a_terminal_and_waits_for_it(make):
     assert rig.held() == ["XAUUSD"]
 
 
+def mute(rig, code=-10005) -> None:
+    """The program runs and nobody gets an answer from it."""
+    rig.api.kill()
+    rig.api.start_error = code
+
+
+def requests(rig) -> list[str]:
+    """What the trader has asked of the supervisor."""
+    return [e.payload["message"] for e in reversed(rig.db.events(ref=board.MUTE))]
+
+
+def test_a_terminal_that_stays_mute_has_to_be_started_anew(rig):
+    mute(rig)
+    rig.wait(9 * 60, every=10)
+    assert requests(rig) == []
+    rig.wait(2 * 60, every=10)
+    [asked] = requests(rig)
+    assert rig.db.events(ref=board.MUTE)[0].severity == "warning"  # the owner is woken later, and only once
+    assert "10 min" in asked
+    assert "-10005" in asked
+    rig.wait(50 * 60, every=10)
+    assert len(requests(rig)) == 1
+    rig.wait(10 * 60, every=10)
+    assert len(requests(rig)) == 2
+
+
+def test_with_an_open_position_there_is_less_patience(rig):
+    rig.until(T + timedelta(minutes=5))
+    mute(rig, code=-10001)
+    rig.wait(2.5 * 60, every=5)
+    assert requests(rig) == []
+    rig.wait(1.5 * 60, every=5)
+    assert len(requests(rig)) == 1
+
+
+def test_an_answer_ends_the_silence(rig):
+    mute(rig)
+    rig.wait(8 * 60, every=10)
+    rig.api.start_error = None
+    rig.wait(90)
+    mute(rig)
+    rig.wait(8 * 60, every=10)
+    assert requests(rig) == []
+
+
+@pytest.mark.parametrize("used", [False, True])
+def test_a_terminal_that_was_never_reached_is_left_to_its_owner(make, used):
+    """Somebody may be logging in there for the first time. After a restart of the computer nobody is."""
+    rig = make()
+    rig.api.start_error = -10005
+    if used:
+        with rig.db.write() as con:
+            con.execute("INSERT INTO instruments(symbol, hash, ts, spec) VALUES ('GOLD', '1', '', '{}')")
+    rig.start()
+    rig.wait(30 * 60, every=10)
+    assert len(requests(rig)) == used
+
+
+@pytest.mark.parametrize("trouble", ["no link to the broker", "nobody is logged in", "an old package"])
+def test_a_terminal_that_answers_is_not_disturbed(rig, trouble):
+    if trouble == "no link to the broker":
+        rig.api.disconnect()
+    elif trouble == "nobody is logged in":
+        rig.api.account["login"] = 0
+    else:
+        mute(rig, code=-5)
+    rig.wait(30 * 60, every=10)
+    assert rig.beat.status == "degraded"
+    assert requests(rig) == []
+
+
 def test_on_another_account_the_desk_does_nothing(rig):
     rig.until(T - timedelta(minutes=1))
     rig.api.account["login"] = 999_111
@@ -743,6 +814,38 @@ def test_a_pause_that_somebody_added_is_kept(rig):
     assert "wystapienie" in str(decision["checks"])
     state = next(r.state for r in rig.view(board.SymbolsView).rows if r.market == "XAUUSD")
     assert "wystapienie" in state
+
+
+@pytest.mark.parametrize("source", [calendar_feed.FOREXFACTORY.name, calendar_feed.FED.name])
+def test_nothing_is_held_through_a_release_at_another_time(rig, source):
+    """The program's own list has it on another day, and nobody knew when the trade was opened."""
+    rig.until(T + timedelta(minutes=5))
+    [other] = windows([Release(T + timedelta(hours=2), "CPI")])
+    with rig.db.write() as con:
+        calendar_feed._add_windows(con, [Release(T + timedelta(hours=2), "CPI")], source, rig.clock.now())
+    rig.until(other.flat - timedelta(seconds=1))
+    assert rig.held() == ["XAUUSD"]
+    rig.until(other.flat)
+    assert rig.held() == []
+    assert rig.trade["exit_reason"] == "TIME"
+
+
+def test_a_pause_of_the_ai_never_closes_a_position(rig):
+    rig.until(T + timedelta(minutes=5))
+    with rig.db.write() as con:
+        con.execute(
+            "INSERT INTO blackouts(start, stop, symbols, reason, source, created) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                iso(T + timedelta(hours=1)),
+                iso(T + timedelta(hours=4)),
+                "",
+                "wystapienie",
+                "ai:researcher",
+                iso(T),
+            ),
+        )
+    rig.until(T + timedelta(hours=5), every=300)
+    assert rig.held() == ["XAUUSD"]
 
 
 def test_a_pause_in_another_market_does_not_matter(rig):

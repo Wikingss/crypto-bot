@@ -24,19 +24,21 @@ import httpx
 import psutil
 import pytest
 
-from desk import board, cli, context, doctor, registry, supervisor, switches
+from desk import board, cli, context, doctor, registry, supervisor, switches, tryout
+from desk.clock import Clock
 from desk.config import load
 from desk.domain import Check, Mode
 from desk.lab.universe import trials
 from desk.store.db import Database, iso
 from desk.supervisor import exclusive
+from tests.broker.fake_mt5 import FakeMt5, ManualClock
 from tests.factories import equity, intent
 from tests.supervisor_doubles import ALERTS, FakeClock, until
 
 NOW = datetime(2027, 1, 5, 15, 0, tzinfo=UTC)  # Tuesday, 10:00 in New York
 LOGIN = "51234567"
 OWNER_COMMANDS = [
-    "doctor", "status", "report", "mode", "kill", "unkill", "resume", "experiments", "strategy",
+    "doctor", "try-order", "status", "report", "mode", "kill", "unkill", "resume", "experiments", "strategy",
     "proposals", "backup", "verify", "import-histdata", "lab", "replay",
 ]  # fmt: skip
 PROCESSES = {"up", *supervisor.WORKERS.values()}
@@ -71,10 +73,10 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def desk(home: Path, capsys: pytest.CaptureFixture[str]) -> Desk:
     """Runs one command the way the owner does and returns what came of it."""
 
-    def run(*words: str, config: Path | None = None) -> Answer:
+    def run(*words: str, config: Path | None = None, clock: Clock | None = None) -> Answer:
         options = ["--config", str(config or home / "config" / "desk.toml")]
         try:
-            code = cli.main([*options, *words], clock=FakeClock(NOW))
+            code = cli.main([*options, *words], clock=clock or FakeClock(NOW))
         except SystemExit as exc:  # the library that reads the command line leaves like this
             code = int(exc.code or 0)
         return Answer(code, *capsys.readouterr())
@@ -593,6 +595,87 @@ def test_without_metatrader_the_real_doctor_finishes_and_refuses(desk, db, monke
     assert answer.code == 1
     assert all(name in answer.out for name in doctor.NAMES)
     assert switches.mode(db) is Mode.DRY_RUN
+
+
+# -- the trial order -------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def terminal(monkeypatch: pytest.MonkeyPatch) -> FakeMt5:
+    """A MetaTrader 5 that is logged in to the account of the settings."""
+    api = FakeMt5(ManualClock(NOW))
+    api.account["login"] = int(LOGIN)
+    monkeypatch.setitem(sys.modules, "MetaTrader5", api)
+    return api
+
+
+def left_open(terminal: FakeMt5) -> list[Any]:
+    """Positions at the broker after the program has gone away."""
+    assert terminal.initialize()
+    return list(terminal.positions_get())
+
+
+def test_a_trial_order_shows_every_step_and_leaves_nothing_behind(desk, db, terminal):
+    answer = desk("try-order", clock=terminal.clock)
+    assert answer.code == 0
+    lines = answer.out.splitlines()
+    assert [line.split()[:2] for line in lines[1:-1]] == [["ok", step] for step in tryout.STEPS]
+    assert "Cala droga zlecenia dziala" in lines[-1]
+    assert len(terminal.sent) == 2
+    assert left_open(terminal) == []
+    assert LOGIN not in answer.text
+    assert switches.mode(db) is Mode.DRY_RUN
+
+
+def test_a_trial_order_goes_to_the_named_market(desk, terminal):
+    assert desk("try-order", "eurusd", clock=terminal.clock).code == 0
+    assert {order["symbol"] for order in terminal.sent} == {"EURUSD"}
+
+
+def test_a_trial_order_knows_the_name_that_the_owner_gave_to_gold(desk, home, terminal):
+    del terminal.symbols["XAUUSD"]
+    terminal.add("GOLD.x", 3600.0)
+    with (home / "config" / "desk.toml").open("a", encoding="utf-8") as settings:
+        settings.write('[symbols]\nXAUUSD = "GOLD.x"\n')
+    assert desk("try-order", clock=terminal.clock).code == 0
+    assert terminal.sent[0]["symbol"] == "GOLD.x"
+
+
+def test_a_trial_order_that_fails_is_told_with_its_reason(desk, terminal):
+    terminal.account["trade_mode"] = terminal.ACCOUNT_TRADE_MODE_REAL
+    answer = desk("try-order", clock=terminal.clock)
+    assert answer.code == 1
+    assert "BLAD  account" in answer.out
+    assert "nie przeszlo calej drogi" in answer.err
+    assert "Cala droga" not in answer.out
+    assert terminal.sent == []
+
+
+def test_whoever_breaks_off_a_trial_order_leaves_no_position_behind(desk, terminal, monkeypatch):
+    """Not even an impatient person, who asks again before the broker has shown the position."""
+    sleep, terminal.lag = terminal.clock.sleep, 3.0
+
+    def impatient(seconds: float) -> None:
+        sleep(seconds)
+        if terminal.sent:
+            signal.raise_signal(signal.SIGINT)
+
+    monkeypatch.setattr(terminal.clock, "sleep", impatient)
+    answer = desk("try-order", clock=terminal.clock)
+    terminal.clock.advance(seconds=5)
+    assert answer.code == 1
+    assert "przerwano" in answer.err
+    assert "Cala droga" not in answer.out
+    assert len(terminal.sent) >= 2
+    assert left_open(terminal) == []
+
+
+def test_only_one_trial_order_runs_at_a_time(desk, home, terminal):
+    with exclusive(home / "var" / "try-order.lock", terminal.clock):
+        answer = desk("try-order", clock=terminal.clock)
+    assert answer.code == 1
+    assert "juz dziala" in answer.err
+    assert terminal.sent == []
 
 
 # -- looking ---------------------------------------------------------------------------------------
