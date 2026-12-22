@@ -27,12 +27,11 @@ from desk import scanner, switches, tryout
 from desk.ai.client import AiUnavailable, connect, introduce, strange
 from desk.broker.base import Broker, BrokerError
 from desk.broker.choose import Choice, choose
-from desk.broker.mt5 import SYMBOL_TRADE_MODE_FULL, masked
+from desk.broker.mt5 import masked
 from desk.clock import Clock, is_session, trading_day
 from desk.context import Context
 from desk.domain import Check, Mode, Side, SymbolSpec, Terminal
 from desk.lab.report import load
-from desk.markets import MARKETS
 from desk.quant.bars import Bars, resample
 from desk.quant.daily import average_range
 from desk.quant.strategies.common import RANGE_DAYS, calendar_days
@@ -196,10 +195,7 @@ class _Exam:
             raise _Problem(f"{name}, ale brak pakietu MetaTrader5 (istnieje tylko dla Windows)") from exc
 
     def config(self) -> str:
-        settings = self._ctx.settings
-        if strange := [name for name in settings.symbols if name not in MARKETS]:
-            raise _Problem(f"[symbols]: nieznany rynek {', '.join(strange)}, mozliwe: {', '.join(MARKETS)}")
-        risk = settings.risk
+        risk = self._ctx.settings.risk
         return (
             f"ryzyko {risk.per_trade:.2%} na transakcje, najwyzej {risk.daily_loss:.1%} straty dziennie"
             f" i {risk.drawdown:.0%} od szczytu"
@@ -382,7 +378,7 @@ class _Exam:
 
     def _least_risk(self, spec: SymbolSpec, bars: Bars) -> tuple[float, float]:
         """What the smallest position risks with a typical stop, and that stop."""
-        if spec.trade_mode != SYMBOL_TRADE_MODE_FULL:
+        if not spec.tradable:
             raise _Problem(f"{spec.name}: broker nie pozwala teraz otwierac pozycji")
         stop = scanner.STOP * float(average_range(bars, RANGE_DAYS)[-1])
         if not stop > 0:

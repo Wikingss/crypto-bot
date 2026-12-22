@@ -208,11 +208,6 @@ def test_the_limits_in_force_are_shown(desk):
     assert "0.25%" in desk.checks()["config"].detail
 
 
-def test_a_market_that_does_not_exist_is_a_mistake_in_the_settings(desk):
-    desk.configure("symbols", GOLD="XAUUSD")
-    assert "GOLD" in desk.failures()["config"]
-
-
 def test_a_journal_changed_behind_the_back_of_the_program_is_found(desk):
     for n in range(3):
         desk.ctx.db.log("test", "system", {"n": n}, now=NOW)

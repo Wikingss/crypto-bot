@@ -39,7 +39,7 @@ def test_of_equal_contracts_the_one_with_the_smaller_spread_is_taken(api):
     assert chosen(api)["XAUUSD"].symbol == "XAUUSD.r"
 
 
-@pytest.mark.parametrize("share", ["GOLD", "GOLD.US"])
+@pytest.mark.parametrize("share", ["GOLD", "GOLD.x"])
 @pytest.mark.parametrize("gold", ["XAUUSD", "xauusd.r"])
 def test_a_share_that_is_called_like_gold_is_not_gold(api, share, gold):
     """A mining company was, for years. One share is a far smaller position than an ounce."""
@@ -57,7 +57,7 @@ def test_only_what_costs_as_much_as_gold_within_five_percent_is_gold(api, price,
 
 def test_where_nothing_is_called_xauusd_the_plainest_name_is_gold(api):
     del api.symbols["XAUUSD"]
-    api.add("GOLD.US", 31.5, contract=1.0, volume_min=0.1)
+    api.add("GOLD.x", 31.5, contract=1.0, volume_min=0.1)
     api.add("GOLD", 3600.0)
     assert chosen(api)["XAUUSD"].symbol == "GOLD"
 
@@ -161,11 +161,6 @@ def test_a_name_given_by_hand_that_cannot_be_used_says_why(api):
     api.symbols["XAUUSD"]["trade_contract_size"] = 0.0
     with pytest.raises(BrokerError, match="trade_contract_size"):
         chosen(api, XAUUSD="XAUUSD")
-
-
-def test_a_market_that_does_not_exist_is_a_mistake_in_the_settings(api):
-    with pytest.raises(BrokerError, match=r"\[symbols\].*GOLD.*XAUUSD"):
-        chosen(api, GOLD="XAUUSD")
 
 
 def test_a_list_of_symbols_that_did_not_arrive_is_an_error(api):

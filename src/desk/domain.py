@@ -57,6 +57,11 @@ class SymbolSpec:
     path: str = ""
     description: str = ""
 
+    @property
+    def tradable(self) -> bool:
+        """May positions be opened and closed in both directions? Less than that is no market for the desk."""
+        return self.trade_mode == 4  # SYMBOL_TRADE_MODE_FULL in MetaTrader
+
     def loss_per_lot(self, stop_distance: float) -> float:
         if not math.isfinite(stop_distance) or stop_distance <= 0:
             raise ValueError(f"stop musi byc dodatnia odlegloscia od ceny, jest {stop_distance}")

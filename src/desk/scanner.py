@@ -47,8 +47,6 @@ FEWEST_SPREAD_MINUTES = 300
 QUOTE_AGE = timedelta(minutes=5)
 #: The longest regular silence of a market is a little over four days, for European indices at Easter.
 BARS_AGE = timedelta(days=5)
-#: Number that MetaTrader uses for "both directions may be opened and closed". The gate wants no other one.
-_FULL_TRADING = 4
 
 #: Prices that can belong to one bar; any other counts as a minute without quotes. A damaged file can hold
 #: every number, NaN and infinity included, and a single one would spoil the averages of three weeks.
@@ -177,7 +175,7 @@ def _objections(
         yield "ze swiec nie wynika zadna zmiennosc"
     if c.spec is None:
         yield "broker nie podal warunkow kontraktu"
-    elif c.spec.trade_mode != _FULL_TRADING:
+    elif not c.spec.tradable:
         yield "broker nie pozwala otwierac pozycji w obie strony"
     if c.quote is None:
         yield "broker nie podal notowania"

@@ -30,8 +30,6 @@ MONEY = 0.05
 MARGIN = 0.5
 #: Slippage accepted at an entry, as a share of the distance to the stop.
 SLIP = 0.1
-#: Number that MetaTrader uses for "both directions may be opened and closed".
-_FULL_TRADING = 4
 #: Conditions that may pass by themselves within the life of a signal.
 _PASSING = {"quote", "spread"}
 
@@ -182,9 +180,7 @@ def _market(desk: Desk, place: Place, signal: Signal, entry: Entry) -> list[Chec
             if limit is not None
             else "nieznany zwykly spread o tej godzinie",
         ),
-        Check(
-            "symbol_open", spec.trade_mode == _FULL_TRADING, f"tryb handlu instrumentem: {spec.trade_mode}"
-        ),
+        Check("symbol_open", spec.tradable, f"tryb handlu instrumentem: {spec.trade_mode}"),
         Check("time_left", now < last, f"pozycje w tym rynku zamykane sa o {last:%H:%M} UTC"),
         Check(
             "release",

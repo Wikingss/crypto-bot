@@ -13,7 +13,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 
 from desk.broker.base import BrokerError, Market
-from desk.broker.mt5 import LONGEST_PAUSE, SYMBOL_TRADE_MODE_FULL
+from desk.broker.mt5 import LONGEST_PAUSE
 from desk.markets import MARKETS, match
 
 #: Amounts and prices this close are the same. They are taken one after another, and never rest.
@@ -35,10 +35,9 @@ def choose(
 ) -> dict[str, Choice]:
     """A market for which the broker has nothing usable now is missing from the answer.
 
-    `manual` holds names given by the owner. They win over everything, and a wrong one is an error.
+    `manual` holds names given by the owner, for markets of the lab as the settings demand. They win over
+    everything, and one that the broker does not have is an error.
     """
-    if strange := [name for name in manual if name not in MARKETS]:
-        raise BrokerError(f"[symbols]: nieznany rynek {', '.join(strange)}, mozliwe: {', '.join(MARKETS)}")
     names = {symbol: match(symbol) for symbol in market.symbols()}
     choices = {}
     for name in wanted:
@@ -65,7 +64,7 @@ def _usable(market: Market, symbols: Iterable[str]) -> dict[str, float]:
     for symbol in symbols:
         with suppress(BrokerError):
             spec = market.spec(symbol)
-            if spec.trade_mode == SYMBOL_TRADE_MODE_FULL:
+            if spec.tradable:
                 found[symbol] = spec.min_risk(1.0)
     return found
 

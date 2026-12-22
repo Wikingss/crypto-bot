@@ -70,6 +70,11 @@ def test_a_position_without_a_real_stop_cannot_be_sized(distance):
         gold().volume_for(risk_money=10.0, stop_distance=distance)
 
 
+def test_only_full_trading_in_both_directions_is_a_market():
+    modes = {mode: gold(trade_mode=mode).tradable for mode in range(6)}  # 4 is "full" in MetaTrader
+    assert modes == {0: False, 1: False, 2: False, 3: False, 4: True, 5: False}
+
+
 def test_side_knows_its_direction_and_opposite():
     assert Side.LONG * 5 == 5
     assert Side.SHORT * 5 == -5

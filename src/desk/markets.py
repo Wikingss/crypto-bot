@@ -57,8 +57,9 @@ MARKETS: dict[str, Market] = {
 }
 
 # Account types are marked by a separated tag (XAUUSD.raw), a known word or a single letter (XAUUSDm).
+# The country or the exchange of a share is no such tag: GOLD.US is a mining company.
 _TAG = r"(?:CASH|MICRO|MINI|SPOT|PRO|ECN|RAW|STD)"
-_SUFFIX = rf"(?:[._\-+!#]?{_TAG}|[._\-!#][A-Z]{{1,2}}|[CEIKMRSXZ]|[+])?[+]?"
+_SUFFIX = rf"(?:[._\-+!#]?{_TAG}|[._\-!#](?!US|UK|DE|NY|OQ)[A-Z]{{1,2}}|[CEIKMRSXZ]|[+])?[+]?"
 _PATTERNS = {
     name: re.compile(rf"[#.]?(?:{'|'.join((name, *market.aliases))}){_SUFFIX}")
     for name, market in MARKETS.items()
