@@ -530,6 +530,15 @@ def test_what_would_only_happen_once_more_is_not_tried_again(office, db, answer,
     assert "sprobuje ponownie" not in beat.detail
 
 
+def test_a_damaged_report_of_the_lab_does_not_mend_itself_in_a_quarter_of_an_hour(office, tmp_path):
+    (tmp_path / "research").mkdir()
+    (tmp_path / "research" / "results.json").write_text("{", encoding="utf-8")
+    desk = office(now=SATURDAY)
+    for n in range(8):
+        desk.step(SATURDAY + n * QUARTER, times=2)
+    assert [(run["reason"], run["again"]) for run in desk.runs("scientist")] == [("lab_report", None)]
+
+
 @pytest.mark.parametrize(("before", "promised"), [(15, [False]), (16, [True, False])])
 def test_nothing_is_promised_or_tried_outside_of_the_hours_of_a_role(office, before, promised):
     closing = datetime(2027, 1, 5, 21, 45, tzinfo=UTC)
