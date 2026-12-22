@@ -82,8 +82,44 @@ def test_a_day_is_summed_up_in_four_short_lines(db):
         "SYMULACJA, wtorek 05.01.2027",
         "Wynik dnia: +3.20 USD, transakcje: 3, w tym na plus: 1",
         "Srednio na sesje: +1.00 USD (dopiero 2 sesje)",
+        "Sygnaly: brak",
         "Problemy: brak",
     ]
+
+
+def signal(db: Database, now: datetime, ok: bool, mode: str = "DRY_RUN") -> None:
+    db.log("bramka", "gate", {"ok": ok, "mode": mode, "checks": []}, now=now, ref="x")
+
+
+def test_the_signals_of_the_day_are_counted_with_those_that_were_taken(db):
+    """A day without a trade is a different thing when nothing has come and when everything was refused."""
+    equity(db, NOW - timedelta(days=1), 1000)
+    equity(db, NOW, 1000)
+    for ok in (True, False, False, True, False):
+        signal(db, NOW, ok)
+    signal(db, NOW, True, mode="DEMO")
+    signal(db, NOW - timedelta(days=1), True)
+    signal(db, NOW + timedelta(days=1), True)
+    text = reports.daily(db, Mode.DRY_RUN, TUESDAY)
+    assert "Sygnaly: 5, przyjete: 2" in text.splitlines()
+    assert "Sygnaly: 1, przyjete: 1" in reports.daily(db, Mode.DRY_RUN, date(2027, 1, 4)).splitlines()
+
+
+def gate(*why: str, is_open: bool = False) -> board.GateView:
+    return board.GateView(mode="DEMO", open=is_open, blocked_by=list(why))
+
+
+def test_the_summary_says_that_nothing_may_be_opened(db):
+    equity(db, NOW, 1000)
+    late = NOW + timedelta(hours=8)
+    board.post(db, gate("handel automatyczny jest wylaczony"), late)
+    line = "Nowe pozycje: WSTRZYMANE: handel automatyczny jest wylaczony"
+    assert line in reports.daily(db, Mode.DRY_RUN, TUESDAY, now=late).splitlines()
+    assert "WSTRZYMANE" not in reports.daily(db, Mode.DRY_RUN, TUESDAY)  # a report about an old day
+    # others tell that the trader is silent
+    assert "WSTRZYMANE" not in reports.daily(db, Mode.DRY_RUN, TUESDAY, now=late + timedelta(hours=1))
+    board.post(db, gate(is_open=True), late)
+    assert "Nowe pozycje" not in reports.daily(db, Mode.DRY_RUN, TUESDAY, now=late)
 
 
 def test_the_average_covers_the_last_twenty_sessions_with_the_idle_ones(db):
@@ -313,10 +349,30 @@ def test_everything_that_holds_trading_back_is_named(db, ctx, tmp_path):
     halt(db, "obsuniecie 5 procent")
     text = reports.status(ctx, NOW)
     assert "Nowe pozycje: WSTRZYMANE: blokada ryzyka; za godzine NFP" in text
-    stop, risk = marked(text)
+    _, stop, risk = marked(text)
     assert stop.startswith("Zatrzymanie: ")
     assert "spread oszalal" in stop
     assert risk == "Blokada ryzyka: obsuniecie 5 procent"
+
+
+def limits(over: str) -> board.RiskView:
+    numbers = dict.fromkeys(set(board.RiskView.model_fields) - {"halted", "over"}, 0)
+    return board.RiskView.model_validate({"halted": "", "over": over, **numbers})
+
+
+@pytest.mark.parametrize(
+    ("why", "calm"),
+    [
+        (["strata dnia 11.00"], True),  # that is how a bad day should end
+        (["handel automatyczny jest wylaczony"], False),
+        (["handel automatyczny jest wylaczony", "strata dnia 11.00"], False),
+    ],
+)
+def test_a_gate_that_is_shut_needs_attention_unless_only_the_day_is_over(db, ctx, why, calm):
+    board.post_all(db, (gate(*why), limits(over="strata dnia 11.00")), NOW)
+    [line] = [text for text in reports.status(ctx, NOW).splitlines() if "Nowe pozycje" in text]
+    assert "WSTRZYMANE" in line
+    assert line.startswith(" ") is calm
 
 
 def test_a_halt_of_the_other_mode_is_not_mixed_in(db, ctx):

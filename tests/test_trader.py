@@ -204,7 +204,7 @@ def test_a_signal_becomes_one_order_and_the_journal_explains_it(rig):
     assert (sent["symbol"], sent["type"], sent["volume"]) == ("XAUUSD", 0, 0.5)  # 2.50 dollars, stop 5
     assert (sent["sl"], sent["tp"]) == (3595.18, 0.0)
     [decision] = rig.decisions()
-    assert decision["ok"]
+    assert (decision["ok"], decision["mode"]) == (True, "DEMO")
     assert decision["strategy"].startswith("wish-")
     assert (decision["market"], decision["symbol"], decision["side"]) == ("XAUUSD", "XAUUSD", 1)
     assert (decision["volume"], decision["risk"]) == (0.5, pytest.approx(2.5))
@@ -225,6 +225,7 @@ def test_in_a_dry_run_nothing_leaves_the_desk(make):
     rig.until(T + timedelta(seconds=30), every=1)
     assert rig.api.sent == []
     assert (rig.trade["mode"], rig.trade["state"], rig.trade["volume"]) == ("DRY_RUN", "OPEN", 0.5)
+    assert rig.decisions()[0]["mode"] == "DRY_RUN"
     account = rig.view(board.AccountView)
     assert (account.source, account.is_demo, account.login) == ("paper", False, "")
     assert (account.balance, account.currency) == (1000.0, "USD")
@@ -1823,6 +1824,105 @@ def test_experiments_that_are_switched_off_close_the_gate_visibly(make):
     switches.set_experiments(rig.db, True, actor="wlasciciel", now=rig.clock.now())
     rig.wait(6)
     assert rig.view(board.GateView).blocked_by == []
+
+
+def shut(rig: Rig) -> list[str]:
+    """What the owner has heard about a gate that lets nothing through."""
+    return [str(e.payload["message"]) for e in rig.db.events(kind="error") if e.ref.startswith("phone:gate:")]
+
+
+def foreign(rig: Rig) -> None:
+    """Somebody trades by hand on the account of the desk."""
+    rig.api.order_send(
+        {"action": 1, "symbol": "XAUUSD", "type": 0, "volume": 0.01, "price": 3600.18, "magic": 0}
+        | {"sl": 3500.0, "tp": 3700.0, "deviation": 10, "comment": "", "type_time": 0, "type_filling": 0}
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "word"),
+    [
+        (lambda rig: rig.api.terminal.update(trade_allowed=False), "handel automatyczny jest wylaczony"),
+        (lambda rig: rig.api.account.update(trade_allowed=False), "handel automatyczny jest wylaczony"),
+        (foreign, "XAUUSD"),
+    ],
+    ids=["the button", "a read-only account", "a position by hand"],
+)
+def test_the_owner_hears_of_a_desk_that_may_not_open_anything(make, change, word):
+    """Every signal is refused, which is right, and the owner would wait for trades that cannot come."""
+    rig = make()
+    rig.study(trial(Wish(at=OFTEN)))
+    rig.demo()
+    rig.start()
+    change(rig)
+    rig.until(T + timedelta(minutes=4), every=20)  # a quarter of an hour after the start, less a minute
+    assert shut(rig) == []
+    rig.until(T + timedelta(minutes=6), every=20)
+    [text] = shut(rig)
+    assert word in text
+    assert "15 min" in text
+    rig.until(at("14:00"), every=300)
+    assert len(shut(rig)) == 1
+    rig.until(at("16:55"), every=300)
+    rig.until(at("18:14"), every=60)  # the pause between two days does not count
+    assert len(shut(rig)) == 1
+    rig.until(at("18:16"), every=60)
+    assert len(shut(rig)) == 2
+
+
+def test_a_gate_that_opens_in_time_is_no_news(make):
+    rig = make()
+    rig.study(trial(Wish(at="14:00")))
+    rig.demo()
+    rig.start()
+    for _ in range(3):
+        rig.api.terminal["trade_allowed"] = False
+        rig.wait(14 * 60, every=20)
+        rig.api.terminal["trade_allowed"] = True
+        rig.wait(20)
+    assert shut(rig) == []
+
+
+@pytest.mark.parametrize("why", ["the switch", "a halt", "the day", "the connection"])
+def test_what_the_owner_has_heard_already_is_not_told_as_a_shut_gate(make, why):
+    rig = make()
+    rig.study(trial(Wish(at="14:00")))
+    rig.demo()
+    rig.start()
+    if why == "the switch":
+        (rig.ctx.state_dir / "KILL").touch()
+    elif why == "a halt":
+        RiskBook(rig.db, RiskLimits(), Mode.DEMO).halt("audyt", now=rig.clock.now())
+    elif why == "the connection":
+        rig.api.disconnect()
+    else:
+        rig.api.account["balance"] -= 10.5
+    rig.until(T + timedelta(minutes=20), every=20)
+    assert rig.view(board.GateView).open is False
+    assert shut(rig) == []
+
+
+def test_a_desk_without_any_strategy_says_so_on_the_phone(make):
+    rig = make()
+    rig.study(trial(Wish(at="14:00"), name="a"), trial(Wish(at="14:00"), name="b"), verdict="EXPERIMENT")
+    rig.demo()
+    rig.start()
+    rig.wait(16 * 60, every=20)
+    [text] = shut(rig)
+    assert text.count("eksperymenty wylaczone") == 1
+
+
+def test_a_clock_that_was_set_back_does_not_put_off_the_news_of_a_shut_gate(make):
+    rig = make()
+    rig.study(trial(Wish(at="14:00")))
+    rig.demo()
+    rig.api.terminal["trade_allowed"] = False
+    rig.start()
+    rig.wait(60)
+    rig.clock.time -= timedelta(hours=2)
+    rig.api.skew += timedelta(hours=2)
+    rig.wait(17 * 60, every=20)
+    assert len(shut(rig)) == 1
 
 
 def test_an_old_study_is_mentioned_once(make):

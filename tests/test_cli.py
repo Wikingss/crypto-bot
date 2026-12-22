@@ -733,6 +733,16 @@ def test_the_report_is_about_the_last_finished_session_or_a_chosen_day(desk):
     assert "sroda 16.12.2026" in desk("report", "--day", "2026-12-16").out
 
 
+@pytest.mark.parametrize(
+    ("day", "told"), [((), True), (("--day", "2027-01-05"), True), (("--day", "2026-12-16"), False)]
+)
+def test_a_report_about_an_old_day_does_not_speak_of_today(desk, db, day, told):
+    equity(db, datetime(2026, 12, 16, 15, 0, tzinfo=UTC), 1000)
+    shut = board.GateView(mode="DRY_RUN", open=False, blocked_by=["nieznana pozycja"])
+    board.post(db, shut, NOW)
+    assert ("Nowe pozycje: WSTRZYMANE: nieznana pozycja" in desk("report", *day).out) is told
+
+
 def test_a_day_that_is_not_over_is_not_reported_as_a_result(desk, db):
     equity(db, NOW, 1000)
     assert "jeszcze trwa" not in desk("report", "--day", "2027-01-04").out

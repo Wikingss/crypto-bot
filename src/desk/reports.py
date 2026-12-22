@@ -40,8 +40,12 @@ _WEEKDAYS = ("poniedzialek", "wtorek", "sroda", "czwartek", "piatek", "sobota", 
 _NUMBER = re.compile(r"(?<![\w.])(?<![A-Za-z]-)\d{4,}(\d\d)(?!\w|\.\d)")
 
 
-def daily(db: Database, mode: Mode, day: date) -> str:
-    """The result of one trading day, short enough for a phone."""
+def daily(db: Database, mode: Mode, day: date, *, now: datetime | None = None) -> str:
+    """The result of one trading day, short enough for a phone.
+
+    With the present time it also says what holds the desk back since: a day without problems and without
+    trades looks the same when nothing may be opened.
+    """
     source, currency = _origin(db, mode)
     head = f"{_ORIGIN[source]}, {_WEEKDAYS[day.weekday()]} {day:%d.%m.%Y}"
     if not is_session(day):
@@ -57,6 +61,12 @@ def daily(db: Database, mode: Mode, day: date) -> str:
     lines = [head, result, f"Srednio na sesje: {_average(period, performance.WINDOWS[0], currency)}"]
     if not _watched(db, mode, start, end):
         lines.append("Uwaga: brak zapisow rachunku z tego dnia, desk mogl nie pracowac")
+    signals = [e for e in _during(db, start, end, kind="gate") if e.payload.get("mode") == mode.value]
+    taken = sum(e.payload.get("ok") is True for e in signals)
+    lines.append(f"Sygnaly: {len(signals)}, przyjete: {taken}" if signals else "Sygnaly: brak")
+    gate = _last_view(db, board.GateView)
+    if now and gate and _fresh(gate.time, now) and not gate.value.open:
+        lines.append(_shut(gate.value))
 
     found = list(problems(db, start, end))
     alarms = [e for e in found if e.severity == "critical"]
@@ -103,11 +113,17 @@ def _permission(ctx: Context, now: datetime) -> Iterator[_Line]:
     elif gate.value.open:
         yield _Line("Nowe pozycje: dozwolone")
     else:
-        yield _Line(f"Nowe pozycje: WSTRZYMANE: {'; '.join(gate.value.blocked_by)}")
+        risk = _last_view(ctx.db, board.RiskView)
+        over = {risk.value.over} if risk else set()  # that is how a bad day ends, and it ends by itself
+        yield _Line(_shut(gate.value), fine=set(gate.value.blocked_by) <= over)
     if reason := switches.killed(ctx.db, ctx.state_dir):
         yield _Line(f"Zatrzymanie: {reason}", fine=False)
     if reason := halted(ctx.db, mode):
         yield _Line(f"Blokada ryzyka: {reason}", fine=False)
+
+
+def _shut(gate: board.GateView) -> str:
+    return f"Nowe pozycje: WSTRZYMANE: {'; '.join(gate.blocked_by)}"
 
 
 def _processes(db: Database, now: datetime) -> Iterator[_Line]:
@@ -200,12 +216,7 @@ def unsettled(db: Database, mode: Mode, before: datetime | None = None) -> int:
 
 def problems(db: Database, start: datetime, end: datetime) -> Iterator[Event]:
     """Warnings and alarms of a period, newest first, without the decisions of the owner."""
-    before: int | None = None
-    while page := db.events(min_severity="warning", before_id=before):
-        yield from (e for e in page if start <= e.ts < end and e.kind != "control")
-        if page[-1].ts < start:
-            return
-        before = page[-1].id
+    yield from (e for e in _during(db, start, end, min_severity="warning") if e.kind != "control")
 
 
 def private(ctx: Context) -> tuple[str, ...]:
@@ -288,7 +299,7 @@ def _fresh(moment: datetime, now: datetime) -> bool:
     return -AHEAD <= now - moment <= board.SILENCE["trader"]
 
 
-def _last_view[V: (board.AccountView, board.GateView, board.PositionsView)](
+def _last_view[V: (board.AccountView, board.GateView, board.PositionsView, board.RiskView)](
     db: Database, view: type[V]
 ) -> board.Posted[V] | None:
     """The last view of the trader; one written by another version of the program counts as missing."""
@@ -305,6 +316,18 @@ def _origin(db: Database, mode: Mode) -> tuple[str, str]:
         source = "replay"
     same = posted is not None and posted.value.source == source
     return source, posted.value.currency if posted is not None and same else ""
+
+
+def _during(
+    db: Database, start: datetime, end: datetime, *, kind: str | None = None, min_severity: str = "debug"
+) -> Iterator[Event]:
+    """Entries of a period, newest first."""
+    before: int | None = None
+    while page := db.events(kind=kind, min_severity=min_severity, before_id=before):
+        yield from (e for e in page if start <= e.ts < end)
+        if page[-1].ts < start:
+            return
+        before = page[-1].id
 
 
 def _watched(db: Database, mode: Mode, start: datetime, end: datetime) -> bool:

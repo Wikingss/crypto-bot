@@ -48,6 +48,8 @@ _POST = timedelta(seconds=5)
 _RETRIES = (5, 10, 20, 40, 60)
 #: The owner hears of a lost connection after this long, and sooner while something is open.
 _ALARM, _ALARM_HOLDING = timedelta(minutes=15), timedelta(minutes=2)
+#: Conditions of the gate that have a message of their own, so the owner knows already.
+_TOLD = {"kill", "connection", "halt", "day"}
 #: A terminal that runs and answers nobody is started anew after this long, at most once an hour.
 _MUTE, _MUTE_HOLDING, _MUTE_AGAIN = timedelta(minutes=10), timedelta(minutes=3), timedelta(hours=1)
 #: Errors of the package that a new start of the terminal cures: from the first one down the program could
@@ -140,6 +142,8 @@ class Trader:
         self._asked: datetime | None = None
         self._lost: datetime | None = None
         self._lost_told = False
+        self._shut: datetime | None = None
+        """Since when nothing may be opened, for a reason that its owner has not heard of."""
         self._timeless = False
         """The terminal answers, and only the time of its server is not known."""
         self._gone: bool | None = None
@@ -180,6 +184,7 @@ class Trader:
         self._again = self._day_again = now
         self._lost, self._outage = self._lost and now, self._outage and now
         self._mute, self._asked = self._mute and now, self._asked and now
+        self._shut = self._shut and now
         if self._day is not None:
             self._day.again.update(dict.fromkeys(self._day.again, now))
 
@@ -538,6 +543,7 @@ class Trader:
             "side": int(signal.side),
             "signal_time": iso(signal.bar_close),
             "ok": verdict.ok,
+            "mode": books.mode.value,
             "volume": verdict.volume,
             "risk": verdict.risk,
             "checks": [{"name": c.name, "ok": c.ok, "detail": c.detail} for c in verdict.checks],
@@ -735,7 +741,7 @@ class Trader:
         if not self._due_to_post(now):
             return
         desk, exposures = self._read(books), books.executor.exposures()
-        blocked = list(self._blocked(books, desk, entries))
+        blocked = list(self._blocked(desk, entries))
         account = desk.account
         source = "mt5" if books.mode is Mode.DEMO else "paper"
         views = (
@@ -752,7 +758,7 @@ class Trader:
                 hedging=account.hedging,
             ),
             _terminal_view(desk.terminal),
-            board.GateView(mode=books.mode.value, open=not blocked, blocked_by=blocked),
+            board.GateView(mode=books.mode.value, open=not blocked, blocked_by=[c.detail for c in blocked]),
             books.book.view(exposures),
             board.PositionsView(rows=list(self._positions(books.executor.holdings))),
             board.SymbolsView(rows=list(self._symbols(day, now)) if day else []),
@@ -762,6 +768,7 @@ class Trader:
         if day:
             troubles = {m: p.trouble for m, p in day.pulses.items() if p.trouble} | troubles
             self._tell_about_prices(day, now)
+        self._tell_about_the_gate(blocked, now)
         details = [t if m in t else f"{m}: {t}" for m, t in troubles.items()]
         if day and day.absent:
             details.insert(0, f"bez instrumentu: {', '.join(day.absent)}")
@@ -778,16 +785,30 @@ class Trader:
             text = "; ".join(bad) + ". Dopoki to trwa, nic sie tam nie otworzy. Jezeli to nie swieto na tym"
             self._say("error", f"{text} rynku, sprawdz terminal i zegar", ref=ref, severity="warning")
 
-    def _blocked(self, books: _Books, desk: gate.Desk, entries: Sequence[Entry]) -> Iterator[str]:
+    def _tell_about_the_gate(self, blocked: Sequence[Check], now: datetime) -> None:
+        """A shut gate is safe, but its owner may wait for weeks for a trade that cannot come."""
+        why = "; ".join(c.detail for c in blocked if c.name not in _TOLD)
+        if not why or not is_market_open(now):
+            self._shut = None
+            return
+        self._shut = self._shut or now
+        lasts, ref = now - self._shut, f"phone:gate:{trading_day(now)}"
+        if lasts >= _ALARM and not self._db.events(kind="error", ref=ref, limit=1):
+            minutes = f"{lasts.total_seconds() / 60:.0f} min"
+            text = f"od {minutes} nic nie moze sie otworzyc: {why}"
+            self._say("error", text, ref=ref, severity="warning")
+
+    def _blocked(self, desk: gate.Desk, entries: Sequence[Entry]) -> Iterator[Check]:
         """Everything that keeps every order from being sent now."""
-        yield from (c.detail for c in gate.standing(desk) if not c.ok)
+        yield from (c for c in gate.standing(desk) if not c.ok)
         admitted = [gate.admitted(desk, e) for e in entries]
         if not any(c.ok for c in admitted):
-            yield from dict.fromkeys(c.detail for c in admitted)
+            yield from dict.fromkeys(admitted)
         if not entries:
-            yield "w badaniu (research/results.json) nie ma strategii dopuszczonej do handlu"
+            text = "w badaniu (research/results.json) nie ma strategii dopuszczonej do handlu"
+            yield Check("strategy", False, text)
         elif (day := self._day) and day.absent and not (day.tapes or day.unread):
-            yield f"bez instrumentu: {', '.join(day.absent)}"
+            yield Check("symbol", False, f"bez instrumentu: {', '.join(day.absent)}")
 
     def _positions(self, holdings: Sequence[Holding]) -> Iterator[board.PositionView]:
         for h in holdings:

@@ -392,7 +392,9 @@ def _report(args: argparse.Namespace) -> None:
         day, today = args.day or last_session(now), trading_day(now)
         if day > today:
             raise _Refused(f"dzien {day:%d.%m.%Y} jeszcze sie nie zaczal")
-        _say(ctx, daily(ctx.db, switches.mode(ctx.db), day))
+        # what holds the desk back now says nothing about a day in the past
+        present = now if day in (today, last_session(now)) else None
+        _say(ctx, daily(ctx.db, switches.mode(ctx.db), day, now=present))
         if day == today and is_session(day):
             print("Ten dzien jeszcze trwa, wynik moze sie zmienic.")
 

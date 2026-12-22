@@ -628,7 +628,7 @@ class Supervisor:
             return
         mode, ref = switches.mode(db), f"{PHONE}summary:{day}"
         if performance.days(db, mode, day, 1) and not db.events(ref=ref, limit=1):
-            db.log("supervisor", "system", {"message": daily(db, mode, day)}, now=now, ref=ref)
+            db.log("supervisor", "system", {"message": daily(db, mode, day, now=now)}, now=now, ref=ref)
         self._summed = day
 
     def _copy(self) -> None:
