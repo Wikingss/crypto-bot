@@ -246,6 +246,15 @@ def test_alerts_are_warnings_and_worse_newest_first(ctx: Context, client: TestCl
     assert data["next"] is None
 
 
+def test_alerts_mask_the_number_of_any_account(ctx: Context, client: TestClient):
+    # the terminal can be logged in to another account than the one in the settings
+    said = "w terminalu jest rachunek 5019967"
+    ctx.db.log("trader", "error", {"message": said, "steps": [said]}, now=NOW, severity="critical")
+    (row,) = client.get("/api/alerts").json()["rows"]
+    assert row["text"] == row["payload"]["message"] == "w terminalu jest rachunek ***67"
+    assert row["payload"]["steps"] == ["w terminalu jest rachunek ***67"]
+
+
 def test_alerts_can_be_paged(ctx: Context, client: TestClient):
     numbers = [ctx.db.log("a", "error", {"i": i}, now=NOW, severity="warning") for i in range(5)][::-1]
     first = client.get("/api/alerts?limit=3").json()

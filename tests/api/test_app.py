@@ -1,6 +1,7 @@
 """How the panel's server behaves whatever is asked: who may ask, what leaks, what happens when it breaks."""
 
 import asyncio
+import errno
 import mimetypes
 import socket
 import sqlite3
@@ -18,6 +19,7 @@ from typing import Any
 import httpx
 import pytest
 import uvicorn
+from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 
 from desk import board, scanner, supervisor, switches
@@ -41,6 +43,46 @@ def locked(ctx: Context) -> Iterator[None]:
     finally:
         other.execute("ROLLBACK")
         other.close()
+
+
+def seen_at(ctx: Context, moment: datetime) -> bool:
+    """Wait for the sign of life of this moment. It comes from another thread, on a slow disk a bit later."""
+    for _ in range(1000):
+        beat = board.beats(ctx.db).get("api")
+        if beat is not None and beat.time == moment:
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def on_port(ctx: Context, port: int) -> Context:
+    return replace(ctx, settings=ctx.settings.model_copy(update={"api": ApiSettings(port=port)}))
+
+
+@contextmanager
+def serving(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[int, uvicorn.Server]]:
+    """The real server on a free port, stopped at the end as the supervisor does it."""
+    ready, servers = threading.Event(), []
+
+    class Watched(uvicorn.Server):
+        async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+            await super().startup(sockets)
+            servers.append(self)
+            ready.set()
+
+    monkeypatch.setattr(uvicorn, "Server", Watched)
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+    thread = threading.Thread(target=api.run, args=(on_port(ctx, port),))
+    thread.start()
+    try:
+        assert ready.wait(10)
+        yield port, servers[0]
+    finally:
+        for server in servers:
+            server.should_exit = True
+        thread.join(10)
+    assert not thread.is_alive()
 
 
 # -- who may ask ---------------------------------------------------------------------------------
@@ -195,18 +237,22 @@ def test_an_unexpected_error_is_told_without_its_details(ctx: Context, monkeypat
 
 
 @pytest.fixture
-def running(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    """A server that has just started, with little patience for a locked database."""
-    monkeypatch.setattr(api, "PATIENCE_MS", 20)
-    with TestClient(api.create_app(ctx), base_url=HOME) as client:
+def running(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> Iterator[httpx.Client]:
+    """The real server, just started, with little patience for a locked database."""
+    monkeypatch.setattr(api, "PATIENCE", 0.2)
+    with (
+        serving(ctx, monkeypatch) as (port, _),
+        httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False, timeout=30) as client,
+    ):
+        assert seen_at(ctx, NOW)  # by itself it writes nothing more in the next ten seconds
         yield client
 
 
 def test_nobody_waits_longer_than_the_panel_pauses_between_two_questions():
-    assert api.PATIENCE_MS < 5000
+    assert api.PATIENCE < 5
 
 
-def test_a_locked_database_is_reported_and_not_waited_for(ctx: Context, running: TestClient):
+def test_a_locked_database_is_reported_and_not_waited_for(ctx: Context, running: httpx.Client):
     # nobody has asked anything yet, and a full page of the panel asks many things at once
     pages = ["overview", "positions", "trades", "equity", "daily", "monthly", "markets", "alerts"]
     with ThreadPoolExecutor(len(pages)) as panel:
@@ -233,7 +279,7 @@ def slow_reader(ctx: Context) -> Iterator[None]:
         yield
 
 
-def test_a_write_that_gives_up_shuts_nobody_out(ctx: Context, running: TestClient):
+def test_a_write_that_gives_up_shuts_nobody_out(ctx: Context, running: httpx.Client):
     # an open transaction of the panel would keep even the trader from reading, until the panel is stopped
     ctx.db.query("PRAGMA busy_timeout = 20")
     with slow_reader(ctx):
@@ -247,7 +293,7 @@ def test_a_write_that_gives_up_shuts_nobody_out(ctx: Context, running: TestClien
     api.Pulse(ctx).step()
 
 
-def test_a_damaged_database_is_reported_as_damaged(ctx: Context, running: TestClient):
+def test_a_damaged_database_is_reported_as_damaged(ctx: Context, running: httpx.Client):
     ctx.db.path.write_bytes(b"to nie jest baza danych" * 1000)
     answer = running.get("/api/overview")
     assert answer.status_code == 503
@@ -292,6 +338,7 @@ def test_an_unknown_address_gets_an_answer_in_the_same_form(client: TestClient):
         ("trades?limit=501", "limit"),
         ("trades?limit=duzo", "limit"),
         ("trades?mode=REAL", "mode"),
+        ("trades?before=" + "x" * 101, "before"),
         ("equity?days=0", "days"),
         ("equity?days=3651", "days"),
         ("daily?sessions=0", "sessions"),
@@ -368,12 +415,15 @@ def test_nothing_secret_leaves_the_server_wherever_it_was_written_down(
     assert told >= 20  # the sentences themselves are there
 
 
-def test_a_placeholder_for_a_key_does_not_eat_the_letters_of_every_text(ctx: Context):
-    ctx = replace(ctx, secrets=replace(ctx.secrets, anthropic_api_key="x", ping_url="-"))
-    text = "exclusive: extra-long text"
-    board.post(ctx.db, GATE.model_copy(update={"blocked_by": [text]}), NOW)
-    client = TestClient(api.create_app(ctx), base_url=HOME)
-    assert client.get("/api/overview").json()["gate"]["blocked_by"] == [text]
+def test_only_a_whole_secret_is_taken_out_of_a_text(ctx: Context):
+    # a placeholder for a key would eat the letters of every text, and a ticket can contain the login
+    broker = ctx.settings.broker.model_copy(update={"login": 10012345})
+    settings = ctx.settings.model_copy(update={"broker": broker})
+    secrets = replace(ctx.secrets, anthropic_api_key="x", ping_url="-")
+    texts = ["exclusive: extra-long text", "pozycja 9100123456"]
+    board.post(ctx.db, GATE.model_copy(update={"blocked_by": texts}), NOW)
+    client = TestClient(api.create_app(replace(ctx, settings=settings, secrets=secrets)), base_url=HOME)
+    assert client.get("/api/overview").json()["gate"]["blocked_by"] == texts
 
 
 # -- the pages of the dashboard ------------------------------------------------------------------
@@ -444,6 +494,17 @@ def test_no_way_of_writing_a_path_leads_out_of_the_dashboard(ctx: Context, built
     assert b"nie dla panelu" not in body
     assert str(built).encode() not in body
     assert headers["x-content-type-options"] == "nosniff"
+
+
+def test_a_name_that_no_file_on_windows_can_have_is_not_found(ctx: Context, built: Path, monkeypatch):
+    def look_up(self: StaticFiles, path: str) -> None:
+        # what Windows answers to a name that is too long: WinError 123, which is no ENAMETOOLONG
+        raise OSError(errno.EINVAL, "The filename, directory name, or volume label syntax is incorrect", path)
+
+    monkeypatch.setattr(StaticFiles, "lookup_path", look_up)
+    status, _, body = request(ctx, "GET", "/" + "a" * 5000)
+    assert status == 404
+    assert "Nie ma takiego adresu." in body.decode()
 
 
 def test_the_files_of_the_dashboard_are_hardened_too(ctx: Context, built: Path):
@@ -596,7 +657,7 @@ def test_a_huge_request_is_not_read_to_its_end(ctx: Context):
     assert 1000 - len(pieces) == api.MOST_BYTES // 1024 + 1
 
 
-def test_the_kill_switch_works_while_the_database_is_locked(ctx: Context, running: TestClient):
+def test_the_kill_switch_works_while_the_database_is_locked(ctx: Context, running: httpx.Client):
     with locked(ctx), ThreadPoolExecutor(1) as owner:
         pressed = owner.submit(running.post, "/api/kill", json={"reason": "stop"}, headers=KILL)
         answer = pressed.result(timeout=8)  # somebody is waiting for this one
@@ -652,10 +713,10 @@ def test_a_file_without_the_reason_is_still_a_stop(
     assert answer.json()["journaled"] is False
 
 
-def test_many_fingers_on_the_kill_switch_at_once_do_no_harm(ctx: Context, running: TestClient):
-    with ThreadPoolExecutor(8) as crowd:
+def test_many_fingers_on_the_kill_switch_at_once_do_no_harm(ctx: Context):
+    with TestClient(api.create_app(ctx), base_url=HOME) as client, ThreadPoolExecutor(8) as crowd:
         pressed = [
-            crowd.submit(running.post, "/api/kill", json={"reason": f"powod {i}"}, headers=KILL)
+            crowd.submit(client.post, "/api/kill", json={"reason": f"powod {i}"}, headers=KILL)
             for i in range(16)
         ]
         assert {p.result(timeout=20).status_code for p in pressed} == {200}
@@ -672,16 +733,6 @@ def test_nothing_but_the_kill_switch_can_be_changed_from_the_panel(ctx: Context)
 
 
 # -- the process ---------------------------------------------------------------------------------
-
-
-def seen_at(ctx: Context, moment: datetime) -> bool:
-    """Wait for the sign of life of this moment. It comes from another thread, on a slow disk a bit later."""
-    for _ in range(1000):
-        beat = board.beats(ctx.db).get("api")
-        if beat is not None and beat.time == moment:
-            return True
-        time.sleep(0.01)
-    return False
 
 
 def test_the_process_shows_signs_of_life(ctx: Context, built: Path):
@@ -724,54 +775,36 @@ def test_a_missing_dashboard_shows_in_the_sign_of_life(
     assert "panel" in beat.detail
 
 
-def test_queries_stay_on_a_few_lasting_threads(ctx: Context, monkeypatch: pytest.MonkeyPatch):
+def test_slow_questions_hold_up_neither_the_others_nor_the_kill_switch(
+    ctx: Context, monkeypatch: pytest.MonkeyPatch
+):
+    begun, go_on, threads = threading.Semaphore(0), threading.Event(), set()
+    answer, before = queries.overview, threading.enumerate()
+
+    def slow(context: Context) -> object:
+        threads.add(threading.current_thread())
+        begun.release()
+        go_on.wait(20)
+        return answer(context)
+
+    monkeypatch.setattr(queries, "overview", slow)
+    with TestClient(api.create_app(ctx), base_url=HOME) as client, ThreadPoolExecutor(20) as crowd:
+        try:
+            asked = [crowd.submit(client.get, "/api/overview")]
+            assert begun.acquire(timeout=10)
+            assert crowd.submit(client.get, "/api/health").result(timeout=10).status_code == 200
+            asked += [crowd.submit(client.get, "/api/overview") for _ in range(3 * api.THREADS)]
+            assert all(begun.acquire(timeout=10) for _ in range(api.THREADS - 1))
+            pressed = crowd.submit(client.post, "/api/kill", json={"reason": "stop"}, headers=KILL)
+            assert pressed.result(timeout=10).status_code == 200
+        finally:
+            go_on.set()
+        assert {a.result(timeout=20).status_code for a in asked} == {200}
     # every thread keeps a database connection until the end of the process, so threads that come and go,
     # like those of the framework, would pile up open files for months
-    seen: set[str] = set()
-    original, others = queries.health, threading.enumerate()
-
-    def spy(context: Context) -> object:
-        seen.add(threading.current_thread().name)
-        return original(context)
-
-    monkeypatch.setattr(queries, "health", spy)
-    with TestClient(api.create_app(ctx), base_url=HOME) as client:
-        for _ in range(3 * api.THREADS):
-            assert client.get("/api/health").status_code == 200
-    assert len(seen) <= api.THREADS
-    assert all(name.startswith("api") for name in seen)
+    assert len(threads) == api.THREADS
     # whoever closes the database afterwards must not take it away from a query
-    assert not [t.name for t in threading.enumerate() if t not in others]
-
-
-def on_port(ctx: Context, port: int) -> Context:
-    return replace(ctx, settings=ctx.settings.model_copy(update={"api": ApiSettings(port=port)}))
-
-
-@contextmanager
-def serving(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[int, uvicorn.Server]]:
-    """The real server on a free port, stopped at the end as the supervisor does it."""
-    ready, servers = threading.Event(), []
-
-    class Watched(uvicorn.Server):
-        async def startup(self, sockets: list[socket.socket] | None = None) -> None:
-            await super().startup(sockets)
-            servers.append(self)
-            ready.set()
-
-    monkeypatch.setattr(uvicorn, "Server", Watched)
-    with socket.create_server(("127.0.0.1", 0)) as free:
-        port = free.getsockname()[1]
-    thread = threading.Thread(target=api.run, args=(on_port(ctx, port),))
-    thread.start()
-    try:
-        assert ready.wait(10)
-        yield port, servers[0]
-    finally:
-        for server in servers:
-            server.should_exit = True
-        thread.join(10)
-    assert not thread.is_alive()
+    assert not [t.name for t in threading.enumerate() if t not in before]
 
 
 def test_the_server_answers_on_its_port_until_it_is_stopped(ctx: Context, monkeypatch: pytest.MonkeyPatch):
@@ -802,7 +835,7 @@ def test_a_request_with_two_names_or_none_is_refused(
 def test_a_request_under_way_is_answered_before_the_server_ends(
     ctx: Context, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(api, "PATIENCE_MS", 500)
+    monkeypatch.setattr(api, "PATIENCE", 0.5)
     with ThreadPoolExecutor(1) as panel, serving(ctx, monkeypatch) as (port, server), locked(ctx):
         begun = threading.Event()
         original = queries.overview
@@ -845,7 +878,7 @@ def test_a_connection_outlives_the_pause_between_two_questions_of_the_panel(conf
 def test_the_server_ends_before_the_supervisor_loses_patience(config: uvicorn.Config):
     # half a request, from a phone that lost its network, would hold it up for ever
     assert config.timeout_graceful_shutdown is not None
-    assert config.timeout_graceful_shutdown + api.PATIENCE_MS / 1000 < supervisor.PATIENCE
+    assert config.timeout_graceful_shutdown + api.PATIENCE < supervisor.PATIENCE
 
 
 def test_a_taken_port_is_explained(ctx: Context):

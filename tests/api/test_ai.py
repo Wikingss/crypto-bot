@@ -35,6 +35,12 @@ def test_a_desk_without_a_key_says_so(client: TestClient):
     assert (data["usage"], data["runs"], data["reports"], data["proposals"]) == ([], [], [], [])
 
 
+def test_agents_that_are_switched_off_are_shown_as_off(ctx: Context):
+    off = ctx.settings.model_copy(update={"ai": ctx.settings.ai.model_copy(update={"enabled": False})})
+    client = TestClient(create_app(replace(ctx, settings=off)), base_url=HOME)
+    assert client.get("/api/ai").json()["enabled"] is False
+
+
 def test_the_key_itself_never_leaves_the_server(ctx: Context):
     rich = replace(ctx, secrets=replace(ctx.secrets, anthropic_api_key="sk-ant-tajne"))
     answer = TestClient(create_app(rich), base_url=HOME).get("/api/ai")

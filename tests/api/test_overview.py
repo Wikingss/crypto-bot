@@ -1,6 +1,7 @@
 """The first page: whose money it is, may the desk trade, is everybody alive, and how old is all this."""
 
 import math
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 from desk import board, performance, switches
 from desk.context import Context
 from desk.domain import Mode
-from desk.store.db import iso, parse
+from desk.store.db import Database, iso, parse
 from tests.api.conftest import NOW, StoppedClock
 from tests.factories import equity, intent
 
@@ -384,6 +385,41 @@ def test_a_replay_is_shown_at_the_moment_that_it_has_reached(ctx: Context, clien
         assert parse(client.get(f"/api/{page}").json()["now"]) == NOW
 
 
+def test_an_answer_does_not_mix_two_steps_of_a_replay(
+    ctx: Context, client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    # each of its steps is a minute further, and a view from the future would count as old
+    moment = datetime(2026, 3, 6, 15, tzinfo=UTC)
+    views = (
+        ACCOUNT.model_copy(update={"source": "replay"}), TERMINAL, GATE, RISK,
+        board.PositionsView(rows=[POSITION]), board.SymbolsView(rows=[QUOTE]),
+    )  # fmt: skip
+    board.post_all(ctx.db, views, moment)
+
+    def restless(read: Callable[..., Any]) -> Callable[..., Any]:
+        def reading(db: Database, sql: str, *args: Any) -> Any:
+            nonlocal moment
+            found = read(db, sql, *args)
+            if "FROM board" in sql:
+                moment += timedelta(minutes=1)
+                board.post_all(db, views, moment)
+            return found
+
+        return reading
+
+    for name in ("one", "query"):
+        monkeypatch.setattr(Database, name, restless(getattr(Database, name)))
+    data = client.get("/api/overview").json()
+    seen = {name: data[name] for name in ("account", "terminal", "gate", "risk")}
+    seen["positions"] = client.get("/api/positions").json()["table"]
+    seen["quotes"] = client.get("/api/markets").json()["quotes"]
+    assert {name: (view["stale"], view["age_seconds"]) for name, view in seen.items()} == dict.fromkeys(
+        seen, (False, 0.0)
+    )
+    assert {view["as_of"] for view in list(seen.values())[:4]} == {data["now"]}
+    assert data["today"]["open_profit"] == POSITION.profit
+
+
 @pytest.mark.parametrize(
     ("rollover", "ended", "begun"),
     [
@@ -413,9 +449,11 @@ def test_the_day_changes_at_the_rollover_to_the_second(
 @pytest.mark.parametrize(
     ("moment", "day", "session", "market_open", "flat_by"),
     [
-        # Saturday noon; Sunday 18:30 in New York already belongs to Monday; Christmas Eve ends early
+        # Saturday noon; Sunday 18:30 in New York already belongs to Monday; the pause after five o'clock
+        # belongs to the next day; Christmas Eve ends early
         (datetime(2027, 1, 9, 17, tzinfo=UTC), "2027-01-09", False, False, None),
         (datetime(2027, 1, 10, 23, 30, tzinfo=UTC), "2027-01-11", True, True, "2027-01-11T21:45:00Z"),
+        (datetime(2027, 1, 11, 22, 30, tzinfo=UTC), "2027-01-12", True, False, "2027-01-12T21:45:00Z"),
         (datetime(2026, 12, 24, 15, tzinfo=UTC), "2026-12-24", True, True, "2026-12-24T17:45:00Z"),
         (datetime(2026, 12, 25, 15, tzinfo=UTC), "2026-12-25", False, True, None),
     ],

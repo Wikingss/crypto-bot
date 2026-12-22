@@ -23,7 +23,7 @@ from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 from desk import board, calendar_feed, performance, releases, scanner, switches
 from desk.ai.budget import RESERVED, Budget
 from desk.api import models
-from desk.clock import NEW_YORK, ROLLOVER, flat_deadline, is_market_open, is_session, trading_day
+from desk.clock import flat_deadline, is_market_open, is_session, trading_day
 from desk.context import Context
 from desk.domain import Mode
 from desk.lab import report
@@ -96,15 +96,16 @@ class NotFound(LookupError):
 
 
 def overview(ctx: Context) -> models.Overview:
-    now = _now(ctx)
+    views = _views(ctx.db)
+    now = _now(ctx, views)
     origin = _origin(ctx)
     history = _history(ctx.db, origin.mode, now)
     finished = [d for d in history if _finished(d.day, now)]
     short, long = performance.WINDOWS
-    gate = _posted(ctx.db, board.GateView)
-    account = _posted(ctx.db, board.AccountView)
-    risk = _posted(ctx.db, board.RiskView)
-    terminal = _posted(ctx.db, board.TerminalView)
+    gate = _posted(views, board.GateView)
+    account = _posted(views, board.AccountView)
+    risk = _posted(views, board.RiskView)
+    terminal = _posted(views, board.TerminalView)
     processes = _processes(ctx)
     return models.Overview(
         now=now,
@@ -116,17 +117,18 @@ def overview(ctx: Context) -> models.Overview:
         terminal=terminal
         and models.Terminal(**_seen(terminal.time, now), **_fields(terminal.value, models.Terminal)),
         processes=processes,
-        today=_today(ctx, now, history),
+        today=_today(views, now, history),
         last_20=_figures(finished[-short:]),
         last_60=_figures(finished[-long:]),
         total=_figures(finished),
-        problems=_problems(ctx.db, processes, now),
+        problems=_problems(views, processes, now),
     )
 
 
 def health(ctx: Context) -> models.Health:
-    now = _now(ctx)
-    problems = _problems(ctx.db, _processes(ctx), now)
+    views = _views(ctx.db)
+    now = _now(ctx, views)
+    problems = _problems(views, _processes(ctx), now)
     return models.Health(now=now, ok=not problems, problems=problems)
 
 
@@ -150,11 +152,11 @@ def _account(posted: board.Posted[board.AccountView], now: datetime) -> models.A
     return models.Account(**_seen(posted.time, now), **fields | {"login": f"***{posted.value.login[-2:]}"})
 
 
-def _today(ctx: Context, now: datetime, history: Sequence[performance.Day]) -> models.Today:
+def _today(views: _Views, now: datetime, history: Sequence[performance.Day]) -> models.Today:
     day = trading_day(now)
     session = is_session(day)
     closed = history[-1] if history and history[-1].day == day else performance.Day(day)
-    posted = _posted(ctx.db, board.PositionsView)
+    posted = _posted(views, board.PositionsView)
     fresh = posted.value.rows if posted is not None and not _stale(posted.time, now) else None
     return models.Today(
         day=day,
@@ -188,7 +190,7 @@ def _processes(ctx: Context) -> list[models.Process]:
     return found
 
 
-def _problems(db: Database, processes: Sequence[models.Process], now: datetime) -> list[str]:
+def _problems(views: _Views, processes: Sequence[models.Process], now: datetime) -> list[str]:
     found = []
     for p in processes:
         if p.age_seconds is None:
@@ -199,18 +201,18 @@ def _problems(db: Database, processes: Sequence[models.Process], now: datetime) 
             found.append(f"Proces „{p.label}” zgłasza błąd: {p.detail}")
     if not any(p.name == "trader" and p.alive for p in processes):
         return found  # that its data is old follows from this
-    account = _posted(db, board.AccountView)
+    account = _posted(views, board.AccountView)
     if account is not None and account.value.source == "mt5" and not account.value.is_demo:
         found.append("Zalogowany rachunek nie jest rachunkiem demo. System nie wyśle żadnego zlecenia.")
-    views = {
+    expected = {
         "rachunek": account,
-        "MetaTrader": _posted(db, board.TerminalView),
-        "bramka zleceń": _posted(db, board.GateView),
-        "limity ryzyka": _posted(db, board.RiskView),
-        "pozycje": _posted(db, board.PositionsView),
-        "notowania": _posted(db, board.SymbolsView),
+        "MetaTrader": _posted(views, board.TerminalView),
+        "bramka zleceń": _posted(views, board.GateView),
+        "limity ryzyka": _posted(views, board.RiskView),
+        "pozycje": _posted(views, board.PositionsView),
+        "notowania": _posted(views, board.SymbolsView),
     }
-    for label, posted in views.items():
+    for label, posted in expected.items():
         if posted is None:
             found.append(f"Program handlowy nie podał danych: {label}.")
         elif _stale(posted.time, now):
@@ -222,8 +224,8 @@ def _problems(db: Database, processes: Sequence[models.Process], now: datetime) 
 
 
 def positions(ctx: Context) -> models.Positions:
-    now = _now(ctx)
-    posted = _posted(ctx.db, board.PositionsView)
+    views = _views(ctx.db)
+    now, posted = _now(ctx, views), _posted(views, board.PositionsView)
     table = posted and models.PositionTable(
         **_seen(posted.time, now),
         rows=[
@@ -380,7 +382,7 @@ def monthly(ctx: Context, mode: models.Mode | None) -> models.Monthly:
         begin, end = date(year, month, 1), date(year + month // 12, month % 12 + 1, 1)
         first = ctx.db.one(
             "SELECT equity FROM equity WHERE mode = ? AND ts >= ? AND ts < ? ORDER BY ts LIMIT 1",
-            (origin.mode, iso(_opens(begin)), iso(_opens(end))),
+            (origin.mode, iso(performance.opening(begin)), iso(performance.opening(end))),
         )
         start = None if first is None else _number(first["equity"])
         figures = performance.metrics(list(group))
@@ -596,8 +598,8 @@ _REGIMES = {float(kind): kind.name for kind in Regime if kind is not Regime.UNKN
 
 
 def markets(ctx: Context) -> models.Markets:
-    now = _now(ctx)
-    posted = _posted(ctx.db, board.SymbolsView)
+    views = _views(ctx.db)
+    now, posted = _now(ctx, views), _posted(views, board.SymbolsView)
     scan = None
     if (time := scanner.scanned_at(ctx.db)) is not None:
         # nobody scans while the market sleeps, so the last scan of Friday stays the newest there can be
@@ -795,10 +797,19 @@ def _in_words(decision: Mapping[str, Any]) -> str:
 # -- whose money, how old ------------------------------------------------------------------------
 
 
-def _now(ctx: Context) -> datetime:
+type _Views = Mapping[str, sqlite3.Row]
+
+
+def _views(db: Database) -> _Views:
+    """Everything that the trader has posted, read at once. One by one the views of an answer could come from
+    two of its steps, and in a replay those are minutes apart."""
+    return {r["name"]: r for r in db.query("SELECT name, ts, payload FROM board")}
+
+
+def _now(ctx: Context, views: _Views | None = None) -> datetime:
     """The moment that an answer about the desk's work is about. For a replay it is the one that the replay
     has reached: on the clock of the server its last sessions would be months of nothing."""
-    account = _posted(ctx.db, board.AccountView)
+    account = _posted(_views(ctx.db) if views is None else views, board.AccountView)
     if account is not None and account.value.source == "replay":
         return account.time
     return ctx.clock.now()
@@ -807,7 +818,7 @@ def _now(ctx: Context) -> datetime:
 def _origin(ctx: Context, mode: models.Mode | None = None) -> models.Origin:
     """A replay has a database of its own, so what the trader says about it holds for every row here."""
     chosen = mode or ("DEMO" if switches.mode(ctx.db) is Mode.DEMO else "DRY_RUN")
-    account = _posted(ctx.db, board.AccountView)
+    account = _posted(_views(ctx.db), board.AccountView)
     source: models.Source = "mt5" if chosen == "DEMO" else "paper"
     if account is not None and account.value.source == "replay":
         source = "replay"
@@ -826,10 +837,13 @@ def _posted[
         board.SymbolsView,
         board.TerminalView,
     )
-](db: Database, view: type[V]) -> board.Posted[V] | None:
-    """The last view of the trader. One that another version of the program wrote counts as not posted."""
+](views: _Views, view: type[V]) -> board.Posted[V] | None:
+    """The last view of this kind. One that another version of the program wrote counts as not posted."""
+    row = views.get(view.__name__)
+    if row is None:
+        return None
     try:
-        return board.read(db, view)
+        return board.Posted(view.model_validate_json(row["payload"]), parse(row["ts"]))
     except ValidationError:
         return None
 
@@ -866,11 +880,6 @@ def _last_open(now: datetime) -> datetime:
 def _finished(day: date, now: datetime) -> bool:
     """By then every position is closed and nothing new is opened until the next session."""
     return flat_deadline(day) <= now
-
-
-def _opens(day: date) -> datetime:
-    """A trading day begins on the evening before."""
-    return datetime.combine(day - timedelta(days=1), ROLLOVER, NEW_YORK)
 
 
 def _history(

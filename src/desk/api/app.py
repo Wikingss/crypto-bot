@@ -10,15 +10,16 @@ needs a header that a foreign page is not allowed to send.
 from __future__ import annotations
 
 import asyncio
+import errno
 import mimetypes
 import os
 import re
 import sqlite3
 import sys
-import threading
 from collections.abc import AsyncIterator, Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Concatenate, Literal
 
@@ -36,14 +37,15 @@ from desk import board, switches
 from desk.api import models, queries
 from desk.context import Context
 from desk.reports import private
+from desk.store.db import Database
 
 #: The built dashboard, see `dashboard/` in the repository.
 STATIC = Path(__file__).parent / "static"
 #: Seconds between two signs of life.
 BEAT = 10
-#: Threads for queries, and how long one waits for a locked database: the panel asks again anyway.
+#: Threads for queries, and seconds that one waits for a locked database: the panel asks again anyway.
 THREADS = 4
-PATIENCE_MS = 3000
+PATIENCE = 3.0
 #: Seconds for which a silent connection is kept. The panel asks every 5 and every 60 seconds; if the server
 #: hung up just then, a question would get lost, and Tailscale does not repeat the one that stops the desk.
 KEEP_ALIVE = 75
@@ -90,21 +92,8 @@ class Workers:
     """
 
     def __init__(self, ctx: Context, count: int) -> None:
-        self._ctx, self._count = ctx, count
+        self._ctx = ctx
         self._pool = ThreadPoolExecutor(count, thread_name_prefix="api")
-
-    async def open(self) -> None:
-        """Connect every thread before the first question: a new connection would wait fifteen seconds for a
-        locked database, an open one waits as long as it is told."""
-        together = threading.Barrier(self._count)
-
-        def connect() -> None:
-            together.wait()  # otherwise one quick thread would do it all
-            with suppress(sqlite3.Error):  # the first question will tell what is wrong
-                self._ctx.db.query(f"PRAGMA busy_timeout = {PATIENCE_MS}")
-
-        loop = asyncio.get_running_loop()
-        await asyncio.gather(*(loop.run_in_executor(self._pool, connect) for _ in range(self._count)))
 
     async def __call__[**P, T](
         self, work: Callable[Concatenate[Context, P], T], *args: P.args, **kwargs: P.kwargs
@@ -176,7 +165,6 @@ def create_app(ctx: Context) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        await asyncio.gather(read.open(), stop.open())
         beats = asyncio.create_task(_beats(read, Pulse(ctx)))
         yield
         beats.cancel()
@@ -315,33 +303,47 @@ def create_app(ctx: Context) -> FastAPI:
 
 def run(ctx: Context) -> None:
     api = ctx.settings.api
-    server = uvicorn.Server(
-        uvicorn.Config(
-            create_app(ctx),
-            host=api.host,
-            port=api.port,
-            # the usual loop of Windows stops listening for good when a visitor hangs up while he is let in
-            loop="asyncio:SelectorEventLoop",
-            ws="none",
-            log_level="warning",
-            access_log=False,
-            server_header=False,
-            proxy_headers=False,
-            timeout_keep_alive=KEEP_ALIVE,
-            timeout_graceful_shutdown=5,
+    # the connections of `ctx` have the patience of a program, here somebody sits in front of a screen
+    with Database(ctx.db.path, patience=PATIENCE) as db:
+        server = uvicorn.Server(
+            uvicorn.Config(
+                create_app(replace(ctx, db=db)),
+                host=api.host,
+                port=api.port,
+                # the usual loop of Windows stops listening for good when a visitor hangs up on his way in
+                loop="asyncio:SelectorEventLoop",
+                ws="none",
+                log_level="warning",
+                access_log=False,
+                server_header=False,
+                proxy_headers=False,
+                timeout_keep_alive=KEEP_ALIVE,
+                timeout_graceful_shutdown=5,
+            )
         )
-    )
-    try:
-        server.run()
-    except KeyboardInterrupt:
-        return
-    except SystemExit:
-        if server.started:
-            raise
-        raise SystemExit(
-            f"Panel nie wystartowal: port {api.port} jest zajety albo zablokowany. Zamknij drugi panel"
-            " albo zmien port w config/desk.toml, sekcja [api]."
-        ) from None
+        try:
+            server.run()
+        except KeyboardInterrupt:
+            return
+        except SystemExit:
+            if server.started:
+                raise
+            raise SystemExit(
+                f"Panel nie wystartowal: port {api.port} jest zajety albo zablokowany. Zamknij drugi panel"
+                " albo zmien port w config/desk.toml, sekcja [api]."
+            ) from None
+
+
+class Files(StaticFiles):
+    """The built dashboard."""
+
+    def lookup_path(self, path: str) -> tuple[str, os.stat_result | None]:
+        try:
+            return super().lookup_path(path)
+        except OSError as exc:
+            if exc.errno != errno.EINVAL:
+                raise
+            return "", None  # Windows says so of a name that no file can have, for example one too long
 
 
 class NotStopped(RuntimeError):
@@ -444,7 +446,7 @@ def _serve_dashboard(app: FastAPI) -> None:
     for suffix, kind in kinds.items():
         mimetypes.add_type(kind, suffix)
     if _built():
-        app.mount("/", StaticFiles(directory=STATIC, html=True))
+        app.mount("/", Files(directory=STATIC, html=True))
         return
 
     @app.get("/", include_in_schema=False)
