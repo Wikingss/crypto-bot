@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import polars as pl
 import pytest
 
-from desk import board, doctor, registry, switches, tryout
+from desk import board, doctor, registry, riskbook, switches, tryout
 from desk.ai.client import AiUnavailable
 from desk.broker.base import Broker
 from desk.broker.mt5 import Mt5Broker
@@ -28,7 +28,7 @@ from desk.config import BrokerSettings
 from desk.context import Context, open_context
 from desk.data.histdata import SpreadProfile, with_modelled_ask
 from desk.doctor import Probe, examine
-from desk.domain import Check, OrderRequest, Side, SymbolSpec
+from desk.domain import Check, Mode, OrderRequest, Side, SymbolSpec
 from desk.lab import report, stops
 from desk.lab.universe import Unit, trials
 from desk.risk import RiskLimits
@@ -840,8 +840,17 @@ def test_a_part_of_which_nothing_is_left_is_told(trading):
     account, symbols = beside(trading)
     assert account.startswith("uwaga")
     assert "saldo 8500.00 USD" in account
-    assert account.endswith("poza systemem 9000.00, wiec dla systemu nic nie zostalo")
+    assert "poza systemem 9000.00, wiec dla systemu nic nie zostalo" in account
+    assert "desk resume" in account
     assert "limit na transakcje 0.00 USD" in symbols
+    # its owner accepts the loss, and with the next look the desk takes another part
+    now = trading.clock.now()
+    riskbook.resume(trading.db, Mode.DEMO, actor="wlasciciel", now=now, reason="gram dalej")
+    account, symbols = beside(trading)
+    assert account.endswith("saldo 8500.00 USD, hedging, system zagra kwota 1000.00")
+    assert "limit na transakcje 2.50 USD" in symbols
+    trading.wait(10)
+    assert beside(trading)[0].endswith("system gra kwota 1000.00")
 
 
 def test_a_part_of_which_little_is_left_is_not_the_whole_account(trading):

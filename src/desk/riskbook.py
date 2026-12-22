@@ -106,11 +106,8 @@ class RiskBook:
         if not settled or paid_in != self._paid_in or now < self._since:
             self._paid_in, self._since = paid_in, now
         certain = now - self._since >= _CALM
-        if (capital := self._limits.capital) is not None:
-            account = f"{account}, {capital:.2f}"
-        look = _Look(
-            account, trading_day(now).isoformat(), balance, equity, paid_in, certain, flat=not exposures
-        )
+        name, day = _name(account, self._limits), trading_day(now).isoformat()
+        look = _Look(name, day, balance, equity, paid_in, certain, flat=not exposures)
         minute, old = now.replace(second=0, microsecond=0), self._recall(self._db.one)
         memory, _ = self._next(old, None, look)
         if minute != self._written or memory != old:  # every write waits for the disk
@@ -138,8 +135,7 @@ class RiskBook:
         self, old: _Memory | None, known: sqlite3.Row | None, look: _Look
     ) -> tuple[_Memory, list[_News]]:
         """What to remember after this look, and what to tell. `known` is what was noted about its day."""
-        # a part of which nothing is left can only begin anew, and somebody has just decided to go on
-        gone = old is not None and not old.high_water and look.equity <= old.beyond
+        gone = old is not None and _begins_anew(old.high_water, old.beyond, look.equity)
         if old is not None and old.account == look.account and not gone:
             beyond = old.beyond
         else:
@@ -296,7 +292,18 @@ def _tell(con: sqlite3.Connection, news: _News, now: datetime) -> None:
     log(con, "ryzyko", "risk", payload, now=now, ref=news.ref, severity=news.severity)
 
 
-def seen(db: Database, mode: Mode, limits: RiskLimits, account: str) -> sqlite3.Row | None:
-    """What is remembered of this account and this part of it. None while its first look is still to come."""
-    name = account if limits.capital is None else f"{account}, {limits.capital:.2f}"
-    return db.one("SELECT * FROM risk_state WHERE mode = ? AND account = ?", (mode.value, name))
+def seen(db: Database, mode: Mode, limits: RiskLimits, account: str, equity: float) -> sqlite3.Row | None:
+    """What is remembered of this account and this part of it. None when the next look begins anew."""
+    names = (mode.value, _name(account, limits))
+    row = db.one("SELECT * FROM risk_state WHERE mode = ? AND account = ?", names)
+    return None if row and _begins_anew(row["high_water"], row["beyond"], equity) else row
+
+
+def _name(account: str, limits: RiskLimits) -> str:
+    """Another part of the same account is remembered on its own."""
+    return account if limits.capital is None else f"{account}, {limits.capital:.2f}"
+
+
+def _begins_anew(high_water: float, beyond: float, equity: float) -> bool:
+    """Nothing is left of the desk's part, and by lifting the halt somebody has decided to go on."""
+    return not high_water and equity <= beyond

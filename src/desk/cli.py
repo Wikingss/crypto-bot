@@ -729,7 +729,7 @@ def _parser() -> _Parser:
     processes["serve"].add_argument("--port", type=_number(int, 1024, 65535), metavar="N", help=port)
 
     for name, first, text in (
-        ("lab", [], "laboratorium strategii: import, research, holdout"),
+        ("lab", [], "laboratorium strategii: import, research, holdout, stops"),
         ("import-histdata", ["import"], "wczytaj archiwa ZIP z histdata.com"),
     ):
         # everything after these words is for the lab to understand

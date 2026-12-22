@@ -497,6 +497,17 @@ def test_the_report_of_the_lab_is_passed_on_unchanged(ctx: Context, client: Test
     assert LabReport.model_validate(data["report"]) == published
 
 
+def test_a_report_that_the_desk_refuses_is_not_shown_as_its_study(ctx: Context, client: TestClient):
+    published = study({trials()[0]: "EXPERIMENT"})
+    publish(ctx, published)
+    assert client.get("/api/lab").json()["problem"] is None
+    changed = published.trials[0].model_copy(update={"verdict": "APPROVED"})
+    publish(ctx, published.model_copy(update={"trials": [changed]}))
+    data = client.get("/api/lab").json()
+    assert data["report"] is None
+    assert "nie wynika z liczb" in data["problem"]
+
+
 def test_a_report_that_does_not_exist_yet_is_not_a_failure(client: TestClient):
     data = client.get("/api/lab").json()
     assert (data["report"], data["problem"]) == (None, None)

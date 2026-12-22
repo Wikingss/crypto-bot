@@ -349,7 +349,8 @@ class _Exam:
         if capital is None:
             return text
         if stake.part <= 0:
-            return f"uwaga: {text}, poza systemem {stake.beyond:.2f}, wiec dla systemu nic nie zostalo"
+            text = f"{text}, poza systemem {stake.beyond:.2f}, wiec dla systemu nic nie zostalo"
+            return f"uwaga: {text}; po poleceniu desk resume zacznie od nowa"
         wanted = f"niz capital w desk.toml ({capital:.2f})"
         if found.balance < capital and not stake.beyond:
             return f"uwaga: {text}, mniej {wanted}, wiec system {plays} caloscia"
@@ -363,7 +364,7 @@ class _Exam:
         """By the books of the demo account, as the trader reads them. The simulation has its own account."""
         account, limits = self._market.account(), self._ctx.settings.risk
         name = f"{account.login}@{account.server}"
-        known = riskbook.seen(self._ctx.db, Mode.DEMO, limits, name)
+        known = riskbook.seen(self._ctx.db, Mode.DEMO, limits, name, account.equity)
         beyond = known["beyond"] if known else max(account.balance - (limits.capital or account.balance), 0)
         own = account.without(beyond)
         state = RiskState(

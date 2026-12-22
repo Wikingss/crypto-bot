@@ -28,6 +28,7 @@ from desk.context import Context
 from desk.domain import Mode
 from desk.lab import report
 from desk.lab.universe import trials
+from desk.lab.verdict import contradicted
 from desk.markets import MARKETS
 from desk.quant.regime import Regime
 from desk.reports import AHEAD, alive, describe, discreet, private
@@ -468,12 +469,16 @@ def strategies(ctx: Context, mode: models.Mode | None) -> models.Strategies:
 
 def lab(ctx: Context) -> models.Lab:
     path = ctx.settings.home / "research" / "results.json"
-    found, problem = None, None
+    found, problem, name = None, None, "Raport z badań (research/results.json)"
     try:
         found = report.load(path)
     except (OSError, ValueError):
+        problem = f"{name} jest uszkodzony albo pochodzi z innej wersji programu."
+    if found and contradicted(found):
+        found = None
         problem = (
-            "Raport z badań (research/results.json) jest uszkodzony albo pochodzi z innej wersji programu."
+            f"{name} jest sprzeczny: ocena strategii nie wynika z liczb, które stoją obok niej. "
+            "System go nie przyjmuje i zostaje przy poprzednich wynikach."
         )
     return models.Lab(now=ctx.clock.now(), report=found, problem=problem)
 
