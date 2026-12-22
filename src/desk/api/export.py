@@ -41,7 +41,10 @@ LAB = {
         "trials": "Wszystkie zbadane konfiguracje, także odrzucone",
         "portfolios": "Połączenia wielu prób według reguły ustalonej z góry",
         "curves": "Przebieg wyników w czasie",
-        "accounts": "Co te same transakcje zrobiłyby z rachunkiem o danej wielkości",
+        "accounts": "Co transakcje samej reguły wyboru, która co kwartał brała inne strategie, zrobiłyby "
+        "z rachunkiem o danej wielkości",
+        "running": "To samo dla strategii dopuszczonych teraz: najpierw lata, na których ich szukano, potem "
+        "lata odłożone na koniec",
         "checks": "Te same konfiguracje na rynku odłożonym na bok; tylko do wglądu, nic z tego nie wybrano",
         "openings": "Kiedy zaglądano do okresu odłożonego na koniec; każde spojrzenie osłabia jego dowód",
         "quarter": "Pierwszy dzień kwartału, na który wybrano strategie",
@@ -59,6 +62,9 @@ LAB = {
         "win_rate": "Udział transakcji zyskownych, od 0 do 1",
         "max_drawdown_r": "Największy spadek sumy wyników od szczytu, w R",
         "positive_years": "Udział lat zakończonych na plusie, od 0 do 1",
+        "buys": "Ile z tych transakcji to kupno; reszta to sprzedaż",
+        "buy_r": "Średni wynik kupna w R; null, gdy go nie było",
+        "sell_r": "Średni wynik sprzedaży w R; null, gdy jej nie było",
     },
     "Trial": _TRIAL
     | {
@@ -99,6 +105,7 @@ LAB = {
         "month_p05": "Słaby miesiąc: gorszy był co dwudziesty. Część salda; 0.02 to 2%",
         "month_median": "Typowy miesiąc: połowa była lepsza, połowa gorsza. Część salda",
         "month_p95": "Dobry miesiąc: lepszy był co dwudziesty. Część salda",
+        "month_mean": "Średnio na miesiąc. Część salda",
         "losing_months": "Udział miesięcy ze stratą, od 0 do 1",
         "max_drawdown": "Największe obsunięcie w ciągu jednego miesiąca. Część salda",
         "period": "Z jakich miesięcy pochodzą transakcje",

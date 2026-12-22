@@ -37,6 +37,11 @@ class Score(_Part):
     max_drawdown_r: float
     positive_years: float
     """Share of calendar years with a positive result."""
+    buys: int | None = None
+    """How many of the trades bought; the others sold."""
+    buy_r: float | None = None
+    """Net result of an average bought trade."""
+    sell_r: float | None = None
 
 
 class Trial(_Part):
@@ -103,6 +108,7 @@ class AccountCase(_Part):
     month_p05: float
     month_median: float
     month_p95: float
+    month_mean: float | None = None
     losing_months: float
     max_drawdown: float
     """Shares of the starting balance."""
@@ -140,6 +146,10 @@ class LabReport(_Part):
     portfolios: list[Portfolio]
     curves: list[Curve]
     accounts: list[AccountCase]
+    """With the trades of the rule, which held other strategies in every quarter."""
+    running: list[AccountCase] = []
+    """With the trades of the strategies that may trade now: the same accounts for the period in which they
+    were searched, then for the sealed one."""
     notes: list[str]
     spa: float | None = None
     """Chance that the best trial looks this good although no trial has an edge."""

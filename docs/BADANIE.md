@@ -14,24 +14,29 @@ Badanie z 22 grudnia 2026 na prawdziwych notowaniach 13 rynków, od stycznia 201
 
 ## Ile to daje na 1000 i 10 000 USD
 
-Policzyłem 35 miesięcy z lat 2024–2026. Każdy miesiąc zaczyna się ze świeżym kontem, tak jak miesięczne demo. Koszty transakcji są odjęte, koszt serwera nie.
+Tabela pokazuje cztery strategie, które mogą działać na demo, w dwóch wariantach: gdyby rynek zachowywał się tak jak w ostatnich trzech latach (35 miesięcy) i tak jak w poprzednich czternastu (163 miesiące). Każdy miesiąc zaczyna się ze świeżym kontem, jak miesięczne demo. Koszty transakcji są odjęte, koszt serwera nie.
 
-| Konto | Ryzyko na transakcję | Typowy miesiąc | 9 na 10 miesięcy mieści się między | Miesiące na minusie |
-|---|---|---|---|---|
-| 1000 USD, zwykły broker | 0,25% | 0 USD | −6 a +10 USD | 26% |
-| 1000 USD, złoto od 0,01 uncji | 0,25% | 0 USD | −6 a +13 USD | 26% |
-| 1000 USD, złoto od 0,01 uncji | 1% (najwyższe dozwolone) | 0 USD | −33 a +35 USD | 43% |
-| 10 000 USD, zwykły broker | 0,25% | 0 USD | −106 a +100 USD | 43% |
-| 10 000 USD, złoto od 0,01 uncji | 1% (najwyższe dozwolone) | 0 USD | −545 a +434 USD | 46% |
+| Konto | Złoto u brokera od | Ryzyko na transakcję | Średni miesiąc jak w 2024–2026 | 9 na 10 miesięcy między | Średni miesiąc jak w 2010–2023 | 9 na 10 miesięcy między |
+|---|---|---|---|---|---|---|
+| 1000 USD | 1 uncji (zwykły broker) | 0,25% | +1 USD | −16 a +22 USD | −1 USD | −23 a +23 USD |
+| 1000 USD | 0,1 uncji | 0,25% | +9 USD | −13 a +33 USD | −4 USD | −32 a +34 USD |
+| 1000 USD | 0,01 uncji | 0,25% | +11 USD | −12 a +43 USD | −4 USD | −33 a +35 USD |
+| 1000 USD | 0,01 uncji | 1% (najwyższe dozwolone) | +35 USD | −59 a +165 USD | −10 USD | −93 a +140 USD |
+| 10 000 USD | 1 uncji (zwykły broker) | 0,25% | +101 USD | −149 a +340 USD | −38 USD | −325 a +358 USD |
+| 10 000 USD | 0,01 uncji | 0,25% | +123 USD | −175 a +488 USD | −42 USD | −345 a +385 USD |
+| 10 000 USD | 0,01 uncji | 1% (najwyższe dozwolone) | +352 USD | −840 a +1864 USD | −92 USD | −922 a +1487 USD |
 
 Co z tego wynika:
 
-- **20 USD dziennie na 1000 USD jest poza zasięgiem.** Nawet bardzo dobry miesiąc przy najwyższym ryzyku daje kilkadziesiąt dolarów, nie 400.
-- Na 1000 USD u zwykłego brokera wchodzi tylko 16% sygnałów, bo reszta wymaga większej pozycji, niż pozwala ryzyko. Broker z pozycjami dziesięć razy mniejszymi dałby na 1000 USD ten sam procent co konto 10 000 USD.
-- Większe ryzyko nie poprawia typowego miesiąca. Powiększa tylko wahania w obie strony.
-- Serwer kosztuje około 20–24 USD miesięcznie. Przy 1000 USD to więcej niż dobry miesiąc przy ryzyku 0,25%.
+- **20 USD dziennie na 1000 USD jest poza zasięgiem w każdym wariancie.** To około 400 USD miesięcznie. Najlepszy z 35 miesięcy przy najwyższym ryzyku dał 227 USD. Nawet w tych dobrych latach na minusie kończyło się od 29% do 57% miesięcy, zależnie od konta.
+- Kolumny 2024–2026 są zbyt ładne. Te cztery strategie wybrałem, znając już te lata.
+- **Na 1000 USD ważny jest broker z małą pozycją na złocie.** U zwykłego brokera wchodzi 13% sygnałów i ani jeden na złocie, bo najmniejsza pozycja ryzykuje za dużo.
+- Większe ryzyko powiększa wahania w obie strony. W gorszym wariancie powiększa też średnią stratę.
+- Serwer kosztuje około 20–24 USD miesięcznie. Przy 1000 USD i ryzyku 0,25% to więcej niż średni miesiąc w lepszym wariancie.
 
-**Osobno złoto.** Gdyby trend na złocie szedł dalej tak jak w 2024–2026, dawałby na 1000 USD przy ryzyku 0,25% średnio około 10 USD miesięcznie, z miesiącami od −17 do +45 USD. Gdyby wrócił do tego, co robił w 2010–2023, traciłby średnio około 3 USD miesięcznie. Nie wiem, który wariant się powtórzy. Oba wymagają brokera z pozycją 0,1 uncji lub mniejszą.
+**Osobno złoto.** Gdyby trend na złocie szedł dalej tak jak w 2024–2026, dawałby na 1000 USD przy ryzyku 0,25% średnio około 10 USD miesięcznie przy pozycjach od 0,01 uncji (miesiące od −20 do +47 USD) i około 8 USD przy pozycjach od 0,1 uncji (od −14 do +42 USD). Gdyby wrócił do tego, co robił w 2010–2023, traciłby średnio około 3 USD miesięcznie. Nie wiem, który wariant się powtórzy.
+
+**Sprostowanie z 22 grudnia 2026.** Pierwsza wersja tej tabeli opisywała nie te cztery strategie, ale całą regułę wyboru, która w latach 2024–2026 co kwartał trzymała inne, głównie na indeksach. Podawała przez to za małe wahania: na 1000 USD od −6 do +13 USD miesięcznie. Błąd znalazł niezależny recenzent. Strategie, transakcje i ich wyniki w R się nie zmieniły, a danych odłożonych nie otwierałem ponownie. Liczby dla samej reguły są nadal w `results.json` pod nazwą `accounts`, a dla czterech strategii pod nazwą `running`.
 
 ## Cztery eksperymenty
 
@@ -44,10 +49,21 @@ Co z tego wynika:
 
 Indeksy to S&P 500, Nasdaq 100 i DAX. Wyniki są średnie na jedną transakcję, po kosztach.
 
+Przed badaniem obiecałem osobne wyniki kupna i sprzedaży, żeby było widać, czy zysk to nie po prostu rosnący rynek. W nawiasach liczba transakcji:
+
+| Strategia | 2010–2023 kupno | 2010–2023 sprzedaż | 2024–2026 kupno | 2024–2026 sprzedaż |
+|---|---|---|---|---|
+| `trend-8366-gold` | −0,076 R (2158) | −0,037 R (1482) | +0,185 R (654) | +0,226 R (114) |
+| `noise-136f-indices` | +0,034 R (3837) | +0,030 R (3759) | +0,017 R (981) | −0,008 R (922) |
+| `breakout-8c92-indices` | −0,010 R (1073) | −0,031 R (897) | +0,169 R (317) | −0,088 R (280) |
+| `pullback-ac22-indices` | −0,071 R (835) | −0,164 R (390) | +0,024 R (219) | −0,088 R (90) |
+
+W latach 2024–2026 wszystkie trzy pomysły na indeksach zarabiały tylko na kupnie, czyli razem z rosnącym rynkiem. Złoto zarabiało w obie strony, ale sprzedaży było mało.
+
 Dlaczego żadna nie jest dopuszczona:
 
 - `trend-8366-gold` traciła przez 12 z 14 lat przed 2024 rokiem. Zarabiała tylko w 2013, 2020 i 2024–2026. Dodałem ją do listy po lekturze publikacji sięgających października 2026, więc jej wynik z ostatnich lat nie jest w pełni niezależny.
-- `noise-136f-indices` pochodzi z [głośnej pracy z maja 2024](https://ideas.repec.org/p/chf/rpseri/rp2497.html). Po publikacji efekt prawie zniknął.
+- `noise-136f-indices` pochodzi z [głośnej pracy z maja 2024](https://ideas.repec.org/p/chf/rpseri/rp2497.html). Po publikacji efekt prawie zniknął. Reszta wisi na szybkości: przy wejściu o minutę późniejszym wynik z 2024–2026 spada z +0,005 do −0,008 R.
 - `breakout-8c92-indices` jest nie do odróżnienia od szczęścia: 597 transakcji to za mało przy tak małym zysku.
 - `pullback-ac22-indices` traciła w obu okresach. Jest na liście, bo reguła zostawia cztery miejsca, a pozostałe pomysły były jeszcze słabsze. **Radzę wstrzymać ją od razu:** `desk strategy suspend pullback-ac22-indices --reason "tracila w badaniu"`.
 
@@ -73,6 +89,8 @@ Warunki całej reguły:
 | Średnio dziennie na danych odłożonych | +0,0033 R | powyżej 0 | spełniony, ledwo |
 
 Reguła przeszła, ale każda strategia musi też spełnić własne warunki. Na 2027 rok nie spełnia ich żadna.
+
+Dowód opiera się na jednym pomyśle. Bez rodziny `noise`, wziętej z pracy badającej te same lata, szansa na samo szczęście wynosi 93% zamiast 0,5%.
 
 Dla porównania: handel wszystkimi 78 próbami naraz tracił 0,06 R na transakcji w pierwszym okresie i 0,08 R w drugim.
 
@@ -105,12 +123,12 @@ Wady, które znalazłem, i co z nimi zrobiłem:
 | Wada | Co zrobiłem |
 |---|---|
 | Zegar plików nie jest stałym czasem EST, choć tak go opisano. Do 14.12.2018 to czas Nowego Jorku, od 16.12.2018 czas Londynu minus 5 godzin. | Przeliczone na UTC. Sprawdzone godzinami publikacji NFP i porównaniem z notowaniami Exness i Dukascopy. |
-| Od 15.03 do 22.05.2009 zamienione kolumny kupna i sprzedaży. | Zamienione z powrotem. |
+| Od 15.03 do 22.05.2009 zamienione kolumny kupna i sprzedaży. | Odrzucone. Te tygodnie są sprzed badania. |
 | Przed 16.12.2018 spread na złocie jest sztuczny (0,35–0,55 USD) i szerszy od rynkowego. | Zostawiony. Koszty z tamtych lat są więc raczej zawyżone. |
-| Od 20.02 do 31.07.2023 dziury na wszystkich rynkach, na złocie brakuje 693 godzin. | Okres pominięty wszędzie. |
+| Od 20.02 do 31.07.2023 dziury na wszystkich rynkach, na złocie brakuje 765 z 2668 godzin. | Okres pominięty wszędzie. |
 | Plik DAX-a od 15.06.2020 do 1.12.2023 zawiera inny indeks, poziomem pasujący do Euro Stoxx 50. | Okres pominięty dla DAX-a. |
 | DAX tylko 14 godzin na dobę do 2018 roku. | Pozycja zamyka się z ostatnią ceną dnia. |
-| Pojedyncze dni bez ruchu (święta na S&P 500, dwa dni na srebrze w 2010, USD/JPY w 2011) i jeden błędny tick na DAX-ie 26.03.2025. | Dni świąteczne pominięte, tick bez wpływu na wynik. |
+| Pojedyncze dni bez ruchu (święta na S&P 500, dwa dni na srebrze w 2010, USD/JPY w 2011) i jeden błędny tick na DAX-ie 26.03.2025. | Dni świąteczne pominięte, tick zostawiony. Bez niego w 2024–2026 `breakout-8c92-indices` miałaby +0,060 R zamiast +0,049 R, `noise-136f-indices` +0,006 zamiast +0,005 R, a cała reguła +0,010 zamiast +0,009 R. |
 | Dłuższe przerwy: 1–2.06.2014 i 30.11.2020. | Zostawione, strategie po prostu nie dostają wtedy świec. |
 
 ## Jak liczony jest wynik transakcji

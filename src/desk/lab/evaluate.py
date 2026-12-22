@@ -13,6 +13,7 @@ from datetime import date, datetime
 import numpy as np
 import polars as pl
 
+from desk.domain import Side
 from desk.lab.accounts import Case, months, summary
 from desk.lab.report import (
     AccountCase,
@@ -121,6 +122,12 @@ def evaluate(
         _Series(tested[k].id, whole.days, whole.daily["base"][:, k], whole.trades) for k in candidates
     ]
     unseen = after or picked.since(end - 3 * 365)
+    allowed = pl.col("trial").is_in([t.id for t in trials if t.verdict != "REJECTED"])
+    running = [
+        (part.days, part.trades.filter(allowed).sort("entry_time", "trial", "symbol"))
+        for part in (research, holdout)
+        if part and candidates
+    ]
     return LabReport(
         created=created,
         code=code_fingerprint(),
@@ -135,7 +142,8 @@ def evaluate(
             _portfolio(equal, "Wszystkie próby po równo, bez wybierania: punkt odniesienia", end),
         ],
         curves=[_curve(line, sealed_from) for line in lines],
-        accounts=[_account(unseen, case, yen) for case in CASES],
+        accounts=[_account(unseen.days, unseen.trades, case, yen) for case in CASES],
+        running=[_account(*part, case, yen) for part in running for case in CASES],
         notes=list(notes),
         gates=gates,
         quarter=quarter,
@@ -186,6 +194,7 @@ def score(daily: Floats, days: Ints, trades: pl.DataFrame) -> Score:
     years = np.array([date.fromordinal(int(d)).year for d in days])
     totals = np.array([daily[years == y].sum() for y in np.unique(years)])
     error = float(long_run_sd(daily[:, None], max(5.0, best_block(daily)))[0]) / np.sqrt(daily.size)
+    bought, sold = (r[trades["side"].to_numpy() == side] for side in Side)
     return Score(
         start=date.fromordinal(int(days[0])),
         end=date.fromordinal(int(days[-1])),
@@ -198,6 +207,9 @@ def score(daily: Floats, days: Ints, trades: pl.DataFrame) -> Score:
         win_rate=float((r > 0).mean()) if r.size else 0.0,
         max_drawdown_r=max_drawdown(daily),
         positive_years=float((totals > 0).mean()),
+        buys=bought.size,
+        buy_r=float(bought.mean()) if bought.size else None,
+        sell_r=float(sold.mean()) if sold.size else None,
     )
 
 
@@ -314,10 +326,11 @@ def _curve(series: _Series, sealed_from: str | None) -> Curve:
     )
 
 
-def _account(series: _Series, case: Case, yen: Mapping[int, float] | None) -> AccountCase:
-    first, last = (date.fromordinal(int(series.days[i])) for i in (0, -1))
-    found = summary(months(series.trades, case, first, last, yen), case)
-    return found.model_copy(update={"period": f"{first:%Y-%m} do {last:%Y-%m}"})
+def _account(days: Ints, trades: pl.DataFrame, case: Case, yen: Mapping[int, float] | None) -> AccountCase:
+    first, last = (date.fromordinal(int(days[i])) for i in (0, -1))
+    covered = {date.fromordinal(int(day)).replace(day=1) for day in days}
+    found = [month for month in months(trades, case, first, last, yen) if month.start in covered]
+    return summary(found, case).model_copy(update={"period": f"{first:%Y-%m} do {last:%Y-%m}"})
 
 
 def _trades_of(choices: Sequence[Choice], study: Study) -> pl.DataFrame:

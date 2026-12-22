@@ -6,7 +6,8 @@ import numpy as np
 import polars as pl
 import pytest
 
-from desk.lab.evaluate import evaluate, score, side_checks
+from desk.lab.accounts import months, summary
+from desk.lab.evaluate import CASES, evaluate, score, side_checks
 from desk.lab.study import SCENARIOS, Period, Study
 from desk.lab.universe import trials
 from desk.quant.bars import MINUTE
@@ -72,6 +73,20 @@ def test_a_score_describes_one_period():
     assert found.sharpe == pytest.approx(x.mean() / x.std(ddof=1) * np.sqrt(252))
     assert found.win_rate == pytest.approx((x > 0).mean())
     assert found.positive_years in [k / 8 for k in range(9)]
+
+
+def test_a_score_tells_buying_from_selling():
+    s = study(RESEARCH, {}, seed=1)
+    trades = s.trades.filter(pl.col("trial") == TRIALS[GOOD].id)
+    sold = pl.int_range(pl.len()) % 3 == 0
+    mixed = trades.with_columns(side=pl.when(sold).then(-1).otherwise(1))
+    found = score(s.daily["base"][:, GOOD], s.days, mixed)
+    assert found.buys == trades.filter(~sold).height
+    assert found.buy_r == pytest.approx(trades.filter(~sold)["r"].mean())
+    assert found.sell_r == pytest.approx(trades.filter(sold)["r"].mean())
+    only = score(s.daily["base"][:, GOOD], s.days, trades)
+    assert (only.buys, only.sell_r) == (only.trades, None)
+    assert score(s.daily["base"][:, GOOD], s.days, trades.clear()).buy_r is None
 
 
 def test_a_real_edge_passes_every_gate_and_is_approved(strong):
@@ -143,6 +158,38 @@ def test_accounts_of_different_size_are_simulated_on_trades_not_used_for_the_cho
     small = next(c for c in cases if c.balance == 1000 and c.contract == "1 oz")
     micro = next(c for c in cases if c.balance == 1000 and c.contract == "0.01 oz")
     assert small.traded < micro.traded
+
+
+def test_accounts_are_shown_for_the_strategies_that_may_trade_now_too(strong):
+    """The rule held others in the past, so its own accounts say little about these."""
+    allowed = [t.id for t in strong.trials if t.verdict != "REJECTED"]
+    own = []
+    for period, seed in ((RESEARCH, 1), (HOLDOUT, 2)):
+        everything = study(period, {GOOD: 0.15, ALSO: 0.13}, seed=seed).trades
+        trades = everything.filter(pl.col("trial").is_in(allowed)).sort("entry_time", "trial", "symbol")
+        own += [summary(months(trades, case, period.start, period.end), case) for case in CASES]
+    assert [c.model_copy(update={"period": ""}) for c in strong.running] == own
+    assert [c.period for c in strong.running] == ["2010-01 do 2017-12"] * 7 + ["2018-01 do 2019-12"] * 7
+    assert strong.running[7:] != strong.accounts
+
+
+def test_a_month_without_any_prices_is_not_a_quiet_month():
+    whole = study(RESEARCH, {GOOD: 0.15}, seed=1)
+    march = range(date(2012, 3, 1).toordinal(), date(2012, 4, 1).toordinal())
+    kept = ~np.isin(whole.days, march)
+    before = Study(
+        whole.ids, whole.days[kept], {name: x[kept] for name, x in whole.daily.items()}, whole.count[kept],
+        whole.per_trade, whole.trades.filter(~pl.col("day").is_in(march)),
+    )  # fmt: skip
+    found = evaluate(before, None, TRIALS, created=NOW, draws=200)
+    assert {c.months for c in found.running} == {8 * 12 - 1}
+    assert {c.period for c in found.running} == {"2010-01 do 2017-12"}
+
+
+def test_without_a_strategy_that_may_trade_there_is_no_account_to_show():
+    result = report(dict.fromkeys(range(len(TRIALS)), -0.3))
+    assert {t.verdict for t in result.trials} == {"REJECTED"}
+    assert result.running == []
 
 
 def test_the_market_kept_aside_is_shown_without_a_verdict():

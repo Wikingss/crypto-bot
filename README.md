@@ -7,7 +7,7 @@ Co sekundę sprawdza rachunek i pozycje, pyta strategie o nowe sygnały, przepus
 ## Najpierw przeczytaj to
 
 - **Żadna strategia nie jest sprawdzona.** Z 78 prób na prawdziwych notowaniach z lat 2010–2026 żadna nie spełniła wszystkich warunków. Cztery najlepsze mogą działać na demo jako eksperymenty.
-- Na 1000 USD typowy miesiąc wychodzi w okolicach zera, a 9 na 10 miesięcy mieści się między −6 a +13 USD przy domyślnym ryzyku 0,25%. Liczby i sposób liczenia: [BADANIE.md](docs/BADANIE.md).
+- Na 1000 USD przy domyślnym ryzyku 0,25% średni miesiąc dałby od +1 do +11 USD, gdyby było tak jak w latach 2024–2026, i od −1 do −4 USD, gdyby było tak jak w 2010–2023. W obu wariantach 9 na 10 miesięcy mieściło się między −33 a +43 USD. Liczby i sposób liczenia: [BADANIE.md](docs/BADANIE.md).
 - Model językowy czyta komunikaty i opisuje dzień. Nie wysyła zleceń i nie zmienia limitów. Bez klucza API reszta działa normalnie.
 - System potrzebuje Windowsa, bo tylko tam działa MetaTrader 5 z Pythonem.
 

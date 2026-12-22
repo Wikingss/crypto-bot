@@ -172,6 +172,7 @@ def summary(found: Sequence[Month], case: Case) -> AccountCase:
         month_p05=float(low),
         month_median=float(median),
         month_p95=float(high),
+        month_mean=float(result.mean()),
         losing_months=float((result < 0).mean()),
         max_drawdown=max(m.drawdown for m in found) / case.balance,
     )

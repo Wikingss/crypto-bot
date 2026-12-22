@@ -66,6 +66,15 @@ def test_every_month_starts_with_a_fresh_account():
     assert april.result == pytest.approx(25.0)
 
 
+def test_the_summary_tells_the_average_month_from_the_typical_one():
+    setup = case(10_000, "0.01 oz")
+    rows = [{"at": at(2, month=m), "r": r} for m, r in ((1, 6.0), (2, 0.0), (3, -1.0), (4, -1.0), (5, 1.0))]
+    found = accounts.summary(months(trades(*rows), setup), setup)
+    assert found.month_mean == pytest.approx(25.0 * 5 / 5 / 10_000)
+    assert found.month_median == pytest.approx(0.0)
+    assert found.losing_months == pytest.approx(0.4)
+
+
 def test_months_without_trades_are_part_of_the_picture():
     found = months(trades({"at": at(2)}, {"at": at(4, month=5)}), case(10_000, "1 oz"))
     assert [m.start.month for m in found] == [3, 4, 5]

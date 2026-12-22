@@ -41,7 +41,10 @@
     "profit_factor": 0.781907943215451,
     "win_rate": 0.24560459275206314,
     "max_drawdown_r": 300.9036207546651,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 2817,
+    "buy_r": -0.06415016641130435,
+    "sell_r": -0.039385649344713725
    },
    "stressed_mean_r": -0.08841445691374948,
    "deflated": 1.2979617380892705e-12,
@@ -56,7 +59,10 @@
     "profit_factor": 0.8644147168632106,
     "win_rate": 0.2908204711616572,
     "max_drawdown_r": 44.55327722922,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 700,
+    "buy_r": -0.036486313241298744,
+    "sell_r": -0.016532810333354877
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -88,7 +94,10 @@
     "profit_factor": 0.8412100522985214,
     "win_rate": 0.262523952915412,
     "max_drawdown_r": 145.7708111105657,
-    "positive_years": 0.21428571428571427
+    "positive_years": 0.21428571428571427,
+    "buys": 1834,
+    "buy_r": -0.04735782633726207,
+    "sell_r": -0.025218646733296192
    },
    "stressed_mean_r": -0.07347839831575666,
    "deflated": 3.7983792561258056e-7,
@@ -103,7 +112,10 @@
     "profit_factor": 0.9635784496507463,
     "win_rate": 0.32147395171537485,
     "max_drawdown_r": 21.19094649293542,
-    "positive_years": 0.6666666666666666
+    "positive_years": 0.6666666666666666,
+    "buys": 419,
+    "buy_r": -0.01902462562223119,
+    "sell_r": 0.006537318921765582
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -135,7 +147,10 @@
     "profit_factor": 0.7951102022936902,
     "win_rate": 0.29965034965034965,
     "max_drawdown_r": 142.80394606325115,
-    "positive_years": 0.21428571428571427
+    "positive_years": 0.21428571428571427,
+    "buys": 1434,
+    "buy_r": -0.03652390653345761,
+    "sell_r": -0.05643299412085545
    },
    "stressed_mean_r": -0.08315256533358702,
    "deflated": 8.473088397575879e-9,
@@ -150,7 +165,10 @@
     "profit_factor": 0.8931622334270642,
     "win_rate": 0.31738437001594894,
     "max_drawdown_r": 19.419668133094067,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 341,
+    "buy_r": -0.019970390879667784,
+    "sell_r": -0.021948950629597994
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -182,7 +200,10 @@
     "profit_factor": 0.8378567055126318,
     "win_rate": 0.30053475935828877,
     "max_drawdown_r": 84.66605146403451,
-    "positive_years": 0.2857142857142857
+    "positive_years": 0.2857142857142857,
+    "buys": 909,
+    "buy_r": -0.0141913551696583,
+    "sell_r": -0.058062747517793695
    },
    "stressed_mean_r": -0.07346137107313294,
    "deflated": 5.958993447796601e-6,
@@ -197,7 +218,10 @@
     "profit_factor": 0.7680202517279234,
     "win_rate": 0.3215962441314554,
     "max_drawdown_r": 22.780066956036478,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 229,
+    "buy_r": -0.06392995320713937,
+    "sell_r": -0.03001768867863572
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -231,7 +255,10 @@
     "profit_factor": 0.9849632750916154,
     "win_rate": 0.295443545599115,
     "max_drawdown_r": 39.3335499120187,
-    "positive_years": 0.5
+    "positive_years": 0.5,
+    "buys": 7455,
+    "buy_r": 0.0054824504225413065,
+    "sell_r": -0.012774253305263225
    },
    "stressed_mean_r": -0.01455259498206042,
    "deflated": 0.003300905352042527,
@@ -246,7 +273,10 @@
     "profit_factor": 0.9829138439080571,
     "win_rate": 0.3118008948545861,
     "max_drawdown_r": 23.319524345596534,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 2005,
+    "buy_r": -0.004137802959297711,
+    "sell_r": -0.0031259607770058365
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -280,7 +310,10 @@
     "profit_factor": 1.030882107593897,
     "win_rate": 0.3208835769928503,
     "max_drawdown_r": 21.28289417722334,
-    "positive_years": 0.5714285714285714
+    "positive_years": 0.5714285714285714,
+    "buys": 4694,
+    "buy_r": 0.011696356469620986,
+    "sell_r": 0.0019939145176214442
    },
    "stressed_mean_r": -0.004032297676526591,
    "deflated": 0.036855878787142526,
@@ -295,7 +328,10 @@
     "profit_factor": 1.0135361816412871,
     "win_rate": 0.3399057008144021,
     "max_drawdown_r": 16.312769585342224,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 1254,
+    "buy_r": -0.00671152865568493,
+    "sell_r": 0.013777491813553628
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -328,7 +364,10 @@
     "profit_factor": 1.1440222729539957,
     "win_rate": 0.3690100052659294,
     "max_drawdown_r": 15.01848761937072,
-    "positive_years": 0.6428571428571429
+    "positive_years": 0.6428571428571429,
+    "buys": 3837,
+    "buy_r": 0.03413488558157361,
+    "sell_r": 0.030341711912307744
    },
    "stressed_mean_r": 0.021204644539744136,
    "deflated": 0.7101940555903832,
@@ -343,7 +382,10 @@
     "profit_factor": 1.0213150994033915,
     "win_rate": 0.3741460851287441,
     "max_drawdown_r": 15.767581440235363,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 981,
+    "buy_r": 0.01653014951265242,
+    "sell_r": -0.007809133101730473
    },
    "verdict": "EXPERIMENT",
    "reasons": [
@@ -375,7 +417,10 @@
     "profit_factor": 1.2141464178676324,
     "win_rate": 0.3931193622823579,
     "max_drawdown_r": 10.76684949191566,
-    "positive_years": 0.7857142857142857
+    "positive_years": 0.7857142857142857,
+    "buys": 2231,
+    "buy_r": 0.049865901578088435,
+    "sell_r": 0.045646737815177224
    },
    "stressed_mean_r": 0.03633501009173673,
    "deflated": 0.8090620642928581,
@@ -390,7 +435,10 @@
     "profit_factor": 0.9904295303650026,
     "win_rate": 0.36370777690494893,
     "max_drawdown_r": 14.800260707541417,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 611,
+    "buy_r": 0.008034703698642249,
+    "sell_r": -0.011544624854409541
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -427,7 +475,10 @@
     "profit_factor": 0.7762038977558021,
     "win_rate": 0.2719570350479189,
     "max_drawdown_r": 270.10376077653194,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 21420,
+    "buy_r": -0.048848856250617814,
+    "sell_r": -0.050925857342789274
    },
    "stressed_mean_r": -0.0667006269273752,
    "deflated": 0.0,
@@ -442,7 +493,10 @@
     "profit_factor": 0.6923383604611288,
     "win_rate": 0.25715524718126626,
     "max_drawdown_r": 83.6110589126692,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 4754,
+    "buy_r": -0.06868345318033685,
+    "sell_r": -0.07313288477720725
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -481,7 +535,10 @@
     "profit_factor": 0.7977980086178055,
     "win_rate": 0.2929146421060265,
     "max_drawdown_r": 152.92821519672023,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 13549,
+    "buy_r": -0.04468714202361922,
+    "sell_r": -0.04325637436349355
    },
    "stressed_mean_r": -0.060870666910391086,
    "deflated": 0.0,
@@ -496,7 +553,10 @@
     "profit_factor": 0.7174232541794322,
     "win_rate": 0.28022255943348506,
     "max_drawdown_r": 50.22782839188323,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 3053,
+    "buy_r": -0.07732751312517361,
+    "sell_r": -0.05228267617216518
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -535,7 +595,10 @@
     "profit_factor": 0.6750981938708375,
     "win_rate": 0.29486804132335104,
     "max_drawdown_r": 202.23015565635492,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 11823,
+    "buy_r": -0.062834217736203,
+    "sell_r": -0.07057769581926701
    },
    "stressed_mean_r": -0.08367505811044557,
    "deflated": 0.0,
@@ -550,7 +613,10 @@
     "profit_factor": 0.6977084733740756,
     "win_rate": 0.3034610630407911,
     "max_drawdown_r": 38.863434725909585,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 2475,
+    "buy_r": -0.050814743509558835,
+    "sell_r": -0.07670787042521439
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -589,7 +655,10 @@
     "profit_factor": 0.6807589000281173,
     "win_rate": 0.30789353214309073,
     "max_drawdown_r": 128.47400853223107,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 7421,
+    "buy_r": -0.061955792752940886,
+    "sell_r": -0.06997972175927449
    },
    "stressed_mean_r": -0.08308281456460302,
    "deflated": 0.0,
@@ -604,7 +673,10 @@
     "profit_factor": 0.721855061066595,
     "win_rate": 0.3140655105973025,
     "max_drawdown_r": 23.105483344065828,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1507,
+    "buy_r": -0.04316763773064566,
+    "sell_r": -0.07344089943338272
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -636,7 +708,10 @@
     "profit_factor": 0.856598883374278,
     "win_rate": 0.3310038119440915,
     "max_drawdown_r": 147.99713193543238,
-    "positive_years": 0.14285714285714285
+    "positive_years": 0.14285714285714285,
+    "buys": 769,
+    "buy_r": -0.14446044085854698,
+    "sell_r": -0.039150740293266116
    },
    "stressed_mean_r": -0.16767029912034007,
    "deflated": 3.906412955223537e-6,
@@ -651,7 +726,10 @@
     "profit_factor": 0.8623888743725777,
     "win_rate": 0.4,
     "max_drawdown_r": 41.41517244342713,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 141,
+    "buy_r": -0.1307827465395962,
+    "sell_r": -0.00981480062221896
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -683,7 +761,10 @@
     "profit_factor": 0.8001810416620188,
     "win_rate": 0.2923076923076923,
     "max_drawdown_r": 131.9151100536778,
-    "positive_years": 0.21428571428571427
+    "positive_years": 0.21428571428571427,
+    "buys": 432,
+    "buy_r": -0.22394854978483353,
+    "sell_r": -0.05637568216472204
    },
    "stressed_mean_r": -0.2263591430824793,
    "deflated": 4.369127420078556e-6,
@@ -698,7 +779,10 @@
     "profit_factor": 0.8270621439125505,
     "win_rate": 0.35802469135802467,
     "max_drawdown_r": 31.847419750592522,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 81,
+    "buy_r": -0.19893369757365162,
+    "sell_r": -0.002971041542952164
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -730,7 +814,10 @@
     "profit_factor": 0.7472474003685873,
     "win_rate": 0.3696346222064562,
     "max_drawdown_r": 367.159501316677,
-    "positive_years": 0.14285714285714285
+    "positive_years": 0.14285714285714285,
+    "buys": 1450,
+    "buy_r": -0.13659683320529703,
+    "sell_r": -0.11880040841059038
    },
    "stressed_mean_r": -0.20479305287130004,
    "deflated": 5.678790770957676e-14,
@@ -745,7 +832,10 @@
     "profit_factor": 0.8317737124145027,
     "win_rate": 0.4056761268781302,
     "max_drawdown_r": 46.525397876456005,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 302,
+    "buy_r": -0.0030719109458026373,
+    "sell_r": -0.14177838476045834
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -777,7 +867,10 @@
     "profit_factor": 0.7394063801450929,
     "win_rate": 0.3615235635894125,
     "max_drawdown_r": 215.71740693403228,
-    "positive_years": 0.14285714285714285
+    "positive_years": 0.14285714285714285,
+    "buys": 789,
+    "buy_r": -0.13178735392713298,
+    "sell_r": -0.13655885938154222
    },
    "stressed_mean_r": -0.21731605585736125,
    "deflated": 2.125310483158671e-10,
@@ -792,7 +885,10 @@
     "profit_factor": 0.8681915986416101,
     "win_rate": 0.39228295819935693,
     "max_drawdown_r": 22.03739353100013,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 147,
+    "buy_r": 0.11693222994076267,
+    "sell_r": -0.20853499543253085
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -826,7 +922,10 @@
     "profit_factor": 0.9366911657668411,
     "win_rate": 0.3122758620689655,
     "max_drawdown_r": 87.72502862950428,
-    "positive_years": 0.21428571428571427
+    "positive_years": 0.21428571428571427,
+    "buys": 2014,
+    "buy_r": -0.01595564261162637,
+    "sell_r": -0.07354077717898985
    },
    "stressed_mean_r": -0.05935543452019419,
    "deflated": 0.00043461046917520063,
@@ -841,7 +940,10 @@
     "profit_factor": 0.9628639882553706,
     "win_rate": 0.3523654159869494,
     "max_drawdown_r": 31.749088536075874,
-    "positive_years": 0.6666666666666666
+    "positive_years": 0.6666666666666666,
+    "buys": 660,
+    "buy_r": 0.02521294742623428,
+    "sell_r": -0.07846915451517521
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -875,7 +977,10 @@
     "profit_factor": 0.9705822207800906,
     "win_rate": 0.3065989847715736,
     "max_drawdown_r": 54.420646267161096,
-    "positive_years": 0.35714285714285715
+    "positive_years": 0.35714285714285715,
+    "buys": 1073,
+    "buy_r": -0.010365823736957071,
+    "sell_r": -0.030580128617212037
    },
    "stressed_mean_r": -0.043003968589422494,
    "deflated": 0.005087100764967045,
@@ -890,7 +995,10 @@
     "profit_factor": 1.0809015337439203,
     "win_rate": 0.36515912897822445,
     "max_drawdown_r": 13.618124504156357,
-    "positive_years": 0.6666666666666666
+    "positive_years": 0.6666666666666666,
+    "buys": 317,
+    "buy_r": 0.16941199497262333,
+    "sell_r": -0.08770117890775873
    },
    "verdict": "EXPERIMENT",
    "reasons": [
@@ -924,7 +1032,10 @@
     "profit_factor": 0.9977501019529029,
     "win_rate": 0.4297682942793559,
     "max_drawdown_r": 50.58779350082286,
-    "positive_years": 0.35714285714285715
+    "positive_years": 0.35714285714285715,
+    "buys": 4021,
+    "buy_r": 0.020185874621168456,
+    "sell_r": -0.02473988817087646
    },
    "stressed_mean_r": -0.021047317415619514,
    "deflated": 0.009507326823475826,
@@ -939,7 +1050,10 @@
     "profit_factor": 0.9196853041736849,
     "win_rate": 0.41855670103092785,
     "max_drawdown_r": 36.20554142896394,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 1065,
+    "buy_r": -0.02918477768615319,
+    "sell_r": -0.04737217228912048
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -973,7 +1087,10 @@
     "profit_factor": 0.9978225180545572,
     "win_rate": 0.42488384099122356,
     "max_drawdown_r": 37.60258550069672,
-    "positive_years": 0.35714285714285715
+    "positive_years": 0.35714285714285715,
+    "buys": 2072,
+    "buy_r": 0.005895775530697922,
+    "sell_r": -0.009037972526848261
    },
    "stressed_mean_r": -0.023492896578891132,
    "deflated": 0.00972581725887084,
@@ -988,7 +1105,10 @@
     "profit_factor": 1.054623126777192,
     "win_rate": 0.44557477110885046,
     "max_drawdown_r": 19.410728498932585,
-    "positive_years": 0.6666666666666666
+    "positive_years": 0.6666666666666666,
+    "buys": 541,
+    "buy_r": 0.019497304380895104,
+    "sell_r": 0.03022095819578168
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1026,7 +1146,10 @@
     "profit_factor": 0.888532625023571,
     "win_rate": 0.37448049128465977,
     "max_drawdown_r": 135.41415795797485,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 8093,
+    "buy_r": -0.06873602408271705,
+    "sell_r": -0.05986498913837973
    },
    "stressed_mean_r": -0.09238165485153088,
    "deflated": 9.338874118469676e-11,
@@ -1041,7 +1164,10 @@
     "profit_factor": 0.8338571477450897,
     "win_rate": 0.38890723010894684,
     "max_drawdown_r": 38.89601715961614,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1652,
+    "buy_r": -0.02009160943837837,
+    "sell_r": -0.17871066801625662
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1080,7 +1206,10 @@
     "profit_factor": 0.8723181565583071,
     "win_rate": 0.35570544007076516,
     "max_drawdown_r": 95.90866616154963,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 4556,
+    "buy_r": -0.09061030177146195,
+    "sell_r": -0.0655879851526514
    },
    "stressed_mean_r": -0.11100613916812062,
    "deflated": 6.096704252556151e-10,
@@ -1095,7 +1224,10 @@
     "profit_factor": 0.7887014143272533,
     "win_rate": 0.3631419939577039,
     "max_drawdown_r": 29.537181952157773,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 922,
+    "buy_r": -0.02918350748454282,
+    "sell_r": -0.25115739454846786
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1134,7 +1266,10 @@
     "profit_factor": 0.7429889512267672,
     "win_rate": 0.39233880561503687,
     "max_drawdown_r": 403.00515857241004,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 12512,
+    "buy_r": -0.10382515212102619,
+    "sell_r": -0.15063234517333596
    },
    "stressed_mean_r": -0.16237862898055974,
    "deflated": 0.0,
@@ -1149,7 +1284,10 @@
     "profit_factor": 0.7607524188112935,
     "win_rate": 0.41077754987879916,
     "max_drawdown_r": 76.20245708620168,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 2812,
+    "buy_r": -0.07429812258629763,
+    "sell_r": -0.1553844554538271
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1188,7 +1326,10 @@
     "profit_factor": 0.737556959805255,
     "win_rate": 0.39033484972779475,
     "max_drawdown_r": 216.7454231015932,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 6670,
+    "buy_r": -0.10727574893465705,
+    "sell_r": -0.1501887123330175
    },
    "stressed_mean_r": -0.16623839163186166,
    "deflated": 0.0,
@@ -1203,7 +1344,10 @@
     "profit_factor": 0.7467281443068448,
     "win_rate": 0.4034962540135569,
     "max_drawdown_r": 42.80914367364364,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1486,
+    "buy_r": -0.09562214777150581,
+    "sell_r": -0.14537965500593236
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1235,7 +1379,10 @@
     "profit_factor": 0.8295026352855499,
     "win_rate": 0.2696267696267696,
     "max_drawdown_r": 231.76738255043358,
-    "positive_years": 0.21428571428571427
+    "positive_years": 0.21428571428571427,
+    "buys": 840,
+    "buy_r": -0.19728301076459095,
+    "sell_r": -0.04495662543019557
    },
    "stressed_mean_r": -0.2396814982891068,
    "deflated": 9.900103647431102e-7,
@@ -1250,7 +1397,10 @@
     "profit_factor": 0.8116633193560503,
     "win_rate": 0.31921824104234525,
     "max_drawdown_r": 44.998396878945634,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 204,
+    "buy_r": -0.0940957870089572,
+    "sell_r": -0.17196376890745715
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1282,7 +1432,10 @@
     "profit_factor": 0.743043411843883,
     "win_rate": 0.31831146605818594,
     "max_drawdown_r": 323.25236964721836,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 932,
+    "buy_r": -0.21893234810411125,
+    "sell_r": -0.13189866037200876
    },
    "stressed_mean_r": -0.28845038020702096,
    "deflated": 2.275957200481571e-15,
@@ -1297,7 +1450,10 @@
     "profit_factor": 0.8136958323880409,
     "win_rate": 0.3507692307692308,
     "max_drawdown_r": 41.109765332423144,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 219,
+    "buy_r": -0.10701128588233504,
+    "sell_r": -0.12900277098294127
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1329,7 +1485,10 @@
     "profit_factor": 0.9019017270156517,
     "win_rate": 0.2866666666666667,
     "max_drawdown_r": 51.1168506827682,
-    "positive_years": 0.42857142857142855
+    "positive_years": 0.42857142857142855,
+    "buys": 165,
+    "buy_r": -0.28599015353888146,
+    "sell_r": 0.19263017092884047
    },
    "stressed_mean_r": -0.20374289609581275,
    "deflated": 0.0015723449374193676,
@@ -1344,7 +1503,10 @@
     "profit_factor": 0.9623889003508973,
     "win_rate": 0.28169014084507044,
     "max_drawdown_r": 18.836320749746776,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 52,
+    "buy_r": -0.11648922154659763,
+    "sell_r": 0.2248391035416129
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1376,7 +1538,10 @@
     "profit_factor": 0.7923834133567205,
     "win_rate": 0.3333333333333333,
     "max_drawdown_r": 52.86309369077257,
-    "positive_years": 0.35714285714285715
+    "positive_years": 0.35714285714285715,
+    "buys": 178,
+    "buy_r": -0.23860451763582918,
+    "sell_r": -0.024739343254834165
    },
    "stressed_mean_r": -0.27000325427632116,
    "deflated": 0.000011716518959314914,
@@ -1391,7 +1556,10 @@
     "profit_factor": 0.8728389472845938,
     "win_rate": 0.34210526315789475,
     "max_drawdown_r": 17.669859430887016,
-    "positive_years": 0.6666666666666666
+    "positive_years": 0.6666666666666666,
+    "buys": 56,
+    "buy_r": -0.1421366212792775,
+    "sell_r": 0.10312358817926026
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1425,7 +1593,10 @@
     "profit_factor": 0.8867380457426456,
     "win_rate": 0.27591564927857937,
     "max_drawdown_r": 168.98224600559305,
-    "positive_years": 0.2857142857142857
+    "positive_years": 0.2857142857142857,
+    "buys": 2768,
+    "buy_r": -0.025994807788259168,
+    "sell_r": -0.16808046557574607
    },
    "stressed_mean_r": -0.1212556879856239,
    "deflated": 7.435230592822695e-6,
@@ -1440,7 +1611,10 @@
     "profit_factor": 0.8915493042054254,
     "win_rate": 0.26757990867579906,
     "max_drawdown_r": 52.26798856588031,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 711,
+    "buy_r": -0.08888442697048304,
+    "sell_r": -0.06022559347214824
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1474,7 +1648,10 @@
     "profit_factor": 0.8907193260881635,
     "win_rate": 0.342812923195976,
     "max_drawdown_r": 167.4508445580215,
-    "positive_years": 0.2857142857142857
+    "positive_years": 0.2857142857142857,
+    "buys": 3149,
+    "buy_r": -0.05822475176714534,
+    "sell_r": -0.09071472264091729
    },
    "stressed_mean_r": -0.10515832451729334,
    "deflated": 3.493509475038792e-7,
@@ -1489,7 +1666,10 @@
     "profit_factor": 0.9209121875827364,
     "win_rate": 0.35233570863024544,
     "max_drawdown_r": 35.068990692732314,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 802,
+    "buy_r": -0.07667527623918029,
+    "sell_r": -0.006193852128583094
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1523,7 +1703,10 @@
     "profit_factor": 0.8601744860234002,
     "win_rate": 0.27346938775510204,
     "max_drawdown_r": 61.52102787514667,
-    "positive_years": 0.2857142857142857
+    "positive_years": 0.2857142857142857,
+    "buys": 835,
+    "buy_r": -0.0713132543882173,
+    "sell_r": -0.1643156731716694
    },
    "stressed_mean_r": -0.14355980198135024,
    "deflated": 0.00014292192754311595,
@@ -1538,7 +1721,10 @@
     "profit_factor": 0.9884533515262581,
     "win_rate": 0.2621359223300971,
     "max_drawdown_r": 13.215118538920079,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 219,
+    "buy_r": 0.024483029416967037,
+    "sell_r": -0.08838289135524763
    },
    "verdict": "EXPERIMENT",
    "reasons": [
@@ -1573,7 +1759,10 @@
     "profit_factor": 0.8991861580453475,
     "win_rate": 0.34442836468885674,
     "max_drawdown_r": 50.31942664550907,
-    "positive_years": 0.35714285714285715
+    "positive_years": 0.35714285714285715,
+    "buys": 927,
+    "buy_r": -0.07566498954211244,
+    "sell_r": -0.04514466535199488
    },
    "stressed_mean_r": -0.09835895832556016,
    "deflated": 0.0002155138159382064,
@@ -1588,7 +1777,10 @@
     "profit_factor": 0.9500974083589271,
     "win_rate": 0.34492753623188405,
     "max_drawdown_r": 11.077012039504904,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 239,
+    "buy_r": -0.041293343208185035,
+    "sell_r": -0.010956109886013284
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1627,7 +1819,10 @@
     "profit_factor": 0.8183744387595168,
     "win_rate": 0.2973932542277866,
     "max_drawdown_r": 170.4530393749183,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 5512,
+    "buy_r": -0.12793556587138266,
+    "sell_r": -0.12466053356933336
    },
    "stressed_mean_r": -0.17738553566945248,
    "deflated": 1.149080830487037e-14,
@@ -1642,7 +1837,10 @@
     "profit_factor": 0.7201466844990733,
     "win_rate": 0.2964169381107492,
     "max_drawdown_r": 56.26742938051852,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1160,
+    "buy_r": -0.21027286759113728,
+    "sell_r": -0.1831173643177848
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1681,7 +1879,10 @@
     "profit_factor": 0.7907734641836346,
     "win_rate": 0.34453993933265925,
     "max_drawdown_r": 202.04663367221949,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 6077,
+    "buy_r": -0.14130469401964496,
+    "sell_r": -0.1303346394918674
    },
    "stressed_mean_r": -0.18205629554828734,
    "deflated": 0.0,
@@ -1696,7 +1897,10 @@
     "profit_factor": 0.7302020337193041,
     "win_rate": 0.3385593220338983,
     "max_drawdown_r": 53.89128180429901,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1255,
+    "buy_r": -0.1899759795401581,
+    "sell_r": -0.16936757150029244
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1735,7 +1939,10 @@
     "profit_factor": 0.851921789785625,
     "win_rate": 0.3086294416243655,
     "max_drawdown_r": 28.371412480776897,
-    "positive_years": 0.2857142857142857
+    "positive_years": 0.2857142857142857,
+    "buys": 1054,
+    "buy_r": -0.10898653612691776,
+    "sell_r": -0.09207442321732663
    },
    "stressed_mean_r": -0.14692143789515935,
    "deflated": 5.606893753673514e-6,
@@ -1750,7 +1957,10 @@
     "profit_factor": 0.5544595181074079,
     "win_rate": 0.25980392156862747,
     "max_drawdown_r": 18.866230137990023,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 220,
+    "buy_r": -0.2781133546016535,
+    "sell_r": -0.40699471627375683
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1789,7 +1999,10 @@
     "profit_factor": 0.8439043039603927,
     "win_rate": 0.35579641847313853,
     "max_drawdown_r": 28.685271103261037,
-    "positive_years": 0.14285714285714285
+    "positive_years": 0.14285714285714285,
+    "buys": 1130,
+    "buy_r": -0.08029875411813163,
+    "sell_r": -0.12018430518276214
    },
    "stressed_mean_r": -0.14133422039830176,
    "deflated": 2.8009438601817038e-8,
@@ -1804,7 +2017,10 @@
     "profit_factor": 0.6954590027871126,
     "win_rate": 0.32407407407407407,
     "max_drawdown_r": 12.71334370324947,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 233,
+    "buy_r": -0.1959167103380943,
+    "sell_r": -0.2295628444186881
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1836,7 +2052,10 @@
     "profit_factor": 0.5473198607906997,
     "win_rate": 0.42816365366317793,
     "max_drawdown_r": 409.5031879545675,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 976,
+    "buy_r": -0.1683153310394598,
+    "sell_r": -0.2124454662424583
    },
    "stressed_mean_r": -0.28441728540666195,
    "deflated": 0.0,
@@ -1851,7 +2070,10 @@
     "profit_factor": 0.7584249895582121,
     "win_rate": 0.47731755424063116,
     "max_drawdown_r": 46.67602061452312,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 247,
+    "buy_r": -0.023439360631280062,
+    "sell_r": -0.1538292172736634
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1883,7 +2105,10 @@
     "profit_factor": 0.6220400672246186,
     "win_rate": 0.4442610652663166,
     "max_drawdown_r": 1082.6367576335058,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 3379,
+    "buy_r": -0.15027716175647016,
+    "sell_r": -0.17390650851286552
    },
    "stressed_mean_r": -0.23883755055225406,
    "deflated": 0.0,
@@ -1898,7 +2123,10 @@
     "profit_factor": 0.795097219185994,
     "win_rate": 0.4850523168908819,
     "max_drawdown_r": 103.67163164056079,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 655,
+    "buy_r": -0.032008564251580475,
+    "sell_r": -0.12108674240420764
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1930,7 +2158,10 @@
     "profit_factor": 0.5801347193093447,
     "win_rate": 0.4365079365079365,
     "max_drawdown_r": 167.36002454956392,
-    "positive_years": 0.14285714285714285
+    "positive_years": 0.14285714285714285,
+    "buys": 473,
+    "buy_r": -0.13352553663869102,
+    "sell_r": -0.18811685811144446
    },
    "stressed_mean_r": -0.23646513145564355,
    "deflated": 0.0,
@@ -1945,7 +2176,10 @@
     "profit_factor": 0.8396101182582765,
     "win_rate": 0.48863636363636365,
     "max_drawdown_r": 19.15952080120717,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 133,
+    "buy_r": 0.10230246170384923,
+    "sell_r": -0.20800501057492854
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -1977,7 +2211,10 @@
     "profit_factor": 0.6679050977916515,
     "win_rate": 0.45591870365284265,
     "max_drawdown_r": 483.4116971775262,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 1853,
+    "buy_r": -0.1068904073202602,
+    "sell_r": -0.15801846601281996
    },
    "stressed_mean_r": -0.19516424547680766,
    "deflated": 0.0,
@@ -1992,7 +2229,10 @@
     "profit_factor": 0.8281416612309753,
     "win_rate": 0.49239280774550487,
     "max_drawdown_r": 48.19679701771299,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 364,
+    "buy_r": 0.013142425125350951,
+    "sell_r": -0.13233133603039457
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2026,7 +2266,10 @@
     "profit_factor": 0.8726195382498037,
     "win_rate": 0.5087939698492462,
     "max_drawdown_r": 29.46930115941747,
-    "positive_years": 0.35714285714285715
+    "positive_years": 0.35714285714285715,
+    "buys": 786,
+    "buy_r": 0.015470213377285665,
+    "sell_r": -0.08488827366997578
    },
    "stressed_mean_r": -0.056931684536983974,
    "deflated": 3.5533670472154277e-6,
@@ -2041,7 +2284,10 @@
     "profit_factor": 0.6801371294048792,
     "win_rate": 0.45415472779369626,
     "max_drawdown_r": 30.76995578061669,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 385,
+    "buy_r": -0.1392810850594887,
+    "sell_r": -0.10884056637013123
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2075,7 +2321,10 @@
     "profit_factor": 0.8892800581765675,
     "win_rate": 0.49185854673265905,
     "max_drawdown_r": 243.9109509806624,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 6785,
+    "buy_r": -0.028878853292212348,
+    "sell_r": -0.05369525645449748
    },
    "stressed_mean_r": -0.06381166062742284,
    "deflated": 2.90878432451791e-14,
@@ -2090,7 +2339,10 @@
     "profit_factor": 0.8268946492214729,
     "win_rate": 0.47155727155727156,
     "max_drawdown_r": 92.89309549146623,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1914,
+    "buy_r": -0.06789376571972541,
+    "sell_r": -0.0694716291232465
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2124,7 +2376,10 @@
     "profit_factor": 0.9278615837962716,
     "win_rate": 0.5325342465753424,
     "max_drawdown_r": 8.69202704587116,
-    "positive_years": 0.2857142857142857
+    "positive_years": 0.2857142857142857,
+    "buys": 305,
+    "buy_r": 0.03364336914786089,
+    "sell_r": -0.07467988488485201
    },
    "stressed_mean_r": -0.035802332035595526,
    "deflated": 0.000606370564903258,
@@ -2139,7 +2394,10 @@
     "profit_factor": 0.6347942890235514,
     "win_rate": 0.4370629370629371,
     "max_drawdown_r": 14.930667721938015,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 183,
+    "buy_r": -0.16434507221187059,
+    "sell_r": -0.11595201480940617
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2173,7 +2431,10 @@
     "profit_factor": 0.8869567759194222,
     "win_rate": 0.49341862467708203,
     "max_drawdown_r": 143.77427348471147,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 4122,
+    "buy_r": -0.036899117965604876,
+    "sell_r": -0.045499290482117066
    },
    "stressed_mean_r": -0.059341105680155354,
    "deflated": 9.643230658440416e-12,
@@ -2188,7 +2449,10 @@
     "profit_factor": 0.8372227055366506,
     "win_rate": 0.46994535519125685,
     "max_drawdown_r": 48.904228245371584,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1163,
+    "buy_r": -0.05095722104901106,
+    "sell_r": -0.07317769957395404
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2227,7 +2491,10 @@
     "profit_factor": 0.7603131518481728,
     "win_rate": 0.49057471264367813,
     "max_drawdown_r": 231.47980840611356,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 9514,
+    "buy_r": -0.10030241683553573,
+    "sell_r": -0.0872820509019554
    },
    "stressed_mean_r": -0.1342449752314212,
    "deflated": 0.0,
@@ -2242,7 +2509,10 @@
     "profit_factor": 0.6442290509812876,
     "win_rate": 0.46259613143789324,
     "max_drawdown_r": 82.03767589679896,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 2114,
+    "buy_r": -0.16079201734312024,
+    "sell_r": -0.1426183700912261
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2281,7 +2551,10 @@
     "profit_factor": 0.7640853519529833,
     "win_rate": 0.4821520401468267,
     "max_drawdown_r": 660.1254370586666,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 28168,
+    "buy_r": -0.09779607068228723,
+    "sell_r": -0.08915729842709628
    },
    "stressed_mean_r": -0.12675116061901678,
    "deflated": 0.0,
@@ -2296,7 +2569,10 @@
     "profit_factor": 0.7011949654960712,
     "win_rate": 0.4765717175122198,
     "max_drawdown_r": 179.3498416948357,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 5824,
+    "buy_r": -0.1009582596825197,
+    "sell_r": -0.1390370485263524
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2335,7 +2611,10 @@
     "profit_factor": 0.7924310432075546,
     "win_rate": 0.4959693275658671,
     "max_drawdown_r": 94.59974212903316,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 5049,
+    "buy_r": -0.07816543924164893,
+    "sell_r": -0.0668103895292279
    },
    "stressed_mean_r": -0.10868318004722972,
    "deflated": 0.0,
@@ -2350,7 +2629,10 @@
     "profit_factor": 0.6662362653820858,
     "win_rate": 0.4666666666666667,
     "max_drawdown_r": 36.05532777894929,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1104,
+    "buy_r": -0.1591688585595086,
+    "sell_r": -0.10299538750830776
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2389,7 +2671,10 @@
     "profit_factor": 0.7961347775361152,
     "win_rate": 0.4855748031496063,
     "max_drawdown_r": 295.91539469538526,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 16043,
+    "buy_r": -0.07881662402798108,
+    "sell_r": -0.07000309118065513
    },
    "stressed_mean_r": -0.10281437595217137,
    "deflated": 0.0,
@@ -2404,7 +2689,10 @@
     "profit_factor": 0.734117665086814,
     "win_rate": 0.4824271079590228,
     "max_drawdown_r": 79.90800585406414,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 3224,
+    "buy_r": -0.07599701799984972,
+    "sell_r": -0.12338331604856036
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2436,7 +2724,10 @@
     "profit_factor": 0.7211884656337306,
     "win_rate": 0.4416072099136312,
     "max_drawdown_r": 119.71453781589611,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1127,
+    "buy_r": -0.05696303403905396,
+    "sell_r": -0.03378638689971799
    },
    "stressed_mean_r": -0.07238517733349513,
    "deflated": 6.661338147750939e-16,
@@ -2451,7 +2742,10 @@
     "profit_factor": 0.7590877014936409,
     "win_rate": 0.44806671721000757,
     "max_drawdown_r": 43.96637134017911,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 881,
+    "buy_r": -0.038915784621378034,
+    "sell_r": -0.01411946697206568
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2483,7 +2777,10 @@
     "profit_factor": 0.6923161933994849,
     "win_rate": 0.41869158878504675,
     "max_drawdown_r": 34.94783328073704,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 214,
+    "buy_r": -0.06699065664384439,
+    "sell_r": -0.041607771986836364
    },
    "stressed_mean_r": -0.08429857484145582,
    "deflated": 6.682396125334833e-8,
@@ -2498,7 +2795,10 @@
     "profit_factor": 0.9058383001548197,
     "win_rate": 0.48554913294797686,
     "max_drawdown_r": 3.7189064513285266,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 96,
+    "buy_r": -0.029071594206842067,
+    "sell_r": 0.011420985611257694
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2530,7 +2830,10 @@
     "profit_factor": 0.7625858225632077,
     "win_rate": 0.4618447246184472,
     "max_drawdown_r": 56.613205754418665,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 556,
+    "buy_r": -0.0497722252333809,
+    "sell_r": -0.02927772117475972
    },
    "stressed_mean_r": -0.06393858084071583,
    "deflated": 4.222234784023726e-10,
@@ -2545,7 +2848,10 @@
     "profit_factor": 0.7591116948274917,
     "win_rate": 0.45126353790613716,
     "max_drawdown_r": 36.59225850013595,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 868,
+    "buy_r": -0.03283717107775425,
+    "sell_r": -0.03349388261904874
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2577,7 +2883,10 @@
     "profit_factor": 0.711703804566773,
     "win_rate": 0.4487704918032787,
     "max_drawdown_r": 21.213813449266837,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 152,
+    "buy_r": -0.06331189953102552,
+    "sell_r": -0.029336855997882334
    },
    "stressed_mean_r": -0.06717432442737177,
    "deflated": 1.2210872174511778e-7,
@@ -2592,7 +2901,10 @@
     "profit_factor": 0.8224034995731754,
     "win_rate": 0.4658385093167702,
     "max_drawdown_r": 4.9667713405885605,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 111,
+    "buy_r": -0.04422824333387917,
+    "sell_r": 0.02674495245048353
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2626,7 +2938,10 @@
     "profit_factor": 0.8263435599096711,
     "win_rate": 0.4727854023705552,
     "max_drawdown_r": 99.84813857821041,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 9003,
+    "buy_r": -0.02222492534471042,
+    "sell_r": -0.020222436870760082
    },
    "stressed_mean_r": -0.0317095605887468,
    "deflated": 2.7755575615628914e-16,
@@ -2641,7 +2956,10 @@
     "profit_factor": 0.7932486970326019,
     "win_rate": 0.47221226245966297,
     "max_drawdown_r": 29.247635994045677,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1952,
+    "buy_r": -0.024968349130417185,
+    "sell_r": -0.04515738849233718
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2675,7 +2993,10 @@
     "profit_factor": 0.7957849709302705,
     "win_rate": 0.4791946308724832,
     "max_drawdown_r": 14.012618051452948,
-    "positive_years": 0.14285714285714285
+    "positive_years": 0.14285714285714285,
+    "buys": 1073,
+    "buy_r": -0.03387704026397981,
+    "sell_r": 0.001216212631791739
    },
    "stressed_mean_r": -0.03449678163934943,
    "deflated": 1.221680956897675e-6,
@@ -2690,7 +3011,10 @@
     "profit_factor": 0.6428076249476699,
     "win_rate": 0.44878048780487806,
     "max_drawdown_r": 4.080522026697976,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 140,
+    "buy_r": -0.04828342704663956,
+    "sell_r": -0.08433671220868308
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2724,7 +3048,10 @@
     "profit_factor": 0.839699492106185,
     "win_rate": 0.48138683022403955,
     "max_drawdown_r": 82.42797335053363,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 8547,
+    "buy_r": -0.015757401399541453,
+    "sell_r": -0.028857628699687183
    },
    "stressed_mean_r": -0.028352773736073665,
    "deflated": 3.941291737419306e-14,
@@ -2739,7 +3066,10 @@
     "profit_factor": 0.7935970368532828,
     "win_rate": 0.4600622406639004,
     "max_drawdown_r": 18.63691930577155,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1453,
+    "buy_r": -0.025976424509428483,
+    "sell_r": -0.03790005168196934
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2773,7 +3103,10 @@
     "profit_factor": 0.8022817561632398,
     "win_rate": 0.45754119138149557,
     "max_drawdown_r": 12.121648830256444,
-    "positive_years": 0.2857142857142857
+    "positive_years": 0.2857142857142857,
+    "buys": 1318,
+    "buy_r": -0.01964303581256176,
+    "sell_r": -0.010888432205565889
    },
    "stressed_mean_r": -0.027440576543852346,
    "deflated": 1.8111255828956452e-6,
@@ -2788,7 +3121,10 @@
     "profit_factor": 0.5999472502357077,
     "win_rate": 0.40350877192982454,
     "max_drawdown_r": 2.762956140144398,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 84,
+    "buy_r": -0.0742500037332582,
+    "sell_r": -0.062093836726337164
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2827,7 +3163,10 @@
     "profit_factor": 0.7320644608847828,
     "win_rate": 0.44029947076287596,
     "max_drawdown_r": 226.41456858528062,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 23636,
+    "buy_r": -0.040554479771477546,
+    "sell_r": -0.0373269222097349
    },
    "stressed_mean_r": -0.05309807394326051,
    "deflated": 0.0,
@@ -2842,7 +3181,10 @@
     "profit_factor": 0.6151635730679497,
     "win_rate": 0.4226618705035971,
     "max_drawdown_r": 57.260768595845754,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 4597,
+    "buy_r": -0.054859720750793844,
+    "sell_r": -0.06352849231959873
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2881,7 +3223,10 @@
     "profit_factor": 0.7050494913487358,
     "win_rate": 0.43500261734426804,
     "max_drawdown_r": 29.17805119289678,
-    "positive_years": 0.14285714285714285
+    "positive_years": 0.14285714285714285,
+    "buys": 3173,
+    "buy_r": -0.03474027764160019,
+    "sell_r": -0.047316572840534324
    },
    "stressed_mean_r": -0.055332319193467455,
    "deflated": 0.0,
@@ -2896,7 +3241,10 @@
     "profit_factor": 0.5206959997318026,
     "win_rate": 0.42162162162162165,
     "max_drawdown_r": 7.91086025625125,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 600,
+    "buy_r": -0.06517513203752857,
+    "sell_r": -0.07165701118444424
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2935,7 +3283,10 @@
     "profit_factor": 0.7495922601484216,
     "win_rate": 0.4473196830949686,
     "max_drawdown_r": 177.04077957829,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 18888,
+    "buy_r": -0.037754933909344875,
+    "sell_r": -0.034828968513517244
    },
    "stressed_mean_r": -0.04857619379685036,
    "deflated": 0.0,
@@ -2950,7 +3301,10 @@
     "profit_factor": 0.6190366095311213,
     "win_rate": 0.42319220681903336,
     "max_drawdown_r": 37.33532855484963,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 3300,
+    "buy_r": -0.0449582864465397,
+    "sell_r": -0.07233694172573892
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -2989,7 +3343,10 @@
     "profit_factor": 0.7370774628208582,
     "win_rate": 0.43360955868182693,
     "max_drawdown_r": 23.946146447252,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 2727,
+    "buy_r": -0.03390945895883751,
+    "sell_r": -0.039882890505906175
    },
    "stressed_mean_r": -0.050003945229174514,
    "deflated": 0.0,
@@ -3004,7 +3361,10 @@
     "profit_factor": 0.6334769840142552,
     "win_rate": 0.4406779661016949,
     "max_drawdown_r": 3.7854487926637175,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 537,
+    "buy_r": -0.04005273206454758,
+    "sell_r": -0.07041084593828967
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3035,7 +3395,10 @@
     "profit_factor": 0.5293468311578204,
     "win_rate": 0.38159925903056496,
     "max_drawdown_r": 316.3433114531421,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1678,
+    "buy_r": -0.09314544596775819,
+    "sell_r": -0.1007522566359226
    },
    "stressed_mean_r": -0.15481446533587295,
    "deflated": 0.0,
@@ -3050,7 +3413,10 @@
     "profit_factor": 0.6486053482994717,
     "win_rate": 0.44233576642335765,
     "max_drawdown_r": 36.54503577995088,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 386,
+    "buy_r": -0.06924180163316636,
+    "sell_r": -0.03208672535450019
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3081,7 +3447,10 @@
     "profit_factor": 0.5705795119505073,
     "win_rate": 0.3980021030494217,
     "max_drawdown_r": 174.86363944317068,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 1005,
+    "buy_r": -0.08708163569326793,
+    "sell_r": -0.09504791968903019
    },
    "stressed_mean_r": -0.14962712751638352,
    "deflated": 0.0,
@@ -3096,7 +3465,10 @@
     "profit_factor": 0.645103696896362,
     "win_rate": 0.432183908045977,
     "max_drawdown_r": 25.24765812454976,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 256,
+    "buy_r": -0.07904393300914896,
+    "sell_r": -0.028002297621271627
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3129,7 +3501,10 @@
     "profit_factor": 0.9684279998624067,
     "win_rate": 0.4883858734297227,
     "max_drawdown_r": 43.3943016185696,
-    "positive_years": 0.42857142857142855
+    "positive_years": 0.42857142857142855,
+    "buys": 4599,
+    "buy_r": -0.010338263420361421,
+    "sell_r": -0.004065907059445762
    },
    "stressed_mean_r": -0.024689847610191884,
    "deflated": 0.0007047290573329867,
@@ -3144,7 +3519,10 @@
     "profit_factor": 0.7446482740864546,
     "win_rate": 0.44755576649264356,
     "max_drawdown_r": 41.96338112529733,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1164,
+    "buy_r": -0.04741721815047549,
+    "sell_r": -0.07464793413252731
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3177,7 +3555,10 @@
     "profit_factor": 0.9696247756713827,
     "win_rate": 0.4896714538658273,
     "max_drawdown_r": 31.845907872605416,
-    "positive_years": 0.5
+    "positive_years": 0.5,
+    "buys": 2833,
+    "buy_r": -0.012577155680597973,
+    "sell_r": -0.001504569005780617
    },
    "stressed_mean_r": -0.025117320624505408,
    "deflated": 0.0008047235105919648,
@@ -3192,7 +3573,10 @@
     "profit_factor": 0.7087072158443495,
     "win_rate": 0.4246365723029839,
     "max_drawdown_r": 31.714262614709174,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 741,
+    "buy_r": -0.06153726020762433,
+    "sell_r": -0.08739538394954148
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3230,7 +3614,10 @@
     "profit_factor": 0.49916745085992015,
     "win_rate": 0.3680938959885719,
     "max_drawdown_r": 261.94629820712794,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 13071,
+    "buy_r": -0.08386629911466278,
+    "sell_r": -0.07773249041488896
    },
    "stressed_mean_r": -0.10752942747412751,
    "deflated": 0.0,
@@ -3245,7 +3632,10 @@
     "profit_factor": 0.3877075183319877,
     "win_rate": 0.32828190615300346,
     "max_drawdown_r": 69.29528646234245,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 2873,
+    "buy_r": -0.09692656687406132,
+    "sell_r": -0.10579440333257413
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3283,7 +3673,10 @@
     "profit_factor": 0.5192632034353898,
     "win_rate": 0.37531645569620253,
     "max_drawdown_r": 157.71319300691815,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 7950,
+    "buy_r": -0.0840631973402942,
+    "sell_r": -0.07550283533058234
    },
    "stressed_mean_r": -0.10652340149432778,
    "deflated": 0.0,
@@ -3298,7 +3691,10 @@
     "profit_factor": 0.41706356910792686,
     "win_rate": 0.34105960264900664,
     "max_drawdown_r": 39.94217668908422,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1764,
+    "buy_r": -0.09584839625084875,
+    "sell_r": -0.09628522003047144
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3329,7 +3725,10 @@
     "profit_factor": 0.8729334043542477,
     "win_rate": 0.4472613458528952,
     "max_drawdown_r": 165.51912622225652,
-    "positive_years": 0.14285714285714285
+    "positive_years": 0.14285714285714285,
+    "buys": 0,
+    "buy_r": null,
+    "sell_r": -0.04585310880789143
    },
    "stressed_mean_r": -0.08928716038763836,
    "deflated": 8.700539760875259e-8,
@@ -3344,7 +3743,10 @@
     "profit_factor": 0.9259065723448983,
     "win_rate": 0.4536082474226804,
     "max_drawdown_r": 45.59872551701813,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 0,
+    "buy_r": null,
+    "sell_r": -0.025035213408634314
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3375,7 +3777,10 @@
     "profit_factor": 0.7614052679613079,
     "win_rate": 0.4361397479954181,
     "max_drawdown_r": 247.50893517326566,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 3492,
+    "buy_r": -0.06886770733792384,
+    "sell_r": null
    },
    "stressed_mean_r": -0.10992567123559285,
    "deflated": 4.440892098500626e-16,
@@ -3390,7 +3795,10 @@
     "profit_factor": 0.9778226180845215,
     "win_rate": 0.5209176788124157,
     "max_drawdown_r": 15.768550289719393,
-    "positive_years": 0.6666666666666666
+    "positive_years": 0.6666666666666666,
+    "buys": 741,
+    "buy_r": -0.005197418104661395,
+    "sell_r": null
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3426,7 +3834,10 @@
     "profit_factor": 0.8536973161698912,
     "win_rate": 0.4591234393773181,
     "max_drawdown_r": 164.4451928397881,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 9570,
+    "buy_r": -0.0577636195244697,
+    "sell_r": -0.04228753085121445
    },
    "stressed_mean_r": -0.0677173934343102,
    "deflated": 2.302047441560262e-13,
@@ -3441,7 +3852,10 @@
     "profit_factor": 0.7070745775244544,
     "win_rate": 0.44144365332678615,
     "max_drawdown_r": 74.93356169610173,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 2037,
+    "buy_r": -0.09822270337208587,
+    "sell_r": -0.1111828096094887
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3477,7 +3891,10 @@
     "profit_factor": 0.8320490208244368,
     "win_rate": 0.45911047345767575,
     "max_drawdown_r": 159.830872419056,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 10456,
+    "buy_r": -0.029568482179144474,
+    "sell_r": -0.06124766181025111
    },
    "stressed_mean_r": -0.06390203322305048,
    "deflated": 2.1094237467877974e-15,
@@ -3492,7 +3909,10 @@
     "profit_factor": 0.6614762399052333,
     "win_rate": 0.4115133798066112,
     "max_drawdown_r": 78.349096608917,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 2225,
+    "buy_r": -0.08526299380345337,
+    "sell_r": -0.12150243814213217
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3523,7 +3943,10 @@
     "profit_factor": 0.8679043302380253,
     "win_rate": 0.3228523301516002,
     "max_drawdown_r": 522.0897152350349,
-    "positive_years": 0.14285714285714285
+    "positive_years": 0.14285714285714285,
+    "buys": 3556,
+    "buy_r": -0.0946495705470427,
+    "sell_r": -0.04887413706446483
    },
    "stressed_mean_r": -0.14540516581738783,
    "deflated": 1.4058854080900574e-10,
@@ -3538,7 +3961,10 @@
     "profit_factor": 1.1704616003759463,
     "win_rate": 0.38850889192886456,
     "max_drawdown_r": 28.621391416963316,
-    "positive_years": 1.0
+    "positive_years": 1.0,
+    "buys": 763,
+    "buy_r": 0.16976420429188024,
+    "sell_r": -0.01312435516890929
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3568,7 +3994,10 @@
     "profit_factor": 0.8287017135005639,
     "win_rate": 0.32865168539325845,
     "max_drawdown_r": 347.8728813996074,
-    "positive_years": 0.14285714285714285
+    "positive_years": 0.14285714285714285,
+    "buys": 3560,
+    "buy_r": -0.09522287987041503,
+    "sell_r": null
    },
    "stressed_mean_r": -0.16220808814106977,
    "deflated": 7.006374924678482e-10,
@@ -3583,7 +4012,10 @@
     "profit_factor": 1.3583233325077655,
     "win_rate": 0.41546526867627787,
     "max_drawdown_r": 17.164358138344667,
-    "positive_years": 1.0
+    "positive_years": 1.0,
+    "buys": 763,
+    "buy_r": 0.16976420429188024,
+    "sell_r": null
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3613,7 +4045,10 @@
     "profit_factor": 0.8892369223267003,
     "win_rate": 0.3274725274725275,
     "max_drawdown_r": 228.12233140991313,
-    "positive_years": 0.14285714285714285
+    "positive_years": 0.14285714285714285,
+    "buys": 2158,
+    "buy_r": -0.07614463056951978,
+    "sell_r": -0.03705991199727341
    },
    "stressed_mean_r": -0.1274995712618335,
    "deflated": 1.1690135637842936e-6,
@@ -3628,7 +4063,10 @@
     "profit_factor": 1.4104767807494532,
     "win_rate": 0.41796875,
     "max_drawdown_r": 17.164358138344667,
-    "positive_years": 1.0
+    "positive_years": 1.0,
+    "buys": 654,
+    "buy_r": 0.18521632681006864,
+    "sell_r": 0.22640827799676772
    },
    "verdict": "EXPERIMENT",
    "reasons": [
@@ -3660,7 +4098,10 @@
     "profit_factor": 0.9448090613119646,
     "win_rate": 0.3538635821607441,
     "max_drawdown_r": 196.20921620647812,
-    "positive_years": 0.2857142857142857
+    "positive_years": 0.2857142857142857,
+    "buys": 8785,
+    "buy_r": 0.008090334536543203,
+    "sell_r": -0.0675955326595017
    },
    "stressed_mean_r": -0.04608112662399072,
    "deflated": 0.00001550006761669165,
@@ -3675,7 +4116,10 @@
     "profit_factor": 0.9112850718433372,
     "win_rate": 0.34486582390774007,
     "max_drawdown_r": 85.97952756398735,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 2367,
+    "buy_r": -0.013178537689190813,
+    "sell_r": -0.08131721896167464
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3708,7 +4152,10 @@
     "profit_factor": 1.0199813674899247,
     "win_rate": 0.38877642825011244,
     "max_drawdown_r": 38.48111840831509,
-    "positive_years": 0.5
+    "positive_years": 0.5,
+    "buys": 8892,
+    "buy_r": 0.009774627137350786,
+    "sell_r": null
    },
    "stressed_mean_r": -0.00904335017292471,
    "deflated": 0.031696749086269294,
@@ -3723,7 +4170,10 @@
     "profit_factor": 0.9737969354555297,
     "win_rate": 0.3768483312209548,
     "max_drawdown_r": 44.923463453883556,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 2367,
+    "buy_r": -0.013178537689190816,
+    "sell_r": null
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3756,7 +4206,10 @@
     "profit_factor": 0.9526655957832125,
     "win_rate": 0.37051981960598146,
     "max_drawdown_r": 84.27921612082972,
-    "positive_years": 0.21428571428571427
+    "positive_years": 0.21428571428571427,
+    "buys": 6479,
+    "buy_r": -0.008331479596997142,
+    "sell_r": -0.07519195369817454
    },
    "stressed_mean_r": -0.04278112890144635,
    "deflated": 0.00016911002668368313,
@@ -3771,7 +4224,10 @@
     "profit_factor": 0.9469929514943143,
     "win_rate": 0.3690103000447828,
     "max_drawdown_r": 52.2021902268499,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 2032,
+    "buy_r": -0.023921855330423254,
+    "sell_r": -0.060072173620017454
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3809,7 +4265,10 @@
     "profit_factor": 0.8591407593215761,
     "win_rate": 0.33674733481060143,
     "max_drawdown_r": 555.7566913868848,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 28709,
+    "buy_r": -0.07859678866139043,
+    "sell_r": -0.0743439022870238
    },
    "stressed_mean_r": -0.10823833389933753,
    "deflated": 0.0,
@@ -3824,7 +4283,10 @@
     "profit_factor": 0.8157418687642336,
     "win_rate": 0.33245142620917734,
     "max_drawdown_r": 159.23170676183355,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 6183,
+    "buy_r": -0.0687115597979996,
+    "sell_r": -0.13596014961118186
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3862,7 +4324,10 @@
     "profit_factor": 0.8530079876102158,
     "win_rate": 0.33364262517397664,
     "max_drawdown_r": 285.7354919951114,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 14169,
+    "buy_r": -0.07644111064527398,
+    "sell_r": -0.08494355916542964
    },
    "stressed_mean_r": -0.11270575483372441,
    "deflated": 0.0,
@@ -3877,7 +4342,10 @@
     "profit_factor": 0.7992015038393011,
     "win_rate": 0.34078303425774875,
     "max_drawdown_r": 92.29645756850994,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 3744,
+    "buy_r": -0.07788533548323105,
+    "sell_r": -0.1625725818348322
    },
    "verdict": "REJECTED",
    "reasons": [
@@ -3903,7 +4371,10 @@
     "profit_factor": 1.1778967516381407,
     "win_rate": 0.392514077509109,
     "max_drawdown_r": 2.691712372978916,
-    "positive_years": 0.7777777777777778
+    "positive_years": 0.7777777777777778,
+    "buys": 1441,
+    "buy_r": 0.05124014197246601,
+    "sell_r": 0.03222951160456911
    },
    "holdout": {
     "start": "2024-01-02",
@@ -3916,7 +4387,10 @@
     "profit_factor": 1.0392210862881017,
     "win_rate": 0.3801980198019802,
     "max_drawdown_r": 4.733303889911998,
-    "positive_years": 0.6666666666666666
+    "positive_years": 0.6666666666666666,
+    "buys": 759,
+    "buy_r": 0.021968772919231407,
+    "sell_r": -0.004023938557122936
    },
    "probability": 0.9935638261836526,
    "low": 0.001738876431048762,
@@ -3936,7 +4410,10 @@
     "profit_factor": 0.8269290663811202,
     "win_rate": 0.39088522398641534,
     "max_drawdown_r": 101.70599200502217,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 270413,
+    "buy_r": -0.05676255064374783,
+    "sell_r": -0.06534823468765781
    },
    "holdout": {
     "start": "2024-01-02",
@@ -3949,7 +4426,10 @@
     "profit_factor": 0.7881631261912583,
     "win_rate": 0.38488108785360414,
     "max_drawdown_r": 29.11451449543891,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 96814,
+    "buy_r": -0.058419464464618986,
+    "sell_r": -0.09762255461649492
    },
    "probability": 0.0,
    "low": -0.052210816871216224,
@@ -6152,6 +6632,7 @@
    "month_p05": -0.006134451817750823,
    "month_median": 0.0,
    "month_p95": 0.010169130304319316,
+   "month_mean": 0.000770741700208451,
    "losing_months": 0.2571428571428571,
    "max_drawdown": 0.010295782017867395,
    "period": "2024-01 do 2026-11"
@@ -6165,6 +6646,7 @@
    "month_p05": -0.006134451817750823,
    "month_median": 0.0,
    "month_p95": 0.012465084610906459,
+   "month_mean": 0.0014255556798002805,
    "losing_months": 0.2571428571428571,
    "max_drawdown": 0.010295782017867395,
    "period": "2024-01 do 2026-11"
@@ -6178,6 +6660,7 @@
    "month_p05": -0.006134451817750823,
    "month_median": 0.0,
    "month_p95": 0.01256509426189912,
+   "month_mean": 0.0012806437818410781,
    "losing_months": 0.2571428571428571,
    "max_drawdown": 0.017026432500000625,
    "period": "2024-01 do 2026-11"
@@ -6191,6 +6674,7 @@
    "month_p05": -0.010571461970950203,
    "month_median": 0.0,
    "month_p95": 0.010008620410520653,
+   "month_mean": -0.00016916487495464294,
    "losing_months": 0.42857142857142855,
    "max_drawdown": 0.021245910042038487,
    "period": "2024-01 do 2026-11"
@@ -6204,6 +6688,7 @@
    "month_p05": -0.010571461970950203,
    "month_median": 0.0,
    "month_p95": 0.009050109036907176,
+   "month_mean": -0.00025783471985263797,
    "losing_months": 0.42857142857142855,
    "max_drawdown": 0.021245910042038487,
    "period": "2024-01 do 2026-11"
@@ -6217,6 +6702,7 @@
    "month_p05": -0.03269789481125038,
    "month_median": 0.0,
    "month_p95": 0.034999178754243056,
+   "month_mean": 0.0005911262055081811,
    "losing_months": 0.42857142857142855,
    "max_drawdown": 0.060958011071429834,
    "period": "2024-01 do 2026-11"
@@ -6230,8 +6716,207 @@
    "month_p05": -0.054475396684821056,
    "month_median": 0.0,
    "month_p95": 0.04343690779212264,
+   "month_mean": -0.0026788204888530632,
    "losing_months": 0.45714285714285713,
    "max_drawdown": 0.07269780793444898,
+   "period": "2024-01 do 2026-11"
+  }
+ ],
+ "running": [
+  {
+   "balance": 1000.0,
+   "contract": "1 oz",
+   "risk_per_trade": 0.0025,
+   "months": 163,
+   "traded": 0.2952671332547987,
+   "month_p05": -0.023127893224240827,
+   "month_median": -0.0010882288908256896,
+   "month_p95": 0.023078153577518107,
+   "month_mean": -0.0006399377582888057,
+   "losing_months": 0.558282208588957,
+   "max_drawdown": 0.03093693734096928,
+   "period": "2010-01 do 2023-12"
+  },
+  {
+   "balance": 1000.0,
+   "contract": "0.1 oz",
+   "risk_per_trade": 0.0025,
+   "months": 163,
+   "traded": 0.5233178573903402,
+   "month_p05": -0.0320893971485201,
+   "month_median": -0.005037574524233833,
+   "month_p95": 0.033506473221630244,
+   "month_mean": -0.0038154597611800467,
+   "losing_months": 0.5950920245398773,
+   "max_drawdown": 0.039682546415277783,
+   "period": "2010-01 do 2023-12"
+  },
+  {
+   "balance": 1000.0,
+   "contract": "0.01 oz",
+   "risk_per_trade": 0.0025,
+   "months": 163,
+   "traded": 0.5233178573903402,
+   "month_p05": -0.03333195100595136,
+   "month_median": -0.00657012905987051,
+   "month_p95": 0.03542407170170002,
+   "month_mean": -0.004243139046336688,
+   "losing_months": 0.5950920245398773,
+   "max_drawdown": 0.04192278190958029,
+   "period": "2010-01 do 2023-12"
+  },
+  {
+   "balance": 10000.0,
+   "contract": "1 oz",
+   "risk_per_trade": 0.0025,
+   "months": 163,
+   "traded": 0.6253897858776245,
+   "month_p05": -0.032520207366657505,
+   "month_median": -0.004278408173688331,
+   "month_p95": 0.03579504179795869,
+   "month_mean": -0.003816981219231526,
+   "losing_months": 0.5950920245398773,
+   "max_drawdown": 0.04620299669873912,
+   "period": "2010-01 do 2023-12"
+  },
+  {
+   "balance": 10000.0,
+   "contract": "0.01 oz",
+   "risk_per_trade": 0.0025,
+   "months": 163,
+   "traded": 0.6236574041992932,
+   "month_p05": -0.0345405276610763,
+   "month_median": -0.004859409587268237,
+   "month_p95": 0.03852502898752403,
+   "month_mean": -0.0041942888188046664,
+   "losing_months": 0.6257668711656442,
+   "max_drawdown": 0.05005253334518711,
+   "period": "2010-01 do 2023-12"
+  },
+  {
+   "balance": 1000.0,
+   "contract": "0.01 oz",
+   "risk_per_trade": 0.01,
+   "months": 163,
+   "traded": 0.5527683459219735,
+   "month_p05": -0.09319835493922203,
+   "month_median": -0.021894294633088975,
+   "month_p95": 0.1399631533298096,
+   "month_mean": -0.009652187822470622,
+   "losing_months": 0.6380368098159509,
+   "max_drawdown": 0.10974322440529954,
+   "period": "2010-01 do 2023-12"
+  },
+  {
+   "balance": 10000.0,
+   "contract": "0.01 oz",
+   "risk_per_trade": 0.01,
+   "months": 163,
+   "traded": 0.5486799251611115,
+   "month_p05": -0.09220598337785332,
+   "month_median": -0.030478773571430428,
+   "month_p95": 0.14866671401716755,
+   "month_mean": -0.009172196530292998,
+   "losing_months": 0.6380368098159509,
+   "max_drawdown": 0.10883079885877196,
+   "period": "2010-01 do 2023-12"
+  },
+  {
+   "balance": 1000.0,
+   "contract": "1 oz",
+   "risk_per_trade": 0.0025,
+   "months": 35,
+   "traded": 0.12720156555772993,
+   "month_p05": -0.015570311615893593,
+   "month_median": -0.0007145598887973392,
+   "month_p95": 0.02248279616853652,
+   "month_mean": 0.0011710756288163273,
+   "losing_months": 0.5714285714285714,
+   "max_drawdown": 0.02323907777728516,
+   "period": "2024-01 do 2026-11"
+  },
+  {
+   "balance": 1000.0,
+   "contract": "0.1 oz",
+   "risk_per_trade": 0.0025,
+   "months": 35,
+   "traded": 0.2927033827229522,
+   "month_p05": -0.012503526584656605,
+   "month_median": 0.0084071545932959,
+   "month_p95": 0.032626595499335886,
+   "month_mean": 0.008875068254019505,
+   "losing_months": 0.37142857142857144,
+   "max_drawdown": 0.028976938042914183,
+   "period": "2024-01 do 2026-11"
+  },
+  {
+   "balance": 1000.0,
+   "contract": "0.01 oz",
+   "risk_per_trade": 0.0025,
+   "months": 35,
+   "traded": 0.3424657534246575,
+   "month_p05": -0.011814442145696694,
+   "month_median": 0.006084347553208659,
+   "month_p95": 0.042845186288232855,
+   "month_mean": 0.010710630377090045,
+   "losing_months": 0.2857142857142857,
+   "max_drawdown": 0.029852244982724187,
+   "period": "2024-01 do 2026-11"
+  },
+  {
+   "balance": 10000.0,
+   "contract": "1 oz",
+   "risk_per_trade": 0.0025,
+   "months": 35,
+   "traded": 0.5359239586245457,
+   "month_p05": -0.01488130259318923,
+   "month_median": 0.009388646672751565,
+   "month_p95": 0.03403491670960549,
+   "month_mean": 0.010138899163195018,
+   "losing_months": 0.2857142857142857,
+   "max_drawdown": 0.03108280022011004,
+   "period": "2024-01 do 2026-11"
+  },
+  {
+   "balance": 10000.0,
+   "contract": "0.01 oz",
+   "risk_per_trade": 0.0025,
+   "months": 35,
+   "traded": 0.5778585406765446,
+   "month_p05": -0.017454493111506455,
+   "month_median": 0.012221510630082776,
+   "month_p95": 0.04880981579276117,
+   "month_mean": 0.012342214271811982,
+   "losing_months": 0.2857142857142857,
+   "max_drawdown": 0.03231353993950142,
+   "period": "2024-01 do 2026-11"
+  },
+  {
+   "balance": 1000.0,
+   "contract": "0.01 oz",
+   "risk_per_trade": 0.01,
+   "months": 35,
+   "traded": 0.5006989097008666,
+   "month_p05": -0.05851877138997996,
+   "month_median": 0.03277184980536162,
+   "month_p95": 0.16479008592651986,
+   "month_mean": 0.035266154696092164,
+   "losing_months": 0.4,
+   "max_drawdown": 0.09960514018692879,
+   "period": "2024-01 do 2026-11"
+  },
+  {
+   "balance": 10000.0,
+   "contract": "0.01 oz",
+   "risk_per_trade": 0.01,
+   "months": 35,
+   "traded": 0.5510204081632653,
+   "month_p05": -0.08403039409373494,
+   "month_median": 0.02777048296968369,
+   "month_p95": 0.18639442839266304,
+   "month_mean": 0.035231666879202865,
+   "losing_months": 0.4,
+   "max_drawdown": 0.11209501412224399,
    "period": "2024-01 do 2026-11"
   }
  ],
@@ -6293,7 +6978,10 @@
     "profit_factor": 0.6272444439486815,
     "win_rate": 0.21726408193123628,
     "max_drawdown_r": 563.4230519524953,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 2773,
+    "buy_r": -0.1212537707271613,
+    "sell_r": -0.08426220957450681
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6306,7 +6994,10 @@
     "profit_factor": 0.6773325802301068,
     "win_rate": 0.2338511856091578,
     "max_drawdown_r": 101.11261680601649,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 690,
+    "buy_r": -0.07705066059171481,
+    "sell_r": -0.08313617776622372
    }
   },
   {
@@ -6330,7 +7021,10 @@
     "profit_factor": 0.6518688443674733,
     "win_rate": 0.22705979608707633,
     "max_drawdown_r": 347.24293995919,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 1790,
+    "buy_r": -0.11184030911490882,
+    "sell_r": -0.07996127604323193
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6343,7 +7037,10 @@
     "profit_factor": 0.7268163066584522,
     "win_rate": 0.25605095541401274,
     "max_drawdown_r": 58.277773080786744,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 427,
+    "buy_r": -0.06888256501359559,
+    "sell_r": -0.06919021381337685
    }
   },
   {
@@ -6367,7 +7064,10 @@
     "profit_factor": 0.6311169744235359,
     "win_rate": 0.2501751927119832,
     "max_drawdown_r": 278.0570535252013,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 1357,
+    "buy_r": -0.07360729718429919,
+    "sell_r": -0.11664850962720531
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6380,7 +7080,10 @@
     "profit_factor": 0.7044239629859383,
     "win_rate": 0.31290322580645163,
     "max_drawdown_r": 45.34919469853626,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 315,
+    "buy_r": -0.0023989068536801467,
+    "sell_r": -0.1451784058510247
    }
   },
   {
@@ -6404,7 +7107,10 @@
     "profit_factor": 0.7044052011067248,
     "win_rate": 0.28206551915602446,
     "max_drawdown_r": 156.11108410308617,
-    "positive_years": 0.2857142857142857
+    "positive_years": 0.2857142857142857,
+    "buys": 852,
+    "buy_r": -0.060531394964132845,
+    "sell_r": -0.09021883594892278
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6417,7 +7123,10 @@
     "profit_factor": 0.7098050053938096,
     "win_rate": 0.3009478672985782,
     "max_drawdown_r": 28.82889205447353,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 227,
+    "buy_r": -0.009313188311537797,
+    "sell_r": -0.13520259731541912
    }
   },
   {
@@ -6441,7 +7150,10 @@
     "profit_factor": 0.6617111337920574,
     "win_rate": 0.2832331329325317,
     "max_drawdown_r": 361.25255230094484,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 734,
+    "buy_r": -0.2546611520861083,
+    "sell_r": -0.2208451525324215
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6454,7 +7166,10 @@
     "profit_factor": 0.9374798511165872,
     "win_rate": 0.3522727272727273,
     "max_drawdown_r": 28.869228702866323,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 158,
+    "buy_r": -0.045634185360644175,
+    "sell_r": -0.022276415572671175
    }
   },
   {
@@ -6478,7 +7193,10 @@
     "profit_factor": 0.5773217006584556,
     "win_rate": 0.23870220162224798,
     "max_drawdown_r": 285.6599105772514,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 416,
+    "buy_r": -0.37246362726215676,
+    "sell_r": -0.2804282793549515
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6491,7 +7209,10 @@
     "profit_factor": 1.0430333498491926,
     "win_rate": 0.35135135135135137,
     "max_drawdown_r": 23.35399692669796,
-    "positive_years": 0.6666666666666666
+    "positive_years": 0.6666666666666666,
+    "buys": 83,
+    "buy_r": 0.10119448684606962,
+    "sell_r": -0.06886373104125215
    }
   },
   {
@@ -6515,7 +7236,10 @@
     "profit_factor": 0.6255134064062468,
     "win_rate": 0.34866039102099927,
     "max_drawdown_r": 575.4098169585388,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1411,
+    "buy_r": -0.20123222892266687,
+    "sell_r": -0.2123890817142056
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6528,7 +7252,10 @@
     "profit_factor": 0.7327066998964601,
     "win_rate": 0.400679117147708,
     "max_drawdown_r": 74.31319329874829,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 308,
+    "buy_r": -0.0495109617736336,
+    "sell_r": -0.20862306838521172
    }
   },
   {
@@ -6552,7 +7279,10 @@
     "profit_factor": 0.6246179178884215,
     "win_rate": 0.34083162917518744,
     "max_drawdown_r": 324.322442203992,
-    "positive_years": 0.14285714285714285
+    "positive_years": 0.14285714285714285,
+    "buys": 739,
+    "buy_r": -0.21964302263759733,
+    "sell_r": -0.2032996787633763
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6565,7 +7295,10 @@
     "profit_factor": 0.7677080014376235,
     "win_rate": 0.4233128834355828,
     "max_drawdown_r": 37.56670202088133,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 161,
+    "buy_r": 0.04924241296156714,
+    "sell_r": -0.2449407447859145
    }
   },
   {
@@ -6589,7 +7322,10 @@
     "profit_factor": 0.6351052672014199,
     "win_rate": 0.2162534435261708,
     "max_drawdown_r": 446.33887267907056,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 761,
+    "buy_r": -0.30469879160858737,
+    "sell_r": -0.30165942526786327
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6602,7 +7338,10 @@
     "profit_factor": 0.6837934376956984,
     "win_rate": 0.2814569536423841,
     "max_drawdown_r": 74.24790371781317,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 190,
+    "buy_r": -0.22043959264815494,
+    "sell_r": -0.2348432949396447
    }
   },
   {
@@ -6626,7 +7365,10 @@
     "profit_factor": 0.5934787559815429,
     "win_rate": 0.2754601226993865,
     "max_drawdown_r": 509.4703092083269,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 849,
+    "buy_r": -0.3443919810778843,
+    "sell_r": -0.27680830480000473
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6639,7 +7381,10 @@
     "profit_factor": 0.6973116042427562,
     "win_rate": 0.3128834355828221,
     "max_drawdown_r": 72.01341074158768,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 205,
+    "buy_r": -0.21260307734056227,
+    "sell_r": -0.19559813210530044
    }
   },
   {
@@ -6663,7 +7408,10 @@
     "profit_factor": 0.761044969502194,
     "win_rate": 0.2342007434944238,
     "max_drawdown_r": 71.36295080227734,
-    "positive_years": 0.2857142857142857
+    "positive_years": 0.2857142857142857,
+    "buys": 146,
+    "buy_r": -0.3351792690249627,
+    "sell_r": -0.023792200854893305
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6676,7 +7424,10 @@
     "profit_factor": 0.6011871066891944,
     "win_rate": 0.27450980392156865,
     "max_drawdown_r": 19.19271420111469,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 31,
+    "buy_r": -0.18159556999171095,
+    "sell_r": -0.4968234420524446
    }
   },
   {
@@ -6700,7 +7451,10 @@
     "profit_factor": 0.6701835134102894,
     "win_rate": 0.28859060402684567,
     "max_drawdown_r": 80.41332128923148,
-    "positive_years": 0.14285714285714285
+    "positive_years": 0.14285714285714285,
+    "buys": 161,
+    "buy_r": -0.3616617090603463,
+    "sell_r": -0.11064520951720247
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6713,7 +7467,10 @@
     "profit_factor": 0.7083968684412513,
     "win_rate": 0.33962264150943394,
     "max_drawdown_r": 15.333555219218892,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 33,
+    "buy_r": -0.19827300805205664,
+    "sell_r": -0.22086974644820048
    }
   },
   {
@@ -6737,7 +7494,10 @@
     "profit_factor": 0.3283801027807092,
     "win_rate": 0.3817047817047817,
     "max_drawdown_r": 840.175734834512,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1185,
+    "buy_r": -0.3770312867025023,
+    "sell_r": -0.3215848408731744
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6750,7 +7510,10 @@
     "profit_factor": 0.5364223657027837,
     "win_rate": 0.44502617801047123,
     "max_drawdown_r": 123.25009414627804,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 304,
+    "buy_r": -0.1877616594911226,
+    "sell_r": -0.24228917069923875
    }
   },
   {
@@ -6774,7 +7537,10 @@
     "profit_factor": 0.47804035341379886,
     "win_rate": 0.4240437158469945,
     "max_drawdown_r": 1832.9039654960334,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 3702,
+    "buy_r": -0.2716623522212424,
+    "sell_r": -0.2286373514574324
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6787,7 +7553,10 @@
     "profit_factor": 0.5529090243953324,
     "win_rate": 0.44399731723675384,
     "max_drawdown_r": 297.45895518911016,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 756,
+    "buy_r": -0.18502736372797482,
+    "sell_r": -0.21437707896823802
    }
   },
   {
@@ -6811,7 +7580,10 @@
     "profit_factor": 0.34544343431392827,
     "win_rate": 0.36731107205623903,
     "max_drawdown_r": 350.60269484901085,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 576,
+    "buy_r": -0.32543295399630406,
+    "sell_r": -0.2901585154519658
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6824,7 +7596,10 @@
     "profit_factor": 0.5288640873126761,
     "win_rate": 0.45,
     "max_drawdown_r": 56.17883136154755,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 158,
+    "buy_r": -0.15428782019966597,
+    "sell_r": -0.249903427753498
    }
   },
   {
@@ -6848,7 +7623,10 @@
     "profit_factor": 0.5309452024757684,
     "win_rate": 0.4337595907928389,
     "max_drawdown_r": 797.4532748880849,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1994,
+    "buy_r": -0.21791662691687308,
+    "sell_r": -0.18778440712564898
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6861,7 +7639,10 @@
     "profit_factor": 0.6073688425530192,
     "win_rate": 0.463130659767141,
     "max_drawdown_r": 119.51258393868424,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 426,
+    "buy_r": -0.13051034471354872,
+    "sell_r": -0.18419359392136164
    }
   },
   {
@@ -6885,7 +7666,10 @@
     "profit_factor": 0.707276450911873,
     "win_rate": 0.44766146993318484,
     "max_drawdown_r": 52.5615592322401,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 449,
+    "buy_r": -0.06856817458167772,
+    "sell_r": -0.0453053509756366
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6898,7 +7682,10 @@
     "profit_factor": 0.6304944808039566,
     "win_rate": 0.4523809523809524,
     "max_drawdown_r": 21.529545532040544,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 215,
+    "buy_r": -0.047776525329817285,
+    "sell_r": -0.1354100134592905
    }
   },
   {
@@ -6922,7 +7709,10 @@
     "profit_factor": 0.6939087949625958,
     "win_rate": 0.4148471615720524,
     "max_drawdown_r": 18.71463853431149,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 67,
+    "buy_r": -0.02609338918848882,
+    "sell_r": -0.0724080625527924
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6935,7 +7725,10 @@
     "profit_factor": 1.0115963021560508,
     "win_rate": 0.5531914893617021,
     "max_drawdown_r": 2.7886289423562087,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 47,
+    "buy_r": 0.0016943049360920695,
+    "sell_r": null
    }
   },
   {
@@ -6959,7 +7752,10 @@
     "profit_factor": 0.6994315657110493,
     "win_rate": 0.4393063583815029,
     "max_drawdown_r": 21.013065335962466,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 223,
+    "buy_r": -0.04952288282475483,
+    "sell_r": -0.054695941926026496
    },
    "holdout": {
     "start": "2024-01-02",
@@ -6972,7 +7768,10 @@
     "profit_factor": 0.7189800428481228,
     "win_rate": 0.4489795918367347,
     "max_drawdown_r": 10.70410429188704,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 193,
+    "buy_r": -0.046766734520136084,
+    "sell_r": -0.16243043266972748
    }
   },
   {
@@ -6996,7 +7795,10 @@
     "profit_factor": 0.5313760887367477,
     "win_rate": 0.3706896551724138,
     "max_drawdown_r": 11.112486962156487,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 60,
+    "buy_r": -0.13237277397696576,
+    "sell_r": -0.03636087491716321
    },
    "holdout": {
     "start": "2024-01-02",
@@ -7009,7 +7811,10 @@
     "profit_factor": 0.9345031670641416,
     "win_rate": 0.5161290322580645,
     "max_drawdown_r": 2.578624144380501,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 31,
+    "buy_r": -0.010593307714832084,
+    "sell_r": null
    }
   },
   {
@@ -7032,7 +7837,10 @@
     "profit_factor": 0.3107157200463365,
     "win_rate": 0.28713486637663144,
     "max_drawdown_r": 593.8631591241746,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 1641,
+    "buy_r": -0.19359265696878555,
+    "sell_r": -0.17454245017501477
    },
    "holdout": {
     "start": "2024-01-02",
@@ -7045,7 +7853,10 @@
     "profit_factor": 0.2527220306239955,
     "win_rate": 0.25844346549192365,
     "max_drawdown_r": 108.51861183503684,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 373,
+    "buy_r": -0.1541194347495809,
+    "sell_r": -0.165688515173517
    }
   },
   {
@@ -7068,7 +7879,10 @@
     "profit_factor": 0.3527134767159434,
     "win_rate": 0.29453943739658023,
     "max_drawdown_r": 337.8247498704047,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 938,
+    "buy_r": -0.19408222678056256,
+    "sell_r": -0.17784887077926828
    },
    "holdout": {
     "start": "2024-01-02",
@@ -7081,7 +7895,10 @@
     "profit_factor": 0.267377480782216,
     "win_rate": 0.2682926829268293,
     "max_drawdown_r": 67.12552347989053,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 231,
+    "buy_r": -0.1597323074017125,
+    "sell_r": -0.168867935587123
    }
   },
   {
@@ -7104,7 +7921,10 @@
     "profit_factor": 0.7179872939175105,
     "win_rate": 0.4088050314465409,
     "max_drawdown_r": 375.83603908627623,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 0,
+    "buy_r": null,
+    "sell_r": -0.1140136886662938
    },
    "holdout": {
     "start": "2024-01-02",
@@ -7117,7 +7937,10 @@
     "profit_factor": 0.7970021280175708,
     "win_rate": 0.45508100147275404,
     "max_drawdown_r": 55.891047226775875,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 0,
+    "buy_r": null,
+    "sell_r": -0.07106218978421101
    }
   },
   {
@@ -7140,7 +7963,10 @@
     "profit_factor": 0.6186681421346726,
     "win_rate": 0.4114433582518689,
     "max_drawdown_r": 425.6319892446672,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 3478,
+    "buy_r": -0.12213995288045786,
+    "sell_r": null
    },
    "holdout": {
     "start": "2024-01-02",
@@ -7153,7 +7979,10 @@
     "profit_factor": 0.804805904685671,
     "win_rate": 0.4493927125506073,
     "max_drawdown_r": 39.630805810503816,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 741,
+    "buy_r": -0.05315092117389038,
+    "sell_r": null
    }
   },
   {
@@ -7176,7 +8005,10 @@
     "profit_factor": 0.6024076509339921,
     "win_rate": 0.2723969252271139,
     "max_drawdown_r": 1762.4582589299143,
-    "positive_years": 0.07142857142857142
+    "positive_years": 0.07142857142857142,
+    "buys": 3574,
+    "buy_r": -0.27331450650956585,
+    "sell_r": -0.21863558859941828
    },
    "holdout": {
     "start": "2024-01-02",
@@ -7189,7 +8021,10 @@
     "profit_factor": 0.7668189632118126,
     "win_rate": 0.30466666666666664,
     "max_drawdown_r": 217.92817803385807,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 768,
+    "buy_r": -0.09782940730093763,
+    "sell_r": -0.1725572748902002
    }
   },
   {
@@ -7212,7 +8047,10 @@
     "profit_factor": 0.5676893126286086,
     "win_rate": 0.2706766917293233,
     "max_drawdown_r": 990.8582256119637,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 3591,
+    "buy_r": -0.2754003165596218,
+    "sell_r": null
    },
    "holdout": {
     "start": "2024-01-02",
@@ -7225,7 +8063,10 @@
     "profit_factor": 0.8310157815627308,
     "win_rate": 0.3203125,
     "max_drawdown_r": 98.08461765334393,
-    "positive_years": 0.0
+    "positive_years": 0.0,
+    "buys": 768,
+    "buy_r": -0.09782940730093763,
+    "sell_r": null
    }
   },
   {
@@ -7248,7 +8089,10 @@
     "profit_factor": 0.6331681955898302,
     "win_rate": 0.27318861009303635,
     "max_drawdown_r": 811.926648090235,
-    "positive_years": 0.14285714285714285
+    "positive_years": 0.14285714285714285,
+    "buys": 1603,
+    "buy_r": -0.2080721073018551,
+    "sell_r": -0.242751006964029
    },
    "holdout": {
     "start": "2024-01-02",
@@ -7261,7 +8105,10 @@
     "profit_factor": 0.8423142041265188,
     "win_rate": 0.32087628865979384,
     "max_drawdown_r": 110.78821307237443,
-    "positive_years": 0.3333333333333333
+    "positive_years": 0.3333333333333333,
+    "buys": 594,
+    "buy_r": -0.06954738770192499,
+    "sell_r": -0.16848251298257505
    }
   }
  ],
