@@ -402,9 +402,10 @@ def test_unkill_without_a_kill_changes_nothing(desk, db):
 # -- the halt of the risk manager ------------------------------------------------------------------
 
 
-def halt(db: Database, mode: Mode = Mode.DRY_RUN) -> None:
+def halt(db: Database, mode: Mode = Mode.DRY_RUN, *, fallen: bool = True) -> None:
     row = {"mode": mode.value, "account": "1@A", "day": "2027-01-05", "high_water": 1050.0, "paid_in": 1000.0}
-    db.insert("risk_state", row | {"halted": "obsuniecie 5%", "fallen": 1, "updated": iso(NOW)})
+    halted = "obsuniecie 5%" if fallen else "pozycja bez stop lossa"
+    db.insert("risk_state", row | {"halted": halted, "fallen": fallen, "updated": iso(NOW)})
 
 
 def halts(db: Database) -> dict[str, str]:
@@ -423,6 +424,12 @@ def test_resume_lifts_the_halt_of_the_present_mode_only(desk, db):
     assert halts(db) == {"DRY_RUN": "", "DEMO": "obsuniecie 5%"}
     (entry,) = db.events(kind="risk")
     assert (entry.actor, entry.payload["reason"]) == ("cli", "zmniejszone ryzyko")
+
+
+@pytest.mark.parametrize(("fallen", "word"), [(True, "od nowa"), (False, "od szczytu 1050.00")])
+def test_resume_says_from_where_the_drawdown_counts(desk, db, fallen, word):
+    halt(db, fallen=fallen)
+    assert word in desk("resume", "--reason", "sprawdzone").out
 
 
 def test_resume_without_a_halt_is_refused(desk):

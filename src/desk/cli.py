@@ -262,12 +262,13 @@ def _resume(args: argparse.Namespace) -> None:
 
     with _desk(args) as ctx:
         try:
-            riskbook.resume(
+            peak = riskbook.resume(
                 ctx.db, switches.mode(ctx.db), actor="cli", now=ctx.clock.now(), reason=_reason(args)
             )
         except ValueError as exc:
             raise _Refused(str(exc)) from exc
-        print("Blokada ryzyka zdjeta. Obsuniecie liczy sie od nowa, od obecnego kapitalu.")
+        since = f"nadal od szczytu {peak:.2f}" if peak else "od nowa, od obecnego kapitalu"
+        print(f"Blokada ryzyka zdjeta. Obsuniecie liczy sie {since}.")
 
 
 def _doctor(args: argparse.Namespace) -> None:

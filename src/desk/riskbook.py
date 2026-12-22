@@ -235,8 +235,11 @@ class RiskBook:
         insert(con, "risk_days", day)
 
 
-def resume(db: Database, mode: Mode, *, actor: str, now: datetime, reason: str) -> None:
-    """Lift a halt. After one for the drawdown this is counted anew from the present equity."""
+def resume(db: Database, mode: Mode, *, actor: str, now: datetime, reason: str) -> float:
+    """Lift a halt and return the peak from which the drawdown counts.
+
+    After a halt for the drawdown that is zero: it is counted anew from the present equity.
+    """
     if not reason.strip():
         raise ValueError("podaj powod wznowienia")
     with db.write() as con:
@@ -251,6 +254,7 @@ def resume(db: Database, mode: Mode, *, actor: str, now: datetime, reason: str) 
         )
         payload = {"halted": "", "was": row["halted"], "reason": reason}
         log(con, actor, "risk", payload, now=now, ref=mode.value, severity="warning")
+    return peak
 
 
 def _tell(con: sqlite3.Connection, news: _News, now: datetime) -> None:
