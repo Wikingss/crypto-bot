@@ -532,7 +532,8 @@ def _replay(args: argparse.Namespace) -> None:
             _say(ctx, f"\n{daily(ctx.db, Mode.DRY_RUN, trading_day(last))}")
             print(f"Inne dni: {this} report --day RRRR-MM-DD")
             if recording.feed:  # the desk has seen the prices of its broker, and no others
-                _compare(ctx, live, opening(recording.sessions[0]), last + timedelta(minutes=1))
+                # who was interrupted may not have asked the strategies in the last minute any more
+                _compare(ctx, live, opening(recording.sessions[0]), last)
 
 
 def _compare(ctx: Context, live: Path, start: datetime, end: datetime) -> None:

@@ -989,12 +989,12 @@ def test_a_replay_has_a_directory_of_its_own_and_ends_with_its_result(desk, home
 
 @pytest.mark.parametrize("days", ["1", "3"])
 def test_a_replay_of_the_brokers_prices_is_laid_beside_the_journal_of_the_desk(desk, db, monkeypatch, days):
-    """One day is interrupted. What the desk has heard after the last moment played is left out."""
+    """One day is interrupted, and whether the strategies were asked in its last minute nobody knows."""
     play(monkeypatch, BROKER)
     heard = datetime(2026, 6, 1, 14, 30, tzinfo=UTC)
     work(db, heard - timedelta(hours=1), heard + timedelta(hours=1))
     decision(db, heard, strategy="noise-1")
-    decision(db, heard + timedelta(minutes=31), strategy="noise-1")
+    decision(db, heard + timedelta(minutes=30), strategy="noise-1")
     answer = desk("replay", "--start", "2026-06-01", "--days", days)
     assert answer.code == 0
     _, result = answer.out.split("Wynik dnia: +2.50")
