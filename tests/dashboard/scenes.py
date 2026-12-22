@@ -294,7 +294,8 @@ def post(
         ),
         board.RiskView(
             halted=halted, over=over, per_trade=0.0025 * past.balance, open_risk=risk,
-            open_limit=0.005 * past.balance, day_start=past.day_start, day_worst=past.day_start - past.balance + risk,
+            open_limit=0.005 * past.balance, day_start=past.day_start,
+            day_worst=past.day_start - past.balance + risk,
             day_limit=0.01 * past.day_start, peak=past.peak, drawdown_worst=past.peak - past.balance + risk,
             drawdown_limit=0.05 * past.peak, trades_today=opened, trades_limit=12,
             positions=len(positions), positions_limit=4,

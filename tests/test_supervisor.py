@@ -740,10 +740,10 @@ def test_a_journal_that_was_edited_wakes_the_owner_and_spares_the_good_copies(de
 
 
 def test_damage_that_the_journal_does_not_show_wakes_the_owner_too(desk, tmp_path):
-    with sqlite3.connect(tmp_path / "desk.db") as other:
+    with contextlib.closing(sqlite3.connect(tmp_path / "desk.db", autocommit=True)) as other:
+        other.execute("PRAGMA journal_mode = TRUNCATE")  # Windows deletes no journal that the desk has open
         other.execute("PRAGMA writable_schema = ON")
         other.execute("DELETE FROM sqlite_schema WHERE name = 'events_ref'")  # its pages belong to nobody
-    other.close()
     # the evidence cannot be kept, as on Windows while the file is still open
     (tmp_path / "backup" / "desk-2027-01-05-uszkodzona.db").mkdir(parents=True)
     desk.clock.time = EVENING + timedelta(hours=1)
