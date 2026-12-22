@@ -500,9 +500,10 @@ def _lab(args: argparse.Namespace) -> int:
 def _replay(args: argparse.Namespace) -> None:
     """Simulated trades must never get into the books of a desk that works."""
     from desk.clock import trading_day
+    from desk.recordings import describe
     from desk.reports import daily
     from desk.supervisor import AlreadyRunning, exclusive
-    from desk.trader import replay
+    from desk.trader import prepare, replay
 
     live, elsewhere = state_of(_config(args.config)), "podaj inny --state albo zadnego"
     args.state = args.state or live / "replay" / f"{_now(args):%Y-%m-%d-%H%M%S}"
@@ -512,19 +513,19 @@ def _replay(args: argparse.Namespace) -> None:
         if _played(ctx):
             raise _Refused(f"w katalogu {ctx.state_dir} sa juz zapisane wyniki: {elsewhere}")
         this = f'desk --state "{ctx.state_dir}"'
-        print("Odtwarzam historie. Jedna sesja moze potrwac kilka minut, przerywa Ctrl+C.")
-        print(
-            f"Podglad w panelu, z drugiego okna: {this} serve --port {ctx.settings.api.port + 1}", flush=True
-        )
         with _until_stopped():
             try:
                 with exclusive(ctx.state_dir / "trader.lock", ctx.clock):
-                    replay(ctx, start=args.start, days=args.days, speed=args.speed)
+                    try:
+                        recording = prepare(ctx, start=args.start, days=args.days)
+                    except ValueError as exc:
+                        raise _Refused(str(exc)) from exc
+                    print(describe(recording))
+                    print("Jedna sesja moze potrwac kilka minut, przerywa Ctrl+C.")
+                    panel = f"{this} serve --port {ctx.settings.api.port + 1}"
+                    print(f"Podglad w panelu, z drugiego okna: {panel}", flush=True)
+                    replay(ctx, recording, speed=args.speed)
             except AlreadyRunning as exc:
-                raise _Refused(str(exc)) from exc
-            except ValueError as exc:
-                if _played(ctx):
-                    raise  # in the middle of a replay it is no wrong request but a mistake of the program
                 raise _Refused(str(exc)) from exc
         if last := _played(ctx):
             _say(ctx, f"\n{daily(ctx.db, Mode.DRY_RUN, trading_day(last))}")

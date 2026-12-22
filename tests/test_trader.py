@@ -17,7 +17,7 @@ from desk.broker.base import BrokerError
 from desk.broker.mt5 import Mt5Broker
 from desk.config import BrokerSettings, Secrets, Settings
 from desk.context import Context
-from desk.data.barstore import BarStore
+from desk.data.barstore import BROKER, BarStore
 from desk.data.schema import BAR_SCHEMA
 from desk.domain import Mode
 from desk.execution import Executor
@@ -2510,6 +2510,12 @@ def recorded(tmp_path, monkeypatch):
     db.close()
 
 
+def play(ctx, start, days):
+    recording = trader.prepare(ctx, start=start, days=days)
+    trader.replay(ctx, recording, speed=0)
+    return recording
+
+
 def test_the_desk_makes_exactly_the_trades_of_the_lab(recorded, monkeypatch):
     """The same prices give the same trades, whether the lab counts or the whole desk trades.
 
@@ -2522,7 +2528,7 @@ def test_the_desk_makes_exactly_the_trades_of_the_lab(recorded, monkeypatch):
     # an order cannot carry a stop measured from a fill that nobody knows yet, so no slippage here
     monkeypatch.setattr(paper, "FillModel", lambda: FillModel(entry_slippage=0.0))
     first, last = date(2026, 10, 13), date(2026, 10, 15)
-    trader.replay(recorded, start=first, days=3, speed=0)
+    play(recorded, first, 3)
 
     m1 = recorded.store.load("histdata", "XAUUSD")
     bars = resample(m1, "XAUUSD", 15)
@@ -2556,7 +2562,7 @@ def test_a_replay_can_be_told_from_real_trading_and_leaves_nothing_open(recorded
     monkeypatch.setattr(registry, "trials", lambda: (wish,))
     published({wish: "EXPERIMENT"}, recorded.settings.home)
     recorded = replace(recorded, settings=Settings(home=recorded.settings.home))
-    trader.replay(recorded, start=date(2026, 10, 12), days=1, speed=0)
+    play(recorded, date(2026, 10, 12), 1)
     db = recorded.db
     seen = board.read(db, board.AccountView)
     assert seen is not None
@@ -2569,7 +2575,33 @@ def test_a_replay_can_be_told_from_real_trading_and_leaves_nothing_open(recorded
     assert db.query("SELECT * FROM intents WHERE state != 'CLOSED'") == []
     assert db.one("SELECT max(ts) AS t FROM equity")["t"] < "2026-10-12T21:01"
     with pytest.raises(ValueError, match="juz inne odtwarzanie"):
-        trader.replay(recorded, start=date(2026, 10, 13), days=1, speed=0)
+        trader.prepare(recorded, start=date(2026, 10, 13), days=1)
+
+
+def test_the_server_can_replay_the_prices_of_its_own_broker(recorded, monkeypatch):
+    """It has no files of the lab, or old ones."""
+    wish = trial(Wish(hold="17:00"))
+    monkeypatch.setattr(registry, "trials", lambda: (wish,))
+    published({wish: "EXPERIMENT"}, recorded.settings.home)
+    store = recorded.store
+    prices = store.load("histdata", "XAUUSD")
+    store.write(BROKER, "XAUUSD", prices.with_columns(pl.col("^[ab][ohlc]$") + 1000))
+    (store.root / "histdata" / "XAUUSD" / "2026-10.parquet").unlink()
+    recording = play(recorded, date(2026, 10, 12), 1)
+    assert recording.feed == BROKER
+    fills = [r["fill_price"] for r in recorded.db.query("SELECT fill_price FROM intents")]
+    assert fills
+    assert min(fills) > prices["ah"].max()
+    [*_, first] = recorded.db.events(kind="system")
+    assert "notowania brokera" in first.payload["message"]
+
+
+@pytest.mark.parametrize(("now", "over"), [("2026-10-12T20:59", 0), ("2026-10-13T20:59", 1)])
+def test_only_sessions_that_are_over_can_be_replayed(recorded, now, over):
+    """The collector goes on writing: a day that still runs would end with the last price it has by now."""
+    recorded = replace(recorded, clock=ManualClock(datetime.fromisoformat(f"{now}+00:00")))
+    with pytest.raises(ValueError, match=f"2026-10-12.*: {over},"):
+        trader.prepare(recorded, start=date(2026, 10, 12), days=2)
 
 
 @pytest.mark.parametrize(
@@ -2582,18 +2614,17 @@ def test_days_without_recorded_prices_are_no_result(recorded, monkeypatch, start
     monkeypatch.setattr(registry, "trials", lambda: (wish,))
     published({wish: "APPROVED"}, recorded.settings.home)
     with pytest.raises(ValueError, match=f"{missing}.* od 2026-08 do 2026-10"):
-        trader.replay(recorded, start=start, days=days, speed=0)
-    assert recorded.db.query("SELECT * FROM equity") == []
+        trader.prepare(recorded, start=start, days=days)
 
 
 def test_a_replay_without_a_study_or_without_prices_says_what_is_missing(recorded, monkeypatch):
     with pytest.raises(ValueError, match="brakuje wynikow badania"):
-        trader.replay(recorded, start=date(2026, 10, 12), days=1, speed=0)
+        trader.prepare(recorded, start=date(2026, 10, 12), days=1)
     silver = trial(Wish(), market="XAGUSD")
     monkeypatch.setattr(registry, "trials", lambda: (silver,))
     published({silver: "APPROVED"}, recorded.settings.home)
     with pytest.raises(ValueError, match="danych rynkow"):
-        trader.replay(recorded, start=date(2026, 10, 12), days=1, speed=0)
+        trader.prepare(recorded, start=date(2026, 10, 12), days=1)
 
 
 # -- what the broker charges and what the study has paid -------------------------------------------

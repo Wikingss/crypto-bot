@@ -44,13 +44,16 @@ class ReplayClock:
 class ReplayMarket:
     """The lab's markets under the lab's names. Nothing later than the clock is ever shown."""
 
-    def __init__(self, store: BarStore, clock: ReplayClock, symbols: Sequence[str], last: date) -> None:
+    def __init__(
+        self, store: BarStore, clock: ReplayClock, symbols: Sequence[str], last: date, feed: str = ""
+    ) -> None:
+        """`feed` is where all prices come from; without it every market has those of the lab."""
         self._clock, self._symbols = clock, list(symbols)
         start = clock.now() - HISTORY
         end = datetime.combine(last, datetime.min.time(), UTC) + timedelta(days=2)
         # the value of a point in the yen crosses depends on the dollar's price in yen
         wanted = {*symbols, "USDJPY"} if any(s.endswith("JPY") for s in symbols) else set(symbols)
-        self._bars = {s: store.load(MARKETS[s].feed, s, start, end) for s in wanted}
+        self._bars = {s: store.load(feed or MARKETS[s].feed, s, start, end) for s in wanted}
         self._starts = {s: b["t"].cast(pl.Int64).to_numpy() for s, b in self._bars.items()}
 
     def connect(self) -> None:

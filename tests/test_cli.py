@@ -29,6 +29,7 @@ from desk.clock import Clock
 from desk.config import BrokerSettings, load
 from desk.domain import Check, Mode
 from desk.lab.universe import trials
+from desk.recordings import Recording
 from desk.store.db import Database, iso
 from desk.supervisor import exclusive
 from tests.broker.fake_mt5 import FakeMt5, ManualClock
@@ -940,9 +941,13 @@ def replayed(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     """A trader that has a recording of the year 2026 and wins 2.50 on the first day of a replay."""
     calls: list[Any] = []
 
-    def replay(ctx: Any, *, start: date, days: int, speed: float) -> None:
+    def prepare(ctx: Any, *, start: date, days: int) -> Recording:
         if start.year != 2026:
             raise ValueError("nie ma czego odtwarzac")
+        return Recording("", tuple(start + timedelta(days=i) for i in range(days)), ("XAUUSD",), ("Uwaga.",))
+
+    def replay(ctx: Any, recording: Recording, *, speed: float) -> None:
+        start, days = recording.sessions[0], len(recording.sessions)
         calls.append((ctx.state_dir, start, days, speed))
         moment = datetime.combine(start, NOW.time(), UTC)
         equity(ctx.db, moment - timedelta(days=3), 1000)
@@ -953,7 +958,7 @@ def replayed(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         if days == 2:
             raise ValueError("pomylka w srodku")
 
-    module(monkeypatch, "desk.trader", replay=replay)
+    module(monkeypatch, "desk.trader", prepare=prepare, replay=replay)
     return calls
 
 
@@ -963,6 +968,8 @@ def test_a_replay_has_a_directory_of_its_own_and_ends_with_its_result(desk, home
     folder = home / "var" / "replay" / "2027-01-05-150000"
     assert replayed == [(folder, date(2026, 6, 1), 3, 60.0)]
     before, result = answer.out.split("poniedzialek 01.06.2026")
+    assert before.startswith("Odtwarzam notowania z HistData")  # whose prices they are comes first of all
+    assert "Uwaga." in before
     assert f'desk --state "{folder}" serve --port 8001' in before  # while the live panel has its own port
     assert "Wynik dnia: +2.50" in result
     assert f'desk --state "{folder}" report --day' in result
