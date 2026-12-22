@@ -16,6 +16,7 @@ import numpy as np
 import polars as pl
 
 from desk.clock import NEW_YORK
+from desk.data.schema import BAR_SCHEMA
 from desk.domain import Quote, SymbolSpec
 from desk.markets import MARKETS
 from desk.quant.bars import Bars, from_micros, resample
@@ -46,6 +47,17 @@ FEWEST_SPREAD_MINUTES = 300
 QUOTE_AGE = timedelta(minutes=5)
 #: The longest regular silence of a market is a little over four days, for European indices at Easter.
 BARS_AGE = timedelta(days=5)
+#: Number that MetaTrader uses for "both directions may be opened and closed". The gate wants no other one.
+_FULL_TRADING = 4
+
+#: Prices that can belong to one bar; any other counts as a minute without quotes. A damaged file can hold
+#: every number, NaN and infinity included, and a single one would spoil the averages of three weeks.
+SOUND = pl.all_horizontal(
+    pl.col("bo", "bc").is_between("bl", "bh"),
+    pl.col("ao", "ac").is_between("al", "ah"),
+    pl.col("bl", "bh", "al", "ah").is_between(1e-6, 1e9),
+    pl.col("sp").is_between(0, 1e9),
+)
 
 
 @dataclass(frozen=True)
@@ -55,8 +67,8 @@ class Candidate:
     """The broker's name."""
     spec: SymbolSpec | None
     quote: Quote | None
-    minutes: pl.DataFrame
-    """Finished minutes up to now in `BAR_SCHEMA`; `HISTORY` is enough."""
+    minutes: pl.DataFrame | None
+    """Finished minutes up to now in `BAR_SCHEMA`; `HISTORY` is enough. None when they cannot be read."""
     budget: float
     """Money that one trade may risk; zero when nobody knows it."""
 
@@ -83,11 +95,12 @@ def scan(inputs: Iterable[Candidate], now: datetime) -> list[Row]:
 
 
 def _examine(c: Candidate, now: datetime) -> Row:
-    bars = resample(c.minutes, c.symbol, 15, now=now)
+    minutes = pl.DataFrame(schema=BAR_SCHEMA) if c.minutes is None else c.minutes.filter(SOUND)
+    bars = resample(minutes, c.symbol, 15, now=now)
     days = int(np.unique(bars.day).size)
     quote = c.quote if c.quote is not None and c.quote.age(now) <= QUOTE_AGE else None
     m = {"days": float(days)}
-    m |= _spreads(c.minutes, quote, now)
+    m |= _spreads(minutes, quote, now)
     if c.budget > 0:
         m["budget"] = c.budget
     if days >= NEEDED_DAYS:
@@ -109,7 +122,7 @@ def _spreads(minutes: pl.DataFrame, quote: Quote | None, now: datetime) -> dict[
     found = {}
     hour = pl.col("t").dt.convert_time_zone(NEW_YORK.key).dt.hour()
     here = (now - RECENT / 2).astimezone(NEW_YORK).hour
-    past = minutes.filter(pl.col("t") >= now - SPREAD_SPAN, pl.col("t") < now - RECENT, hour == here)["sp"]
+    past = minutes.filter(pl.col("t") >= now - SPREAD_SPAN, hour == here)["sp"]
     last = minutes.filter(pl.col("t") >= now - RECENT)["sp"]
     if len(last):
         found["spread"] = float(np.median(last))
@@ -154,7 +167,9 @@ def _objections(
 ) -> Iterator[str]:
     """Everything that speaks against the market now, in words for the owner."""
     stop, usual = m.get("stop", 0.0), m.get("usual_spread")
-    if m["days"] < NEEDED_DAYS:
+    if c.minutes is None:
+        yield "nie da sie odczytac swiec"
+    elif m["days"] < NEEDED_DAYS:
         yield f"za malo historii: {m['days']:.0f} dni z potrzebnych {NEEDED_DAYS}"
     elif now - (last := from_micros(int(bars.close_time[-1]))) > BARS_AGE:
         yield f"ostatnie swiece sa z {last:%d.%m.%Y}"
@@ -162,6 +177,8 @@ def _objections(
         yield "ze swiec nie wynika zadna zmiennosc"
     if c.spec is None:
         yield "broker nie podal warunkow kontraktu"
+    elif c.spec.trade_mode != _FULL_TRADING:
+        yield "broker nie pozwala otwierac pozycji w obie strony"
     if c.quote is None:
         yield "broker nie podal notowania"
     elif quote is None:

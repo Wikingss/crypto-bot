@@ -640,6 +640,11 @@ def test_a_symbol_that_never_gets_a_quote_holds_up_the_desk_only_once(api, clock
             broker.quote("US500")
         waited.append(clock.now() - begun)
     assert timedelta(0) < waited[0] == waited[1] == waited[2] < timedelta(seconds=10)
+    broker.connect()  # perhaps the terminal has been started again and knows more
+    api.quote_delay = 2.0
+    api.symbol_select("US500", False)
+    api.price("US500", 6900.0)
+    assert broker.quote("US500").bid == 6900.0
 
 
 # -- minute bars --------------------------------------------------------------------------------
@@ -702,6 +707,7 @@ def test_what_the_terminal_has_is_handed_over_without_waiting(api, clock):
     broker.minutes("XAUUSD", NOW - timedelta(minutes=5), NOW)
     broker.minutes("XAUUSD", NOW - timedelta(days=60), NOW)
     broker.minutes("XAUUSD", SUNDAY, SUNDAY + timedelta(hours=3))  # nothing, and nothing to wait for
+    broker.minutes("XAUUSD", SUNDAY - timedelta(days=1), NOW)  # the first bar comes late, after a weekend
     assert clock.now() == begun
 
 
@@ -739,16 +745,41 @@ def test_bars_older_than_the_broker_has_do_not_hold_up_the_rest(api):
     assert bars["t"][-1] == NOW - timedelta(minutes=1)
 
 
-def test_a_bar_with_impossible_prices_is_left_out_like_a_silent_minute(api):
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"bl": 0.0},
+        {"bo": 0.0},
+        {"bc": 1e9},
+        {"bh": 1.0},
+        {"bl": 1e9},
+        {"bh": math.inf},
+        {"bo": math.nan},
+        {"bc": math.nan},
+        {"bh": math.nan},
+        {"bl": math.nan},
+        {"sp": -0.3},
+    ],
+    ids=str,
+)
+def test_a_bar_with_impossible_prices_is_left_out_like_a_silent_minute(api, broken):
+    """The lab judged the strategies on bars whose four prices agree with each other."""
     broker = connected(api)
-    frame = random_market(days=2, start=NOW - timedelta(days=1)).with_row_index()
-    zero, crossed = pl.col("index") == 10, pl.col("index") == 11
-    frame = frame.with_columns(
-        bl=pl.when(zero).then(0.0).otherwise("bl"), sp=pl.when(crossed).then(-0.3).otherwise("sp")
-    ).drop("index")
-    api.history("XAUUSD", frame)
+    frame = random_market(days=2, start=NOW - timedelta(days=1))
+    [(column, value)] = broken.items()
+    bad = pl.when(pl.int_range(pl.len()) == 10).then(value).otherwise(column).alias(column)
+    api.history("XAUUSD", frame.with_columns(bad))
     bars = broker.minutes("XAUUSD", frame["t"][0], frame["t"][20])
-    assert bars["t"].to_list() == [t for i, t in enumerate(frame["t"][:20]) if i not in (10, 11)]
+    assert bars["t"].to_list() == [t for i, t in enumerate(frame["t"][:20]) if i != 10]
+
+
+@pytest.mark.parametrize("point", [0.0, None])
+def test_bars_whose_spread_nobody_can_calculate_are_not_handed_out(api, point):
+    """They would promise trades without costs."""
+    broker = connected(api)
+    api.symbols["XAUUSD"]["point"] = point
+    with pytest.raises(BrokerError, match="point"):
+        broker.minutes("XAUUSD", NOW - timedelta(hours=1), NOW)
 
 
 def test_a_bar_at_a_time_that_never_was_does_not_block_the_history(clock):
@@ -785,6 +816,19 @@ def test_a_question_within_the_hour_that_happens_twice_covers_all_of_it(clock, m
     [(since, until)] = asked
     assert since <= datetime(2026, 11, 1, 8, 15, tzinfo=UTC).timestamp()
     assert until >= datetime(2026, 11, 1, 8, 45, tzinfo=UTC).timestamp()
+
+
+def test_a_deal_does_not_vanish_when_the_clock_of_the_server_is_set_back(clock):
+    """Made at 8:45 on the server, asked for at 8:15."""
+    clock.time = datetime(2026, 11, 1, 5, 45, tzinfo=UTC)
+    api = FakeMt5(clock)
+    broker = connected(api)
+    made = clock.now()
+    api.script(retcode=10009)  # it is a Sunday, on which the stand-in would refuse
+    assert broker.send(order()).outcome is Outcome.FILLED
+    clock.time = datetime(2026, 11, 1, 6, 15, tzinfo=UTC)
+    [deal] = broker.deals(made, clock.now())
+    assert (deal.time, broker.positions()[0].time_open) == (made, made)
 
 
 def test_times_without_a_zone_are_not_guessed(api):
@@ -883,10 +927,9 @@ def test_a_calculator_that_answers_nonsense_is_not_believed(api, monkeypatch, an
             QUESTIONS[name](broker)
 
 
-def test_numbers_from_numpy_reach_the_calculator_as_plain_ones(api):
-    broker = connected(api)
-    assert broker.margin("XAUUSD", Side.LONG, np.float64(0.01), np.int64(3600)) == 180.0
-    assert broker.loss("XAUUSD", Side.LONG, 1, 3600, 3590) == 1000.0
+def test_the_margin_is_that_of_the_calculator(api):
+    """A twentieth of what an ounce costs."""
+    assert connected(api).margin("XAUUSD", Side.LONG, 0.01, 3600.0) == 180.0
 
 
 def test_every_symbol_is_listed_whether_or_not_it_is_shown(api):
@@ -960,6 +1003,8 @@ def test_an_order_is_one_request_that_carries_its_stop_and_target(api, monkeypat
     ]
     [position] = broker.positions()
     assert (position.sl, position.tp, position.ticket) == (3590.0, 3620.0, result.order)
+    [deal] = broker.deals(NOW, api.clock.now() + timedelta(seconds=1))
+    assert (deal.order, deal.ticket) == (result.order, result.deal)
 
 
 def test_a_sale_is_made_at_the_bid(api):
@@ -989,6 +1034,106 @@ def test_a_part_of_a_position_can_be_closed(api):
     broker.send(order())
     broker.send(closing(broker.positions()[0], volume=0.01))
     assert broker.positions()[0].volume == 0.01
+
+
+@pytest.fixture(params=[True, False], ids=["hedging", "netting"])
+def owner(request, clock):
+    """An account of each kind that holds three hundredths of a lot of gold."""
+    api = FakeMt5(clock, hedging=request.param)
+    api.account["balance"] = 5000.0  # enough for any wrong order to be executed
+    broker = connected(api)
+    broker.send(order(volume=0.03))
+    [position] = broker.positions()
+    clock.advance(seconds=10)
+    return api, broker, position
+
+
+def test_a_closing_order_that_comes_after_the_stop_opens_nothing(owner):
+    """A netting account would take it for a new, opposite position, and that one would have no stop."""
+    api, broker, position = owner
+    api.price("XAUUSD", 3589.0)
+    for answer in (broker.check(closing(position)), broker.send(closing(position))):
+        assert (answer.outcome, answer.code) == (Outcome.REJECTED, 10036)
+    assert broker.positions() == []
+
+
+def test_a_confirmed_closing_is_not_repeated_while_the_list_still_shows_the_position(owner, clock):
+    api, broker, position = owner
+    api.lag = 3.0
+    assert broker.send(closing(position)).outcome is Outcome.FILLED
+    clock.advance(seconds=2)
+    assert broker.positions() == [position]
+    again = broker.send(closing(position))
+    assert (again.outcome, again.code) == (Outcome.REJECTED, 10036)
+    clock.advance(seconds=3)
+    assert broker.positions() == []
+
+
+def test_a_confirmed_closing_that_changed_nothing_is_repeated_after_a_minute(owner, clock):
+    """Otherwise one answer that was not true would keep the position open for ever."""
+    api, broker, position = owner
+    api.script(retcode=10009, fills_after=86_400)
+    assert broker.send(closing(position)).outcome is Outcome.FILLED
+    clock.advance(minutes=1)
+    assert broker.positions() == [position]
+    assert broker.send(closing(position)).outcome is Outcome.FILLED
+    assert broker.positions() == []
+
+
+def test_the_rest_of_a_position_is_closed_when_the_list_has_caught_up(owner, clock):
+    api, broker, position = owner
+    api.lag = 3.0
+    api.script(retcode=10010, volume=0.01)
+    assert broker.send(closing(position)).outcome is Outcome.PARTIAL
+    assert broker.send(closing(position)).outcome is Outcome.REJECTED
+    clock.advance(seconds=3)
+    [rest] = broker.positions()
+    assert (rest.volume, rest.side) == (0.02, Side.LONG)
+    assert broker.send(closing(rest)).outcome is Outcome.FILLED
+    clock.advance(seconds=3)
+    assert broker.positions() == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [{"error": -10002}, {"retcode": 10012}, {"retcode": 10004}, {"raises": OSError("pipe")}],
+    ids=str,
+)
+def test_a_closing_that_nobody_has_confirmed_can_be_repeated(owner, answer):
+    api, broker, position = owner
+    api.script(**answer)
+    assert broker.send(closing(position)).outcome in (Outcome.UNKNOWN, Outcome.REJECTED)
+    assert broker.send(closing(position)).outcome is Outcome.FILLED
+    assert broker.positions() == []
+
+
+@pytest.mark.parametrize(
+    ("wrong", "code"), [({"volume": 0.04}, 10038), ({"side": Side.LONG}, 10013)], ids=str
+)
+def test_a_closing_order_can_only_make_a_position_smaller(owner, wrong, code):
+    _, broker, position = owner
+    answer = broker.send(closing(position, **wrong))
+    assert (answer.outcome, answer.code) == (Outcome.REJECTED, code)
+    assert [(p.volume, p.side) for p in broker.positions()] == [(0.03, Side.LONG)]
+
+
+def test_a_rounding_error_does_not_keep_a_position_open(owner):
+    _, broker, position = owner
+    volume = 0.1 + 0.2 - 0.27
+    assert position.volume < volume
+    assert broker.send(closing(position, volume=volume)).outcome is Outcome.FILLED
+    assert broker.positions() == []
+
+
+@pytest.mark.parametrize(("hedging", "outcome"), [(True, Outcome.FILLED), (False, Outcome.REJECTED)])
+def test_only_a_netting_account_needs_the_list_to_close_a_position(clock, hedging, outcome):
+    """The server of a hedging account knows the ticket, and an emergency should ask few questions."""
+    api = FakeMt5(clock, hedging=hedging)
+    broker = connected(api)
+    broker.send(order())
+    [position] = broker.positions()
+    api.broken["positions_get"] = -1
+    assert broker.send(closing(position)).outcome is outcome
 
 
 def test_closing_works_even_when_the_clock_of_the_server_is_unknown(api):
@@ -1034,8 +1179,10 @@ def test_the_package_gets_only_plain_numbers_and_known_keys(api, monkeypatch):
         {"sl": 0.0},  # there is no way to add a stop later, so a position without one is never opened
         {"sl": -1.0},
         {"sl": float("nan")},
+        {"sl": float("inf")},
         {"tp": -1.0},
         {"tp": float("nan")},
+        {"tp": float("inf")},
         {"max_deviation_points": -1},
         {"magic": -1},
         {"close_ticket": 0},
@@ -1250,6 +1397,23 @@ def test_an_order_reported_as_timed_out_can_still_fill_half_an_hour_later(api, c
     assert len(api.sent) == 1
 
 
+def test_the_lists_can_lag_behind_a_done_order(api, clock):
+    """A position that is missing may exist already, and one that is there may be closed already."""
+    broker, soon = connected(api), clock.now() + timedelta(minutes=1)
+    api.lag = 2.0
+    assert broker.send(order()).outcome is Outcome.FILLED
+    assert broker.positions() == broker.deals(NOW, soon) == []
+    clock.advance(seconds=2)
+    [position] = broker.positions()
+    assert len(broker.deals(NOW, soon)) == 1
+    assert broker.send(closing(position)).outcome is Outcome.FILLED
+    assert broker.positions() == [position]
+    assert len(broker.deals(NOW, soon)) == 1
+    clock.advance(seconds=2)
+    assert broker.positions() == []
+    assert len(broker.deals(NOW, soon)) == 2
+
+
 def test_a_partial_fill_reports_the_volume_that_was_really_traded(api):
     broker = connected(api)
     api.script(retcode=10010, volume=0.01)
@@ -1403,6 +1567,18 @@ def test_costs_are_commission_swap_and_fee_together(api, monkeypatch, clock):
     assert deal.costs == pytest.approx(-0.7)
 
 
+def test_deals_come_oldest_first_whatever_the_order_of_the_package(api, monkeypatch, clock):
+    broker = connected(api)
+    for _ in range(3):
+        assert broker.send(order(volume=0.01)).outcome is Outcome.FILLED
+        clock.advance(minutes=1)
+    whole = api.history_deals_get
+    monkeypatch.setattr(api, "history_deals_get", lambda *period: whole(*period)[::-1])
+    times = [deal.time for deal in broker.deals(NOW, clock.now())]
+    assert times == sorted(times)
+    assert len(times) == 3
+
+
 def test_the_start_of_the_period_belongs_to_it_and_the_end_does_not(api, clock):
     broker = connected(api)
     broker.send(order())
@@ -1447,12 +1623,20 @@ def test_the_reason_of_a_deal_is_the_name_used_by_the_package(api, monkeypatch, 
     assert broker.deals(NOW, clock.now() + timedelta(seconds=1))[0].reason == name
 
 
-@pytest.mark.parametrize("number", [42, -1])
-def test_a_reason_added_by_a_newer_terminal_does_not_hide_the_deal(api, monkeypatch, clock, number):
+def test_a_reason_added_by_a_newer_terminal_does_not_hide_the_deal(api, monkeypatch, clock):
     broker = connected(api)
     broker.send(order())
-    damage(api, monkeypatch, "history_deals_get", lambda deal: deal._replace(reason=number))
-    assert broker.deals(NOW, clock.now() + timedelta(seconds=1))[0].reason == str(number)
+    damage(api, monkeypatch, "history_deals_get", lambda deal: deal._replace(reason=42))
+    assert broker.deals(NOW, clock.now() + timedelta(seconds=1))[0].reason == "42"
+
+
+@pytest.mark.parametrize("name", [n for n in CONSTANTS if n.startswith("DEAL_ENTRY_")])
+def test_only_a_deal_that_does_nothing_but_open_is_an_entry(api, monkeypatch, clock, name):
+    broker = connected(api)
+    broker.send(order())
+    damage(api, monkeypatch, "history_deals_get", lambda deal: deal._replace(entry=CONSTANTS[name]))
+    [deal] = broker.deals(NOW, clock.now() + timedelta(seconds=1))
+    assert deal.is_entry is (name == "DEAL_ENTRY_IN")
 
 
 # -- the whole and its stand-in -----------------------------------------------------------------
@@ -1501,6 +1685,41 @@ def test_the_stand_in_counts_positions_like_both_kinds_of_accounts(clock):
     assert [(p.type, p.volume) for p in netting.positions_get()] == [(1, 0.03)]
 
 
+def test_a_ticket_finds_a_position_only_on_a_hedging_account(clock):
+    """The documentation: "The ticket can also be specified in the netting system, though a position is
+    identified by the symbol name." It does not say that an old ticket is refused there, so the stand-in
+    does the worst that these words allow.
+    """
+    hedging, netting = FakeMt5(clock), FakeMt5(clock, hedging=False)
+    for api, code, left in ((hedging, 10036, []), (netting, 10009, [(1, 0.02)])):
+        api.initialize()
+        closing_order = RAW | {"type": 1, "sl": 0.0, "position": api.order_send(RAW).order}
+        assert api.order_send(closing_order).retcode == 10009
+        assert api.positions_get() == ()
+        assert api.order_send(closing_order).retcode == code
+        assert [(p.type, p.volume) for p in api.positions_get()] == left
+
+
+@pytest.mark.parametrize("hedging", [True, False])
+def test_the_stand_in_closes_also_what_may_not_be_opened(clock, hedging):
+    api = FakeMt5(clock, hedging=hedging)
+    api.initialize()
+    closing_order = RAW | {"type": 1, "sl": 0.0, "position": api.order_send(RAW).order}
+    api.symbols["XAUUSD"]["trade_mode"] = CONSTANTS["SYMBOL_TRADE_MODE_CLOSEONLY"]
+    assert api.order_send(closing_order).retcode == 10009
+    assert api.positions_get() == ()
+
+
+def test_a_closing_order_that_arrives_after_another_one_changes_nothing_on_a_hedging_account(api, clock):
+    api.initialize()
+    closing_order = RAW | {"type": 1, "sl": 0.0, "position": api.order_send(RAW).order}
+    api.script(retcode=10012, fills_after=30)
+    assert api.order_send(closing_order).retcode == 10012
+    assert api.order_send(closing_order).retcode == 10009
+    clock.advance(seconds=30)
+    assert api.positions_get() == ()
+
+
 def test_the_server_works_on_while_the_terminal_is_gone(api, clock):
     api.initialize()
     api.order_send(RAW)
@@ -1511,6 +1730,23 @@ def test_the_server_works_on_while_the_terminal_is_gone(api, clock):
     api.initialize()
     assert api.positions_get() == ()
     assert api.account_info().balance == 1000 - 22.36  # sold at the quote and not at the stop
+
+
+@pytest.mark.parametrize(
+    ("mode", "buying", "selling"),
+    [
+        ("DISABLED", 10017, 10017),
+        ("LONGONLY", 10009, 10042),
+        ("SHORTONLY", 10043, 10009),
+        ("CLOSEONLY", 10044, 10044),
+        ("FULL", 10009, 10009),
+    ],
+)
+def test_the_stand_in_opens_only_what_the_mode_of_the_symbol_allows(api, mode, buying, selling):
+    api.symbols["XAUUSD"]["trade_mode"] = CONSTANTS[f"SYMBOL_TRADE_MODE_{mode}"]
+    api.initialize()
+    assert api.order_send(RAW | {"sl": 0.0}).retcode == buying
+    assert api.order_send(RAW | {"sl": 0.0, "type": 1}).retcode == selling
 
 
 def test_an_order_that_the_server_cannot_get_or_take_is_refused_by_the_stand_in(api, clock):

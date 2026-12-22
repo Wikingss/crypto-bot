@@ -39,11 +39,20 @@ def test_of_equal_contracts_the_one_with_the_smaller_spread_is_taken(api):
     assert chosen(api)["XAUUSD"].symbol == "XAUUSD.r"
 
 
-@pytest.mark.parametrize("name", ["GOLD", "GOLD.US"])
-def test_a_share_that_is_called_like_gold_is_not_gold(api, name):
+@pytest.mark.parametrize("share", ["GOLD", "GOLD.US"])
+@pytest.mark.parametrize("gold", ["XAUUSD", "xauusd.r"])
+def test_a_share_that_is_called_like_gold_is_not_gold(api, share, gold):
     """A mining company was, for years. One share is a far smaller position than an ounce."""
-    api.add(name, 31.5, contract=1.0, volume_min=0.1)
-    assert chosen(api)["XAUUSD"] == Choice("XAUUSD", "XAUUSD", 1.0, (name,))
+    del api.symbols["XAUUSD"]
+    api.add(gold, 3600.0)
+    api.add(share, 31.5, contract=1.0, volume_min=0.1)
+    assert chosen(api)["XAUUSD"] == Choice("XAUUSD", gold, 1.0, (share,))
+
+
+@pytest.mark.parametrize(("price", "same"), [(3300, False), (3460, True), (3740, True), (3900, False)])
+def test_only_what_costs_as_much_as_gold_within_five_percent_is_gold(api, price, same):
+    api.add("GOLD", price, contract=1.0)
+    assert chosen(api)["XAUUSD"].symbol == ("GOLD" if same else "XAUUSD")
 
 
 def test_where_nothing_is_called_xauusd_the_plainest_name_is_gold(api):
@@ -78,6 +87,23 @@ def test_a_symbol_without_a_quote_is_not_taken_while_another_one_has_a_quote(api
     """Nobody knows whether it is gold at all, however small its smallest position is."""
     api.add("GOLD", 3600.0, contract=1.0)
     api.price("GOLD", 3600.0, 3599.0)  # the ask below the bid is no quote
+    assert chosen(api)["XAUUSD"].symbol == "XAUUSD"
+
+
+@pytest.mark.parametrize("price", [4100.0, 3600.0])
+def test_a_symbol_that_nobody_feeds_any_more_is_not_gold(api, price):
+    """However plain its name and however small the spread at which it has stopped."""
+    api.add("XAUUSD.r", price, spread=60)
+    api.freeze("XAUUSD")
+    api.clock.advance(days=30)
+    assert chosen(api)["XAUUSD"].symbol == "XAUUSD.r"
+
+
+def test_the_longest_pause_of_a_market_does_not_make_a_symbol_dead(api):
+    """Other gold can have quotes at Easter, when this one has been silent for four days."""
+    api.add("GOLD", 3600.0, spread=60)
+    api.freeze("XAUUSD")
+    api.clock.advance(days=4)
     assert chosen(api)["XAUUSD"].symbol == "XAUUSD"
 
 

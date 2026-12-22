@@ -18,6 +18,7 @@ What a test can do to the world outside:
     api.script(retcode=10010, volume=0.01)          next order: only this much of it is filled
     api.script(error=-10002, fills_after=0)         next order: filled at once, but the answer is lost
     api.script(raises=OSError("pipe"))              next order: the package itself breaks, nothing is filled
+    api.lag = 2.0                                   the lists show positions and deals as they were 2 s ago
     api.disconnect()  /  api.reconnect()            the terminal loses  /  finds the broker's server
     api.kill()                                      the terminal is gone until the next initialize()
     api.add("EURUSD", 1.08, digits=5, contract=100_000, spread=8)
@@ -35,7 +36,7 @@ from __future__ import annotations
 import json
 from collections import deque, namedtuple
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -54,9 +55,11 @@ ERRORS = {
     1: "Success",
     -1: "Terminal: Call failed",
     -2: "Invalid arguments",
+    -3: "Terminal: Out of memory",
     -4: "Terminal: Not found",
     -5: "Terminal: Incompatible versions, please install the latest version of Terminal and Python module",
     -6: "Terminal: Authorization failed",
+    -7: "Terminal: Unsupported function",
     -8: "Auto-Trading using Python API disabled in Terminal",
     -10000: "IPC call failed",
     -10001: "IPC send failed",
@@ -76,6 +79,14 @@ COMMENTS = {
     10027: "AutoTrading disabled by client",
     10030: "Unsupported filling mode",
     10036: "Position doesn't exist",
+}
+#: Sides that may be opened in each trade mode, and the answer to the others.
+MODES: dict[int, tuple[tuple[int, ...], int]] = {
+    CONSTANTS["SYMBOL_TRADE_MODE_DISABLED"]: ((), 10017),
+    CONSTANTS["SYMBOL_TRADE_MODE_LONGONLY"]: ((1,), 10042),
+    CONSTANTS["SYMBOL_TRADE_MODE_SHORTONLY"]: ((-1,), 10043),
+    CONSTANTS["SYMBOL_TRADE_MODE_CLOSEONLY"]: ((), 10044),
+    CONSTANTS["SYMBOL_TRADE_MODE_FULL"]: ((1, -1), 0),
 }
 
 AccountInfo = namedtuple(
@@ -229,6 +240,8 @@ class FakeMt5:
         """A history that is still arriving: the next answers hold only this many of the newest bars."""
         self.quote_delay = 0.0
         """Seconds between adding a symbol to the Market Watch and its first quote."""
+        self.lag = 0.0
+        """Seconds until the lists of positions and deals show what has happened at the server."""
         self.start_error: int | None = None
         """The next `initialize` calls fail with this error."""
         self.broken: dict[str, int] = {}
@@ -243,6 +256,7 @@ class FakeMt5:
         self._late: list[tuple[datetime, dict[str, Any]]] = []
         self._open: list[_Open] = []
         self._deals: list[dict[str, Any]] = []
+        self._past: list[tuple[datetime, list[_Open], int]] = []
         self._last_ticket = 9_000_000
         self._piped = False
         self._running = True
@@ -461,7 +475,7 @@ class FakeMt5:
             return self._fail(-2, "Unnamed arguments not allowed")
         rows = [
             p
-            for p in self._open
+            for p in self._listed()[0]
             if kwargs.get("symbol") in (None, p.symbol) and kwargs.get("ticket") in (None, p.ticket)
         ]
         return tuple(self._position(p) for p in rows)
@@ -472,7 +486,7 @@ class FakeMt5:
         if len(args) != 2 or not all(isinstance(x, int | float | datetime) for x in args):
             return self._fail(-2)
         since, until = (int(x.timestamp() if isinstance(x, datetime) else x) for x in args)
-        rows = (TradeDeal(**d) for d in self._deals)
+        rows = (TradeDeal(**d) for d in self._listed()[1])
         return tuple(d for d in rows if since <= d.time <= until)
 
     # -- the package: orders -----------------------------------------------------------------
@@ -644,6 +658,28 @@ class FakeMt5:
 
     # -- inside: the broker's desk -----------------------------------------------------------
 
+    def _listed(self) -> tuple[list[_Open], list[dict[str, Any]]]:
+        """Positions and deals as the terminal knows them, which is how they were `lag` seconds ago."""
+        if not self.lag:
+            return self._open, self._deals
+        seen = self.clock.now() - timedelta(seconds=self.lag)
+        positions, deals = next(((p, n) for moment, p, n in reversed(self._past) if moment <= seen), ([], 0))
+        return positions, self._deals[:deals]
+
+    @property
+    def _hedging(self) -> bool:
+        return bool(self.account["margin_mode"] == CONSTANTS["ACCOUNT_MARGIN_MODE_RETAIL_HEDGING"])
+
+    def _target(self, request: dict[str, Any]) -> _Open | None:
+        """The position that an order changes, if there is one.
+
+        A hedging account finds it by the ticket. On a netting account a position "is identified by the
+        symbol name", as the documentation puts it, so the ticket is not looked at.
+        """
+        if self._hedging:
+            return next((p for p in self._open if p.ticket == request["position"]), None)
+        return next((p for p in self._open if p.symbol == request["symbol"]), None)
+
     def _refusal(self, request: dict[str, Any], *, sending: bool) -> int:
         """Return code that turns the order down, or zero. Closed markets show only when it is sent."""
         info = self.symbols.get(request["symbol"])
@@ -666,18 +702,18 @@ class FakeMt5:
         volume, steps = request["volume"], request["volume"] / info["volume_step"]
         if not info["volume_min"] <= volume <= info["volume_max"] or abs(steps - round(steps)) > 1e-6:
             return 10014
-        if request["position"]:
-            target = next((p for p in self._open if p.ticket == request["position"]), None)
+        target = self._target(request)
+        if request["position"] and self._hedging:
             if target is None or target.symbol != request["symbol"]:
                 return 10036
             if target.side == side:
                 return 10013
             if volume > target.volume + 1e-9:
                 return 10038
-        else:
-            allowed = {0: (), 1: (1,), 2: (-1,), 3: (), 4: (1, -1)}[info["trade_mode"]]
+        elif target is None or target.side == side or volume > target.volume + 1e-9:  # it opens something
+            allowed, answer = MODES[info["trade_mode"]]
             if side not in allowed:
-                return {0: 10017, 1: 10042, 2: 10043}.get(info["trade_mode"], 10044)
+                return answer
             if self._bad_stops(request, side, info):
                 return 10016
             if self._blocked(request["symbol"], volume, 0.0) > self.account_info().margin_free:
@@ -725,6 +761,8 @@ class FakeMt5:
         due = [late for late in self._late if late[0] <= self.clock.now()]
         self._late = [late for late in self._late if late not in due]
         for moment, request in due:
+            if request["position"] and self._hedging and self._target(request) is None:
+                continue  # another order was faster
             self._trade(request, moment)
             self._touch(request["symbol"])
 
@@ -739,12 +777,7 @@ class FakeMt5:
             "comment": request["comment"],
             "reason": CONSTANTS["DEAL_REASON_EXPERT"],
         }
-        if request["position"]:
-            against = next((p for p in self._open if p.ticket == request["position"]), None)
-        elif self.account["margin_mode"] == CONSTANTS["ACCOUNT_MARGIN_MODE_RETAIL_HEDGING"]:
-            against = None
-        else:
-            against = next((p for p in self._open if p.symbol == symbol), None)
+        against = self._target(request)
         if against is not None and against.side != side:
             return self._reduce(against, volume, price, moment, note)
         if against is None:
@@ -813,6 +846,7 @@ class FakeMt5:
         row["commission"] = -round(self.commission * row["volume"], 2)
         row |= {"ticket": self._ticket(), "time": stamp // 1000, "time_msc": stamp}
         self._deals.append(row)
+        self._past.append((moment, [replace(p) for p in self._open], len(self._deals)))
         if row["symbol"]:
             self.account["balance"] += row["profit"] + row["commission"]
         return int(row["ticket"])

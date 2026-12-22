@@ -21,6 +21,7 @@ from desk.collector import Collector, run
 from desk.config import BrokerSettings
 from desk.context import Context, open_context
 from desk.data.barstore import BarStore
+from desk.data.schema import UTC_TIME
 from desk.domain import Mode, Quote
 from desk.markets import MARKETS
 from desk.store.db import Database, Event, parse
@@ -335,12 +336,19 @@ def varint(number: int) -> bytes:
     return spelt + bytes([number])
 
 
-def disordered(file: bytes) -> bytes:
-    """Damage that can still be read: an hour of bars has got another time."""
-    place, changed = pl.int_range(pl.len()), io.BytesIO()
-    moved = pl.when(place.is_between(100, 160)).then(pl.col("t") + 3 * DAY).otherwise("t").alias("t")
-    pl.read_parquet(io.BytesIO(file)).with_columns(moved).write_parquet(changed)
-    return changed.getvalue()
+def rewritten(change: Callable[[pl.DataFrame], pl.DataFrame]) -> Callable[[bytes], bytes]:
+    """Damage that can still be read, or a file of another version of the program."""
+
+    def damage(file: bytes) -> bytes:
+        changed = io.BytesIO()
+        change(pl.read_parquet(io.BytesIO(file))).write_parquet(changed)
+        return changed.getvalue()
+
+    return damage
+
+
+TIME, HIGH = pl.col("t"), pl.col("bh")
+AN_HOUR = pl.int_range(pl.len()).is_between(100, 160)
 
 
 @pytest.mark.parametrize(
@@ -351,11 +359,36 @@ def disordered(file: bytes) -> bytes:
         lambda b: b[: len(b) // 2],
         lambda b: b[: len(b) // 2] + bytes(512) + b[len(b) // 2 + 512 :],
         miscounted,
-        disordered,
+        rewritten(lambda bars: bars.with_columns(pl.when(AN_HOUR).then(TIME + 3 * DAY).otherwise(TIME))),
+        rewritten(lambda bars: bars.with_columns(TIME.replace(TIME.last(), TIME.last() + 40 * DAY))),
+        rewritten(lambda bars: bars.with_columns(TIME.replace(TIME.last(), pl.lit(2**62).cast(UTC_TIME)))),
+        rewritten(lambda bars: bars.with_columns(TIME + timedelta(milliseconds=180))),
+        rewritten(lambda bars: bars.with_columns(HIGH.reverse())),
+        rewritten(lambda bars: bars.with_columns(pl.col("al").reverse())),
+        rewritten(lambda bars: bars.with_columns(TIME.replace(TIME.first(), None))),
+        rewritten(lambda bars: bars.with_columns(HIGH.replace(HIGH.last(), None))),
+        rewritten(lambda bars: bars.drop("n")),
+        rewritten(lambda bars: bars.clear()),
     ],
-    ids=["empty", "zeros", "cut", "one sector", "miscounted", "disordered"],
+    ids=[
+        "empty",
+        "zeros",
+        "cut",
+        "one sector",
+        "miscounted",
+        "disordered",
+        "another month",
+        "no date at all",
+        "between the minutes",
+        "bids of other minutes",
+        "asks of other minutes",
+        "no time",
+        "no price",
+        "other columns",
+        "no rows",
+    ],
 )
-def test_a_month_file_damaged_by_a_power_cut_is_put_aside_and_fetched_anew(world, damage):
+def test_a_month_file_that_is_damaged_is_put_aside_and_fetched_anew(world, damage):
     world.start(*BOTH).step()
     folder = world.store.root / "broker" / "XAUUSD"
     file = folder / "2026-11.parquet"
@@ -382,6 +415,58 @@ def test_a_file_that_breaks_while_the_collector_runs_is_repaired_as_well(world):
     world.assert_complete(world.bars("EURUSD")["t"].min(), END + 2 * MINUTE, "EURUSD")
     [event] = world.errors()
     assert "2026-12 jest uszkodzony" in event.payload["message"]
+
+
+def fails_for(monkeypatch: pytest.MonkeyPatch, method: str, file: Path, error: OSError) -> None:
+    """Windows refuses this method for the file, and for no other."""
+    real = getattr(Path, method)
+
+    def refuse(path: Path, *args: Any) -> Any:
+        if path == file:
+            raise error
+        return real(path, *args)
+
+    monkeypatch.setattr(Path, method, refuse)
+
+
+def test_a_file_on_a_bad_sector_is_put_aside_and_fetched_anew(world, monkeypatch):
+    world.start().step()
+    file = world.store.root / "broker" / "XAUUSD" / "2026-11.parquet"
+    fails_for(monkeypatch, "read_bytes", file, OSError(22, "Data error (cyclic redundancy check)"))
+    world.clock.advance(minutes=1)
+    world.start().step()
+    world.assert_complete(datetime(2026, 11, 1, tzinfo=UTC), END + MINUTE)
+    assert file.with_suffix(".damaged").exists()
+    assert world.beat.status == "ok"
+
+
+def test_a_file_that_another_program_has_locked_stays_where_it_is(world, monkeypatch):
+    """Windows neither reads nor renames it."""
+    world.start(*BOTH).step()
+    file = world.store.root / "broker" / "XAUUSD" / "2026-11.parquet"
+    before = file.read_bytes()
+    for method in ("read_bytes", "replace"):
+        fails_for(monkeypatch, method, file, PermissionError(13, "The process cannot access the file"))
+    world.clock.advance(minutes=1)
+    collector = world.start(*BOTH)
+    collector.step()
+    assert "XAUUSD" in world.beat.detail
+    world.assert_complete(END - 30 * DAY, END + MINUTE, "EURUSD")
+    monkeypatch.undo()
+    assert file.read_bytes() == before
+    world.let_pass(collector, 1)
+    world.assert_complete(world.bars()["t"].min(), END + 2 * MINUTE)
+    assert world.beat.status == "ok"
+
+
+@pytest.mark.parametrize("name", ["2026-11 - Kopia.damaged", "2026-13.parquet"])
+def test_a_file_with_an_odd_name_disturbs_nobody(world, name):
+    world.start().step()
+    (world.store.root / "broker" / "XAUUSD" / name).write_bytes(b"")
+    world.clock.advance(minutes=1)
+    world.start().step()
+    world.assert_complete(world.bars()["t"].min(), END + MINUTE)
+    assert world.beat.status == "ok"
 
 
 class Killed(BarStore):
@@ -413,6 +498,19 @@ def test_a_kill_between_two_files_leaves_no_hole(world, files):
     world.let_pass(collector, 6)
     end = world.clock.now().replace(second=0)
     world.assert_complete(NOW - 100 * DAY, end)
+
+
+def test_a_kill_after_months_without_the_program_leaves_no_hole(world):
+    world.api.first_bar = NOW - 100 * DAY
+    world.clock.time = NOW - 95 * DAY
+    world.start().step()
+    world.clock.time = NOW
+    world.store = Killed(world.store.root, 1)
+    with pytest.raises(KeyboardInterrupt):
+        world.start().step()
+    world.store = BarStore(world.store.root)
+    world.start().step()
+    world.assert_complete(NOW - 100 * DAY, END)
 
 
 @pytest.mark.parametrize("files", range(1, 3))
@@ -591,13 +689,15 @@ def test_a_terminal_that_is_gone_is_one_failure_and_not_one_per_market(world):
 def test_another_symbol_after_a_new_connection_is_read_from_the_beginning(world):
     world.api.add("GOLD.x", 3700.0)
     names = iter(["XAUUSD", "GOLD.x"])
-
-    def connect() -> dict[str, str]:
-        world.broker.connect()
-        return {"XAUUSD": next(names)}
-
     collector = Collector(
-        world.broker, world.store, world.db, world.clock, {}, world.web.client, lambda: 100.0, connect=connect
+        world.broker,
+        world.store,
+        world.db,
+        world.clock,
+        {},
+        world.web.client,
+        lambda: 100.0,
+        choose=lambda: {"XAUUSD": next(names)},
     )
     collector.step()
     assert world.bars()["bc"].mean() == pytest.approx(3600, abs=10)
@@ -753,7 +853,7 @@ def test_terms_that_come_back_are_the_ones_in_force(world):
     collector = world.start()
     collector.step()
     for size in (10.0, 100.0):
-        world.api.symbols["XAUUSD"]["trade_contract_size"] = size
+        world.api.symbols["XAUUSD"] |= {"trade_contract_size": size, "description": f"Gold, {size} ounces"}
         six_hours_later(world, collector)
     assert len(terms(world)) == 2
     assert '"contract_size":100.0' in terms(world)[-1]["spec"]
@@ -804,6 +904,12 @@ def scans(world: World) -> list[datetime]:
     return [parse(r["ts"]) for r in world.db.query("SELECT DISTINCT ts FROM scans ORDER BY ts")]
 
 
+def reasons(world: World, market: str) -> tuple[str, ...]:
+    """What speaks against the market in the last scan."""
+    (row,) = [r for r in scanner.latest(world.db) if r.market == market]
+    return row.reasons
+
+
 def test_every_market_is_scanned_on_the_bars_that_have_just_arrived(world):
     world.start(*BOTH).step()
     gold, euro = sorted(scanner.latest(world.db), key=lambda r: r.market, reverse=True)
@@ -835,14 +941,41 @@ def test_a_clock_that_was_ahead_leaves_no_scan_of_a_time_to_come(world):
     assert scans(world) == [NOW + MINUTE]
 
 
-def test_a_closed_market_is_not_scanned(world):
-    world.clock.time = NOW + 4 * DAY  # a Saturday
+@pytest.mark.parametrize("closed", [7 * HOUR + 5 * MINUTE, 4 * DAY], ids=["the daily break", "Saturday"])
+def test_a_closed_market_is_not_scanned(world, closed):
+    world.clock.time = NOW + closed
     collector = world.start()
     collector.step()
     assert scans(world) == []
     world.clock.time = NOW + 6 * DAY
     collector.step()
     assert scans(world) == [NOW + 6 * DAY]
+
+
+def test_the_first_scan_after_the_daily_break_waits_for_its_spreads(world):
+    """At 18:00 New York the last minutes belong to the break, and no spread is usual at that time."""
+    world.api.first_bar = NOW - 25 * DAY
+    collector = world.start()
+    before, opening = NOW + 6 * HOUR + 40 * MINUTE, NOW + 8 * HOUR
+    for minute in (before, opening, *(opening + m * MINUTE for m in (1, 14, 15, 16))):
+        world.clock.time = minute
+        collector.step()
+    assert scans(world) == [before, opening + 15 * MINUTE]
+    assert [r.reasons for r in scanner.latest(world.db)] == [()]
+    assert len(world.db.events(kind="scan")) == 1  # the choice of markets has not changed
+
+
+def test_a_scan_waits_until_the_terminal_has_the_broker_back(world):
+    """Without the broker every quote is old, and that answer would stand for an hour."""
+    collector = world.start()
+    collector.step()
+    world.let_pass(collector, 50)
+    world.api.disconnect()
+    world.let_pass(collector, 20)
+    world.api.reconnect()
+    world.let_pass(collector, 1)
+    assert scans(world) == [NOW, NOW + 71 * MINUTE]
+    assert reasons(world, "XAUUSD") == ()
 
 
 def test_the_supervisor_is_warned_before_a_scan(world):
@@ -875,10 +1008,27 @@ def test_a_scan_survives_a_file_that_cannot_be_read(world):
     world.clock.advance(hours=1)
     collector.step()
     assert len(scans(world)) == 2
-    assert [r.market for r in scanner.latest(world.db) if not r.metrics.get("days")] == ["XAUUSD"]
+    assert reasons(world, "XAUUSD")[0] == "nie da sie odczytac swiec"
+    assert reasons(world, "EURUSD") == ()
     world.let_pass(collector, 1)
     world.assert_complete(NOW - 60 * DAY, END + HOUR + 5 * MINUTE)
     assert world.beat.status == "ok"
+
+
+class Held(BarStore):
+    """Another program has locked the old files of gold, as a backup or a virus scanner does in Windows."""
+
+    def load(self, feed: str, symbol: str, start: datetime | None = None, end: datetime | None = None) -> Any:
+        if symbol == "XAUUSD" and start is not None and start < NOW - 60 * DAY:
+            raise PermissionError(13, "The process cannot access the file")
+        return super().load(feed, symbol, start, end)
+
+
+def test_a_scan_survives_a_file_that_is_locked(world):
+    world.store = Held(world.store.root)
+    world.start(*BOTH).step()
+    assert reasons(world, "XAUUSD")[0] == "nie da sie odczytac swiec"
+    assert reasons(world, "EURUSD") == ()
 
 
 # -- the calendar ----------------------------------------------------------------------------------
@@ -1125,6 +1275,70 @@ def test_a_name_from_the_settings_wins(launch):
     posted(process, "XAUUSD")
     process.run_for(1 * MINUTE)
     assert process.closes("XAUUSD").mean() == pytest.approx(3800, abs=10)
+
+
+@pytest.fixture
+def changing(launch, monkeypatch) -> Callable[..., Process]:
+    """The process looks every twenty minutes for six and a half hours, and something changes after one."""
+    monkeypatch.setattr("desk.collector.PAUSE", 1200.0)
+
+    def changing(change: Callable[[Process], object], settings: str = "") -> Process:
+        process, starts = launch(settings), []
+        initialize = process.api.initialize
+        process.api.initialize = lambda **options: starts.append(1) or initialize(**options)
+        # a short history saves time, but the server's clock is learnt from a year of it
+        process.clock.at(NOW, partial(setattr, process.api, "first_bar", NOW - 2 * DAY))
+        process.clock.at(NOW + HOUR, partial(change, process))
+        process.run_for(6 * HOUR + 30 * MINUTE)
+        assert len(starts) == 1  # a new connection could be refused, for example while a window is open
+        return process
+
+    return changing
+
+
+def assert_up_to_date(process: Process, market: str) -> None:
+    assert process.ctx.store.load("broker", market)["t"].max() > process.clock.now() - 25 * MINUTE
+
+
+def test_a_symbol_that_the_broker_renames_is_found_again(changing):
+    def rename(process: Process) -> None:
+        process.api.add("GOLD.x", 3700.0)
+        del process.api.symbols["XAUUSD"]
+
+    process = changing(rename)
+    assert_up_to_date(process, "XAUUSD")
+    recent = process.ctx.store.load("broker", "XAUUSD", NOW - 29 * DAY)
+    assert recent["bc"].min() > 3650  # the last 30 days are those of one symbol
+    assert board.beats(process.ctx.db)["collector"].status == "ok"
+
+
+def test_the_collector_follows_the_trader_to_another_symbol(changing):
+    def switch(process: Process) -> None:
+        process.api.add("XAUUSD.r", 3500.0)
+        posted(process, "XAUUSD.r")
+
+    assert changing(switch).closes("XAUUSD")[-1] == pytest.approx(3500, abs=50)
+
+
+def test_a_symbol_that_the_broker_withdraws_stays_a_failure_that_is_seen(changing):
+    process = changing(lambda p: p.api.symbols.pop("EURUSD"))
+    beat = board.beats(process.ctx.db)["collector"]
+    assert beat.status == "degraded"
+    assert "EURUSD" in beat.detail
+    assert_up_to_date(process, "XAUUSD")
+
+
+def test_a_wrong_name_in_the_settings_does_not_stop_the_other_markets(changing):
+    process = changing(lambda p: p.api.symbols.pop("XAUUSD"), settings='[symbols]\nXAUUSD = "XAUUSD"\n')
+    assert_up_to_date(process, "EURUSD")
+    assert "XAUUSD" in board.beats(process.ctx.db)["collector"].detail
+
+
+def test_a_market_that_the_broker_closes_for_new_positions_is_collected_all_the_same(changing):
+    process = changing(lambda p: p.api.symbols["EURUSD"].update(trade_mode=p.api.SYMBOL_TRADE_MODE_CLOSEONLY))
+    assert_up_to_date(process, "EURUSD")
+    (row,) = [r for r in scanner.latest(process.ctx.db) if r.market == "EURUSD"]
+    assert "broker nie pozwala otwierac pozycji w obie strony" in row.reasons
 
 
 def risk_view(**values: float) -> board.RiskView:

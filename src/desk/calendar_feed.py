@@ -202,7 +202,7 @@ def _differences(
         if any(moment + after > now for moment in own + given):
             found.append(
                 f"Rozne terminy {kind} (czas polski): kalendarz programu: {_polish(own, form)};"
-                f" {source.label}: {_polish(given, form)}. System nie handluje w zadnym z tych terminow"
+                f" {source.label}: {_polish(given, form)}. W tych terminach system nie otwiera pozycji"
             )
     return found
 
@@ -411,7 +411,7 @@ _CELL = re.compile(
     r"|fomc-meeting__month[^>]{0,200}>\s{0,20}(?:<strong>)?\s{0,20}(?P<month>[A-Za-z/]{3,20})"
     r"|fomc-meeting__date[^>]{0,200}>\s{0,20}(?P<days>[^<]{1,60})<"
 )
-_DAYS = re.compile(r"(?:\d{1,2}\s*[-\u2013]\s*)?(?P<last>\d{1,2})\s*\*?\s*(?P<note>\(.*\))?\s*")
+_DAYS = re.compile(r"(?:\d{1,2}\s*[-\u2013]\s*)?(?P<last>\d{1,2})[\s*]*(?:(?P<note>\(.*\))\s*)?")
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
 

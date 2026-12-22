@@ -233,6 +233,12 @@ def test_a_newer_file_replaces_the_whole_week_and_only_that_week(db, web):
     assert len(outside(db)) == 2
 
 
+@pytest.mark.parametrize("now", [utc(2026, 12, 18, 6), utc(2026, 12, 27, 23)], ids=["Friday", "Sunday"])
+def test_a_file_that_changes_early_or_late_at_the_weekend_is_no_failure(db, web, now):
+    assert calendar_feed.refresh(db, web.client, now) == []
+    assert [severity for severity, _ in attempts(db, "forexfactory")] == ["info"]
+
+
 def test_an_odd_entry_neither_moves_the_week_nor_gets_in(db, web):
     web.answers[FOREXFACTORY] = lambda: ok(
         week(
@@ -392,6 +398,7 @@ def test_a_request_to_wait_is_honoured(db, web, status, header, pause):
         status, headers={"retry-after": header}, stream=Body(REFUSAL)
     )
     calendar_feed.refresh(db, web.client, NOW)
+    assert f"kalendarza nie pobrano (kod {status})," in attempts(db, "forexfactory")[0][1]
     calendar_feed.refresh(db, web.client, NOW + pause - timedelta(seconds=1))
     assert web.count(FOREXFACTORY) == 1
     calendar_feed.refresh(db, web.client, NOW + pause)
@@ -409,6 +416,7 @@ def test_a_request_to_wait_is_honoured(db, web, status, header, pause):
         ("\ufeffGDP\u00ad q/q\U000e0041\U000e0100\u3164\ufe0f", "GDP q/q"),
         ("broken \ud800 half", "broken half"),
         ("Zażółć gęślą jaźń 日本", "Zażółć gęślą jaźń 日本"),
+        ("<b>CPI</b> &amp; <script>x()</script>", "<b>CPI</b> &amp; <script>x()</script>"),  # text stays text
         ("x" * 5000, "x" * 200),
         ("\u200b" * 5000 + "GDP", "GDP"),
     ],
@@ -481,6 +489,23 @@ def test_another_day_or_hour_is_an_alarm_and_closes_both_times(db, web, given, s
     assert alarms(db) == [problem]
     assert quiet(db)[0] == ("NFP", utc(2027, 1, 8, 12, 30), utc(2027, 1, 8, 14, 0))
     assert quiet(db, "forexfactory") == [("NFP wedlug ForexFactory", *window)]
+
+
+def test_prices_that_move_by_a_day_without_a_word_are_an_alarm_and_close_both_days(db, web):
+    monday, core = utc(2027, 1, 11, 12), "Core CPI m/m"
+    says(web, ("CPI m/m", "2027-01-13T08:30:00-05:00"), (core, "2027-01-13T08:30:00-05:00"))
+    assert calendar_feed.refresh(db, web.client, monday) == []
+    says(web, ("CPI m/m", "2027-01-14T08:30:00-05:00"), (core, "2027-01-14T08:30:00-05:00"))
+    (problem,) = calendar_feed.refresh(db, web.client, monday + timedelta(hours=6))
+    assert problem == (
+        "Rozne terminy CPI (czas polski): kalendarz programu: 13.01.2027 14:30;"
+        " ForexFactory: 14.01.2027 14:30. W tych terminach system nie otwiera pozycji"
+    )
+    assert alarms(db) == [problem]
+    assert ("CPI", utc(2027, 1, 13, 12, 30), utc(2027, 1, 13, 14, 0)) in quiet(db)
+    assert quiet(db, "forexfactory") == [
+        ("CPI wedlug ForexFactory", utc(2027, 1, 14, 12, 30), utc(2027, 1, 14, 14, 0))
+    ]
 
 
 def test_a_release_that_only_the_program_knows_is_an_alarm_and_stays_closed(db, web):

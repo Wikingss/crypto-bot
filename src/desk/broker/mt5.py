@@ -160,12 +160,14 @@ _START_TIMEOUT = 60_000  # milliseconds, enough for a terminal that has to start
 _HOUR, _DAY = 3600, 86400
 #: Server times that can be real, in seconds: from the second day of 1970 to the year 2106.
 _FIRST_STAMP, _LAST_STAMP = _DAY, 2**32
-#: Longest regular silence of a market is a little over four days, for European indices at Easter.
-_LONGEST_PAUSE = 5 * _DAY
+#: The longest regular silence of a market is a little over four days, for European indices at Easter.
+LONGEST_PAUSE = timedelta(days=5)
 _CHUNK = timedelta(days=28)
 _DOWNLOAD_TRIES, _DOWNLOAD_PATIENCE, _DOWNLOAD_PAUSE = 30, 4, 2.0
 _LISTEN_SECONDS = 10
 _FIRST_QUOTE_SECONDS = 5
+#: The list of positions can lag behind a confirmed order. After this time it is believed again.
+_LIST_DELAY = timedelta(minutes=1)
 #: Largest disagreement at which the broker's own tick value is still believed.
 _TICK_VALUE_TOLERANCE = 0.05
 
@@ -190,6 +192,8 @@ class Mt5Broker:
         self._settings, self._clock, self._gold = settings, clock, gold
         self._api: Any = api
         self._identity: tuple[int, str] | None = (settings.login, settings.server) if settings.login else None
+        self._confirmed: dict[tuple[int, float], datetime] = {}
+        """When a closing order was confirmed, by ticket and volume of the position before it."""
         self._reset()
 
     def _reset(self) -> None:
@@ -389,6 +393,7 @@ class Mt5Broker:
         """Ask whether the order would be accepted. Like `send` it raises only for a senseless request."""
         _validate(request)
         try:
+            self._target(request)
             answer = self._ask("sprawdzenie zlecenia", "order_check", self._order(request))
             code = _code(answer)
             if code == 0:
@@ -406,13 +411,43 @@ class Mt5Broker:
         """
         _validate(request)
         try:
+            target = self._target(request)
             order = self._order(request)
         except Exception as exc:  # noqa: BLE001 - whatever it is, nothing has left yet
             return _not_sent(exc)
         try:
-            return self._read(self._api.order_send(order))
+            result = self._read(self._api.order_send(order))
         except Exception as exc:  # noqa: BLE001 - from here on the order may exist, whatever went wrong
             return OrderResult(Outcome.UNKNOWN, 0, f"blad przy wysylaniu: {type(exc).__name__}: {exc}")
+        if target and result.outcome in (Outcome.FILLED, Outcome.PARTIAL):
+            self._confirmed[target] = self._clock.now()
+        return result
+
+    def _target(self, request: OrderRequest) -> tuple[int, float] | None:
+        """Ticket and volume of the position that a closing order is about, as it is listed now.
+
+        None when nobody has to look, because the server of a hedging account knows the ticket. A netting
+        account finds the position by its symbol, whatever ticket the order names. An order that comes too
+        late, because the stop was faster, would open an opposite position there, without a stop. So it is
+        refused, like a second order while the list does not show what the first one has changed.
+        """
+        if request.close_ticket is None or self.hedging:
+            return None
+        rows = self._ask("lista pozycji", "positions_get")
+        found = next((p for p in rows if p.ticket == request.close_ticket), None)
+        if found is None:
+            raise _refused(10036)
+        listed = (request.close_ticket, found.volume)
+        confirmed = self._confirmed.get(listed)
+        if confirmed and self._clock.now() - confirmed < _LIST_DELAY:
+            raise BrokerError(
+                "broker potwierdzil juz zamkniecie, lista pozycji jeszcze go nie pokazuje", 10036
+            )
+        if _POSITION_SIDES.get(found.type) is not request.side.opposite:
+            raise _refused(10013)
+        if request.volume > found.volume + 1e-9:
+            raise _refused(10038)
+        return listed
 
     def _order(self, request: OrderRequest) -> dict[str, Any]:
         """The request in the package's words, for the demo account and nothing else.
@@ -573,9 +608,10 @@ class Mt5Broker:
         while start < end:
             stop = min(start + _CHUNK, end)
             rates = self._rates(symbol, TIMEFRAME_M1, *self._window(start, stop))
-            times = self._utc(rates["time"])
-            priced = (rates["low"] > 0) & (rates["high"] >= rates["low"]) & (rates["spread"] >= 0)
-            good = np.isfinite(times) & priced
+            times, low, high = self._utc(rates["time"]), rates["low"], rates["high"]
+            good = np.isfinite(times) & (low > 0) & (high < math.inf) & (rates["spread"] >= 0)
+            for price in (rates["open"], rates["close"]):
+                good &= (low <= price) & (price <= high)
             rates, times = rates[good], times[good]
             spread = rates["spread"] * point
             bars = pl.DataFrame(
@@ -603,7 +639,8 @@ class Mt5Broker:
             rates = self._bars(symbol, timeframe, since, until)
             begins = rates["time"][0] if len(rates) else until
             unchanged = 0 if len(rates) > known else unchanged + 1
-            if min(begins, until) - since <= _LONGEST_PAUSE or unchanged == _DOWNLOAD_PATIENCE:
+            late = begins - since > LONGEST_PAUSE.total_seconds()
+            if not late or unchanged == _DOWNLOAD_PATIENCE:
                 return rates
             known = len(rates)
             self._clock.sleep(_DOWNLOAD_PAUSE)
@@ -676,8 +713,8 @@ class Mt5Broker:
 
     def _calculate(self, function: str, symbol: str, side: Side, *numbers: float) -> float:
         self._info(symbol)
-        what, plain = f"kalkulator {symbol}", (float(x) for x in numbers)
-        value = float(self._ask(what, function, _ORDER_TYPES[side], symbol, *plain))
+        what = f"kalkulator {symbol}"
+        value: float = self._ask(what, function, _ORDER_TYPES[side], symbol, *numbers)
         if not math.isfinite(value):
             raise BrokerError(f"{what}: niepoprawny wynik {value}")
         return value
@@ -720,6 +757,11 @@ def _validate(request: OrderRequest) -> None:
     if any(wrong.values()):
         fields = ", ".join(field for field, bad in wrong.items() if bad)
         raise BrokerError(f"niepoprawne zlecenie {name!a}: {fields}")
+
+
+def _refused(code: int) -> BrokerError:
+    """What the server of a hedging account would answer."""
+    return BrokerError(_REFUSED[code], code)
 
 
 def _not_sent(exc: Exception) -> OrderResult:
@@ -765,8 +807,7 @@ def _complete(answer: Any, what: str, *, whole: str = "", real: str = "", text: 
     for fields, kind in ((whole, int), (real, int | float), (text, str)):
         for field in fields.split():
             value = getattr(answer, field, None)
-            good = isinstance(value, kind) and not isinstance(value, bool)
-            if not good or (isinstance(value, float) and not math.isfinite(value)):
+            if not isinstance(value, kind) or (isinstance(value, float) and not math.isfinite(value)):
                 raise BrokerError(f"{what}: niepoprawne pole {field} ({value!r})")
     return answer
 

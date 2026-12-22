@@ -13,7 +13,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 
 from desk.broker.base import BrokerError, Market
-from desk.broker.mt5 import SYMBOL_TRADE_MODE_FULL
+from desk.broker.mt5 import LONGEST_PAUSE, SYMBOL_TRADE_MODE_FULL
 from desk.markets import MARKETS, match
 
 #: Amounts and prices this close are the same. They are taken one after another, and never rest.
@@ -72,13 +72,15 @@ def _best(market: Market, name: str, usable: Mapping[str, float]) -> str:
     """The smallest position, among equal ones the smallest spread for the price, then the shortest name.
 
     The plainest name tells what the market costs. A symbol with another price is something else, and
-    without a quote nobody can tell.
+    without a quote nobody can tell. One that was silent for longer than any market ever is has died.
     """
     quotes = {}
     for symbol in usable:
         with suppress(BrokerError):
             quotes[symbol] = market.quote(symbol)
     if quotes:  # when all of them are silent for the moment, nothing speaks against any
+        newest = max(q.time for q in quotes.values())
+        quotes = {s: q for s, q in quotes.items() if newest - q.time < LONGEST_PAUSE}
         price = quotes[min(quotes, key=lambda s: (name not in s.upper(), len(s), s))].mid
         usable = {s: usable[s] for s, q in quotes.items() if price / _SAME <= q.mid <= price * _SAME}
     near = [s for s, money in usable.items() if money <= min(usable.values()) * _SAME]

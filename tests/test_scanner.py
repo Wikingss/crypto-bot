@@ -11,6 +11,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from polars.testing import assert_frame_equal
 
 from desk import scanner
 from desk.data.schema import BAR_SCHEMA
@@ -37,14 +38,14 @@ def db(tmp_path: Path) -> Iterator[Database]:
         yield database
 
 
-def candidate(minutes: pl.DataFrame, **changes) -> Candidate:
-    bid = float(minutes["bc"][-1]) if minutes.height else 2000.0
+def candidate(bars: pl.DataFrame, **changes) -> Candidate:
+    bid = float(bars["bc"][-1]) if bars.height else 2000.0
     base = Candidate(
         market="XAUUSD",
         symbol="XAUUSD.x",
         spec=gold(),
         quote=Quote("XAUUSD.x", bid, bid + 0.3, NOW - timedelta(seconds=2)),
-        minutes=minutes,
+        minutes=bars,
         budget=1000.0,
     )
     return replace(base, **changes)
@@ -126,7 +127,8 @@ def test_the_activity_rank_is_the_share_of_250_days_that_were_not_more_active():
     percent = days["adr"].to_list()
     expected = sum(p <= percent[-1] for p in percent[-251:-1]) / 250
     assert 0 < expected < 1
-    assert only(candidate(bars)).metrics["range_rank"] == pytest.approx(expected)
+    for enough in (bars, bars.filter(pl.col("t") >= NOW - scanner.HISTORY)):
+        assert only(candidate(enough)).metrics["range_rank"] == pytest.approx(expected)
 
 
 def test_a_short_history_has_no_activity_rank(minutes):
@@ -291,6 +293,13 @@ def test_old_bars_look_old(minutes):
     refused(only(candidate(minutes, quote=quote), later), "16.12.2026")
 
 
+def test_a_market_that_has_been_silent_for_months(minutes):
+    row = only(candidate(minutes, quote=None), NOW + timedelta(days=60))
+    assert row.reasons == ("ostatnie swiece sa z 16.12.2026", "broker nie podal notowania")
+    assert not row.metrics.keys() & {"spread", "usual_spread", "cost_r", "range_rank"}
+    assert row.score == 0
+
+
 def test_a_market_without_any_bars():
     row = only(candidate(pl.DataFrame(schema=BAR_SCHEMA)))
     assert not row.eligible
@@ -305,6 +314,38 @@ def test_a_price_that_never_moves_has_no_stop(minutes):
     refused(row, "zmiennosc")
     assert "regime" not in row.metrics
     assert "cost_r" not in row.metrics
+
+
+@pytest.mark.parametrize("age", [timedelta(minutes=1), timedelta(days=5, hours=1)], ids=["now", "days ago"])
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        *((c, v) for c in ("bo", "bh", "bl", "bc") for v in (math.nan, math.inf, 0.0, -1.0, 1e308, 1e-308)),
+        *(("sp", v) for v in (math.nan, math.inf, -0.3, 1e308)),
+    ],
+)
+def test_a_bar_with_an_impossible_price_counts_as_a_minute_without_quotes(minutes, column, value, age):
+    """A damaged file can hold any number, and one of them would spoil every average of three weeks."""
+    bar = pl.col("t") == NOW - age
+    broken = minutes.with_columns(pl.when(bar).then(value).otherwise(column).alias(column))
+    assert_frame_equal(broken.filter(~bar), minutes.filter(~bar))
+    without = minutes.filter(~bar)
+    assert without.height == minutes.height - 1
+    quote = candidate(minutes).quote
+    assert only(candidate(broken, quote=quote)) == only(candidate(without, quote=quote))
+
+
+def test_bars_that_cannot_be_read_are_not_called_a_short_history(minutes):
+    row = only(candidate(minutes, minutes=None))
+    assert not row.eligible
+    assert row.reasons[0] == "nie da sie odczytac swiec"
+    assert "historii" not in "".join(row.reasons)
+    assert row.score == 0
+
+
+@pytest.mark.parametrize("mode", [0, 1, 2, 3])  # disabled, long only, short only, close only
+def test_a_market_on_which_the_broker_allows_no_new_positions(minutes, mode):
+    refused(only(candidate(minutes, spec=replace(gold(), trade_mode=mode))), "broker nie pozwala")
 
 
 def test_every_reason_is_listed_and_every_number_is_finite(minutes):

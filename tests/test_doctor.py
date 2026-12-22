@@ -2,6 +2,7 @@
 
 import ctypes
 import os
+import shutil
 import socket
 import sqlite3
 import struct
@@ -158,6 +159,20 @@ def test_one_fault_of_the_computer_fails_one_check(desk, question, answer, name,
     failed = desk.failures(**{question: answer})
     assert list(failed) == [name]
     assert said in failed[name]
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        ("python", (3, 12, 0)),
+        ("python", (3, 14, 9)),
+        ("free_bytes", 5.1e9),
+        ("clock_error", 1.9),
+        ("clock_error", -1.9),
+    ],
+)
+def test_a_computer_that_is_just_good_enough_passes(desk, question, answer):
+    assert desk.failures(**{question: answer}) == {}
 
 
 def test_the_session_does_not_matter_outside_windows(desk):
@@ -390,6 +405,13 @@ def test_any_account_but_a_demo_account_is_refused(desk, mode, for_demo):
     assert "***45" in failed["account"]
 
 
+@pytest.mark.parametrize("kind", ["HEDGING", "NETTING"])
+def test_the_owner_recognises_the_account_without_seeing_its_number(desk, kind):
+    desk.api.account["margin_mode"] = CONSTANTS[f"ACCOUNT_MARGIN_MODE_RETAIL_{kind}"]
+    detail = desk.checks()["account"].detail
+    assert detail == f"konto demo ***45 (Broker-Demo), saldo 10000.00 USD, {kind.lower()}"
+
+
 def test_an_account_that_programs_may_only_watch_is_found(desk):
     desk.api.account["trade_allowed"] = False  # logged in with the password of an investor
     assert list(desk.failures()) == ["account"]
@@ -417,12 +439,14 @@ def test_a_terminal_with_another_account_is_told_by_the_terminal(desk):
     assert "***45" in failed["terminal"]
 
 
-def test_another_account_is_found_also_when_nobody_told_the_broker_which_one_was_chosen(desk):
-    desk.api.account["login"] = 5_019_967
+@pytest.mark.parametrize(
+    ("other", "shown"),
+    [({"login": 5_019_967}, "***67 (Broker-Demo)"), ({"server": "Broker-Demo2"}, "***45 (Broker-Demo2)")],
+)
+def test_another_account_is_found_also_when_nobody_told_the_broker_which_one_was_chosen(desk, other, shown):
+    desk.api.account |= other
     failed = desk.failures(Mt5Broker(BrokerSettings(), desk.clock, desk.api))
-    assert list(failed) == ["login"]
-    assert "***67" in failed["login"]
-    assert "***45" in failed["login"]
+    assert failed == {"login": f"w terminalu jest rachunek {shown}, a wybrany to ***45 (Broker-Demo)"}
 
 
 # -- the market ---------------------------------------------------------------------------------
@@ -435,6 +459,23 @@ def test_an_unknown_clock_of_the_server_is_told_once_and_does_not_hide_the_rest(
     assert list(failed) == ["server_time", "symbols", "sizing", "history", "foreign_positions"]
     assert "strefy czasowej" in failed.pop("server_time")
     assert set(failed.values()) == {"nie sprawdzono: nieznany czas serwera brokera"}
+
+
+def test_a_broker_that_says_nothing_about_its_clock_has_not_passed(desk):
+    class Silent:
+        """Any other implementation of the interface, which does not ask for a zone."""
+
+        def __init__(self, broker: Broker) -> None:
+            self._broker = broker
+
+        def __getattr__(self, name: str) -> object:
+            if name == "zone":
+                raise AttributeError(name)
+            return getattr(self._broker, name)
+
+    failed = desk.failures(Silent(desk.broker()))
+    assert list(failed) == ["server_time"]
+    assert "strefy" in failed["server_time"]
 
 
 def test_gold_under_an_unknown_name_is_told(desk):
@@ -487,17 +528,36 @@ def test_before_the_demo_mode_the_simulated_balance_counts(desk):
     assert "25.00 USD" in desk.checks(for_demo=False)["symbols"].detail
 
 
-def test_amounts_that_differ_from_the_calculator_of_the_broker_are_found(desk):
+@pytest.mark.parametrize(
+    ("share", "said"),
+    [(0.1, "360.00 zamiast 3600.00"), (0.94, "XAUUSD"), (0.96, ""), (1.04, ""), (1.06, "XAUUSD")],
+)
+def test_amounts_may_differ_from_the_calculator_of_the_broker_by_five_percent(desk, share, said):
     class Credulous(Mt5Broker):
-        """Believes the table of the broker, in which the value of a tick is ten times too small."""
+        """Believes the table of the broker, in which the value of a tick is wrong."""
 
         def spec(self, symbol: str) -> SymbolSpec:
-            return replace(super().spec(symbol), tick_value_loss=0.1)
+            spec = super().spec(symbol)
+            return replace(spec, tick_value_loss=spec.tick_value_loss * share)
 
-    broker = Credulous(desk.ctx.settings.broker, desk.clock, desk.api)
-    failed = desk.failures(broker)
+    failed = desk.failures(Credulous(desk.ctx.settings.broker, desk.clock, desk.api))
+    assert list(failed) == (["sizing"] if said else [])
+    assert said in failed.get("sizing", "")
+
+
+def test_sales_are_calculated_too(desk):
+    class Lopsided(Mt5Broker):
+        def loss(self, symbol: str, side: Side, volume: float, entry: float, stop: float) -> float:
+            return super().loss(symbol, side, volume, entry, stop) * (2 if side is Side.SHORT else 1)
+
+    failed = desk.failures(Lopsided(desk.ctx.settings.broker, desk.clock, desk.api))
     assert list(failed) == ["sizing"]
-    assert "XAUUSD" in failed["sizing"]
+
+
+def test_amounts_are_not_called_right_when_there_was_nothing_to_compare(desk):
+    for symbol in desk.api.symbols.values():
+        symbol["trade_mode"] = CONSTANTS["SYMBOL_TRADE_MODE_DISABLED"]
+    assert set(desk.failures()) == {"symbols", "sizing", "history"}
 
 
 def test_every_market_that_would_be_traded_is_calculated(desk):
@@ -506,13 +566,19 @@ def test_every_market_that_would_be_traded_is_calculated(desk):
     assert "EURUSD" in detail
 
 
-def test_a_short_history_tells_how_to_lengthen_it(desk):
-    desk.api.first_bar = NOW - timedelta(days=71)
+@pytest.mark.parametrize(("days", "found"), [(71, 71), (199, 197)])  # the longer one begins at a weekend
+def test_a_short_history_tells_how_to_lengthen_it(desk, days, found):
+    desk.api.first_bar = NOW - timedelta(days=days)
     failed = desk.failures()
     assert list(failed) == ["history"]
-    assert "71 dni" in failed["history"]
+    assert f"{found} dni" in failed["history"]
     assert "Max. bars in chart" in failed["history"]
     assert desk.clock.time - NOW < timedelta(seconds=30)  # it does not wait for every missing month
+
+
+def test_two_hundred_days_of_history_are_enough(desk):
+    desk.api.first_bar = NOW - timedelta(days=200)
+    assert desk.failures() == {}
 
 
 def keep_minutes(desk: Desk, days: int) -> None:
@@ -544,15 +610,17 @@ def test_no_typical_stop_is_made_up_from_a_few_days(desk):
 
 def test_a_history_with_holes_is_found(desk):
     whole = random_market(days=230, start=NOW - timedelta(days=230))
-    desk.api.history("XAUUSD", whole)
-    assert desk.failures() == {}
-    hole = pl.col("t").is_between(
-        datetime(2026, 8, 12, 15, tzinfo=UTC), datetime(2026, 8, 27, 15, tzinfo=UTC)
-    )
-    desk.api.history("XAUUSD", whole.filter(~hole))
-    failed = desk.failures()
+
+    def without(until: datetime) -> dict[str, str]:
+        """Nothing from the middle of Wednesday, 12 August, until this moment."""
+        hole = pl.col("t").is_between(datetime(2026, 8, 12, 15, tzinfo=UTC), until)
+        desk.api.history("XAUUSD", whole.filter(~hole))
+        return desk.failures()
+
+    assert without(datetime(2026, 8, 18, 15, tzinfo=UTC)) == {}  # three sessions, like local holidays
+    failed = without(datetime(2026, 8, 19, 15, tzinfo=UTC))
     assert list(failed) == ["history"]
-    assert "brakuje 10 sesji, pierwsza to 2026-08-13" in failed["history"]
+    assert "brakuje 4 sesji, pierwsza to 2026-08-13" in failed["history"]
 
 
 # -- positions ----------------------------------------------------------------------------------
@@ -628,8 +696,14 @@ def test_free_space_is_measured_also_where_nothing_exists_yet(tmp_path):
 
 
 def test_a_disk_that_is_not_there_is_named(monkeypatch):
-    monkeypatch.setattr(Path, "exists", lambda path: False)  # like E: in Windows without the disk
-    with pytest.raises(OSError, match=r"nowhere"):
+    """Like E: in Windows without the disk, where the system's own error does not say what is missing."""
+
+    def usage(path: Path) -> None:
+        raise FileNotFoundError("[WinError 3] The system cannot find the path specified")
+
+    monkeypatch.setattr(Path, "exists", lambda path: False)
+    monkeypatch.setattr(shutil, "disk_usage", usage)
+    with pytest.raises(OSError, match="nowhere"):
         Probe().free_bytes(Path("/nowhere/data"))
 
 
@@ -638,6 +712,23 @@ def test_a_port_is_open_while_somebody_listens():
         port = server.getsockname()[1]
         assert Probe().port_open(port) is True
     assert Probe().port_open(port) is False
+
+
+def test_windows_gets_the_two_seconds_it_can_need_to_call_a_port_closed(monkeypatch):
+    def connect(address: tuple[str, int], timeout: float) -> socket.socket:
+        raise ConnectionRefusedError if timeout > 3 else TimeoutError("timed out")
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    assert Probe().port_open(22346) is False
+
+
+@pytest.mark.parametrize("trouble", [TimeoutError("timed out"), OSError(24, "Too many open files")])
+def test_a_port_that_gives_no_clear_answer_is_not_called_closed(desk, monkeypatch, trouble):
+    def connect(*_: object, **__: object) -> socket.socket:
+        raise trouble
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    assert "nie udalo sie sprawdzic" in desk.failures(port_open=Probe().port_open)["mcp_ports"]
 
 
 def test_versions_are_those_of_the_running_program():
@@ -686,7 +777,9 @@ def time_server(ahead: float, change: Callable[[bytes], bytes] = bytes) -> Itera
         line.settimeout(5)
 
         def answer() -> None:
-            question, caller = line.recvfrom(48)
+            question, caller = line.recvfrom(1024)
+            if len(question) != 48 or question[0] != 0x23:  # version 4, from a client
+                return
             seconds, fraction = divmod(NOW.timestamp() + ahead + 2_208_988_800, 1)
             stamp = struct.pack("!II", int(seconds), int(fraction * 2**32))
             line.sendto(change(b"\x24\x02" + bytes(22) + question[40:48] + stamp + stamp), caller)
@@ -704,13 +797,27 @@ def test_the_clock_of_the_computer_is_compared_with_a_time_server(monkeypatch, a
         assert Probe().clock_error(ManualClock(NOW)) == pytest.approx(-ahead, abs=1e-3)
 
 
+def test_a_slow_line_is_not_an_error_of_the_clock(monkeypatch):
+    clock = ManualClock(NOW)
+
+    def slowly(answer: bytes) -> bytes:
+        clock.advance(seconds=2)  # one to the server and one back
+        return answer
+
+    with time_server(1.0, slowly) as address:
+        monkeypatch.setattr(doctor, "_TIME_SERVERS", (address,))
+        assert Probe().clock_error(clock) == pytest.approx(0.0, abs=1e-3)
+
+
 @pytest.mark.parametrize(
     "change",
     [
         lambda answer: answer[:20],
         lambda answer: answer[:44],
         lambda answer: answer[:24] + bytes(8) + answer[32:],  # the answer to another question
+        lambda answer: b"\xe4" + answer[1:],  # a server that has lost the time itself and says so
         lambda answer: answer[:1] + b"\x00" + answer[2:],  # "go away"
+        lambda answer: answer[:1] + b"\x10" + answer[2:],  # one that is itself not synchronised
         lambda answer: answer[:40] + bytes(8),  # a server that does not know the time
     ],
 )

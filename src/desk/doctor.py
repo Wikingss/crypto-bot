@@ -90,7 +90,10 @@ class Probe:
 
     def free_bytes(self, path: Path) -> float:
         """Free space on the disk of a path that need not exist yet."""
-        return shutil.disk_usage(next((p for p in (path, *path.parents) if p.exists()), path)).free
+        there = next((p for p in (path, *path.parents) if p.exists()), None)
+        if there is None:  # Windows itself would not say what is missing
+            raise OSError(f"nie ma dysku, na ktorym ma byc {path}")
+        return shutil.disk_usage(there).free
 
     def clock_error(self, clock: Clock) -> float:
         """Seconds by which our clock runs ahead of the first time server that answers."""
@@ -106,11 +109,12 @@ class Probe:
         )
 
     def port_open(self, port: int) -> bool:
-        """Does a program on this computer listen there?"""
+        """Does a program on this computer listen there? Without a clear answer an `OSError`."""
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=1):
+            # Windows can knock at a closed port for two seconds before it reports the refusal
+            with socket.create_connection(("127.0.0.1", port), timeout=6):
                 return True
-        except OSError:
+        except ConnectionRefusedError:
             return False
 
     def interactive(self) -> bool | None:
@@ -319,9 +323,9 @@ class _Exam:
 
     def server_time(self) -> str:
         zone = getattr(self._market, "zone", None)
-        if self._clockless:
-            raise _Problem(self._clockless)
-        return f"zegar serwera brokera rozpoznany{f': {zone.name}' if zone else ''}"
+        if zone is None:
+            raise _Problem(self._clockless or "nie wiadomo, wedlug jakiej strefy chodzi zegar serwera")
+        return f"zegar serwera brokera rozpoznany: {zone.name}"
 
     @cached_property
     def _choices(self) -> dict[str, Choice]:
@@ -383,8 +387,10 @@ class _Exam:
         )
 
     def sizing(self) -> str:
-        wrong = []
-        for symbol in (choice.symbol for choice in self._choices.values()):
+        symbols, wrong = [choice.symbol for choice in self._choices.values()], []
+        if not symbols:
+            raise _Problem("nie sprawdzono: broker nie ma zadnego rynku, ktory zna system")
+        for symbol in symbols:
             spec, price = self._market.spec(symbol), self._market.quote(symbol).mid
             distance = max(1, round(price * 0.01 / spec.tick_size)) * spec.tick_size
             ours = spec.loss_per_lot(distance)
@@ -395,8 +401,7 @@ class _Exam:
                     break
         if wrong:
             raise _Problem(f"strata na lot inna niz w kalkulatorze brokera: {'; '.join(wrong)}")
-        names = ", ".join(choice.symbol for choice in self._choices.values())
-        return f"kwoty zgodne z kalkulatorem brokera: {names}"
+        return f"kwoty zgodne z kalkulatorem brokera: {', '.join(symbols)}"
 
     def history(self) -> str:
         bars, reason = self._gold_bars
@@ -478,7 +483,9 @@ def _ahead_of(address: tuple[str, int], clock: Clock) -> float:
         line.send(b"\x23" + bytes(39) + mark)
         answer = line.recv(1024)
         received = clock.now().timestamp()
-    if len(answer) < 48 or answer[24:32] != mark or not 0 < answer[1] < 16 or not any(answer[40:48]):
+    ours = len(answer) >= 48 and answer[24:32] == mark
+    # a server that does not know the time says so with an alarm, with a rank out of range or with zeros
+    if not ours or answer[0] >> 6 == 3 or not 0 < answer[1] < 16 or not any(answer[40:48]):
         raise OSError("nieprzydatna odpowiedz")
     arrived, left = (
         seconds + fraction / 2**32 - _SECONDS_1900_TO_1970

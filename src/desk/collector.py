@@ -48,7 +48,7 @@ REREAD = timedelta(hours=2)
 #: How far back the bars after an interruption are looked for every minute. A longer one, and gaps that
 #: the terminal fills late, are found by the thorough look.
 SILENCE = timedelta(days=4)
-#: Contract terms and the last 30 days are compared with the broker this often, and after every start.
+#: Symbols are chosen this often, and contract terms and the last 30 days are compared with the broker.
 THOROUGH = timedelta(hours=6)
 SCAN_EVERY = timedelta(hours=1)
 CALENDAR_EVERY, CALENDAR_AGAIN = timedelta(hours=6), timedelta(hours=1)
@@ -85,8 +85,6 @@ _WORDS = ("path", "description")
 class _Past:
     """How much of a market is stored."""
 
-    checked: datetime
-    """When its files were looked at."""
     since: datetime
     """Beginning of the next question for new bars."""
     oldest: datetime
@@ -106,20 +104,21 @@ class Collector:
         http: httpx.Client,
         budget: Callable[[], float],
         *,
-        connect: Callable[[], Mapping[str, str]] | None = None,
+        choose: Callable[[], Mapping[str, str]] | None = None,
     ) -> None:
-        """`symbols` holds the broker's name for each name of the lab.
+        """`symbols` holds the broker's name for each name of the lab; without any the terminal is not
+        connected yet.
 
-        `connect` makes a new connection and returns the symbols. It is called after the terminal was lost,
-        and at the start when no symbols are given.
+        `choose` finds the symbols. It is asked again and again, because brokers rename them and add others.
         """
         self._market, self._store, self._db, self._clock = market, store, db, clock
         self._symbols, self._http, self._budget = symbols, http, budget
-        self._connect = connect or partial(_reconnect, market, symbols)
-        self._beat = partial(_beat, db, clock)
+        self._choose = choose or (lambda: symbols)
         self._minute: datetime | None = None
+        self._begun: datetime | None = None
+        """When the symbols were chosen; the pasts and the terms have been looked at since then."""
         self._pasts: dict[str, _Past] = {}
-        self._terms_read: dict[str, datetime] = {}
+        self._terms_read: set[str] = set()
         self._failures: dict[str, str] = {}
         self._refreshed: datetime | None = None
         self._warnings: list[str] = []
@@ -132,7 +131,9 @@ class Collector:
             self._minute = minute
             self._failures = self._ask_broker(minute)
             self._journal_failures()
-            if self._symbols and is_market_open(now):
+            # a scan stands for an hour: none without the broker, none on the odd spreads after a break
+            settled = is_market_open(now) and is_market_open(now - scanner.RECENT)
+            if settled and TERMINAL not in self._failures:
                 self._scan()
         problems = [*self._failures.values(), *self._warnings]
         self._beat("degraded" if problems else "ok", "; ".join(problems))
@@ -145,9 +146,9 @@ class Collector:
         try:
             if not self._symbols:
                 self._beat("busy", "laczenie z terminalem")
-                self._symbols = self._connect()
-                self._pasts.clear()
-                self._terms_read.clear()
+                self._market.connect()
+            if self._begun is None or passed(self._begun, end, THOROUGH):
+                self._begin(end)
             for market, symbol in self._symbols.items():
                 for part in (self._read_bars, self._read_terms):
                     try:
@@ -158,10 +159,26 @@ class Collector:
                         failures[market] = text if market in text else f"{market}: {text}"
             linked = self._market.terminal().connected
         except BrokerError as exc:
-            self._symbols = {}
+            self._symbols, self._begun = {}, None
             return {TERMINAL: f"brak danych od brokera: {exc}"}
         # without the broker's server the terminal goes on showing the bars that it has
         return failures if linked else {TERMINAL: "terminal nie ma polaczenia z serwerem brokera"}
+
+    def _begin(self, now: datetime) -> None:
+        """Choose the symbols and look at everything anew, as a new process would.
+
+        The connection stays: a terminal that shows a window may refuse a new one. So do markets that are
+        missing from the new choice. They may be back in a minute, and if not, their failure has to be seen.
+        """
+        self._beat("busy", "wybor instrumentow")
+        try:
+            self._symbols = {**self._symbols, **self._choose()}
+        except BrokerError:
+            if not self._symbols:
+                raise
+        self._begun = now
+        self._pasts.clear()
+        self._terms_read.clear()
 
     def _journal_failures(self) -> None:
         """Note every failure once: when it begins, when its reason changes and when it is over."""
@@ -181,6 +198,10 @@ class Collector:
         now = self._clock.now()
         self._db.log("collector", "error", {"message": text}, now=now, ref=ref, severity=severity)
 
+    def _beat(self, status: str, detail: str) -> None:
+        now = self._clock.now()
+        board.beat(self._db, "collector", now, status=status, detail=detail[:300], pid=os.getpid())
+
     # -- bars --------------------------------------------------------------------------------
 
     def _read_bars(self, market: str, symbol: str, end: datetime) -> None:
@@ -191,12 +212,12 @@ class Collector:
             self._update(market, symbol, end)
 
     def _update(self, market: str, symbol: str, end: datetime) -> None:
-        past = self._pasts.get(market)
-        thorough = past is None or passed(past.checked, end, THOROUGH)
-        if past is None or thorough:
-            past = self._pasts[market] = self._look_at_files(market, end)
+        thorough = market not in self._pasts
+        if thorough:
+            self._pasts[market] = self._look_at_files(market, end)
+        past = self._pasts[market]
         start = min(past.since, end - REREAD)
-        while start < end:  # month by month, so that a lost file comes back as a whole or not at all
+        while start < end:  # month by month: a kill must leave no hole before the newest stored bar
             stop = min(_month(_month(start) + timedelta(days=32)), end)
             if (bars := self._fetch(market, symbol, start, stop)).height:
                 past.since = bars["t"][-1]
@@ -208,7 +229,7 @@ class Collector:
             past.oldest = bars["t"][0] if bars.height else horizon
 
     def _look_at_files(self, market: str, end: datetime) -> _Past:
-        """Find out where to go on. Files that a power cut has damaged are put aside, not deleted."""
+        """Find out where to go on. Damaged files are put aside, not deleted."""
         folder, since = self._store.root / FEED / market, end - FIRST
         known: list[datetime] = []
         for month in self._store.months(FEED, market):
@@ -223,9 +244,10 @@ class Collector:
             since = min(since, known[-1])
         for file in folder.glob("*.damaged"):  # also those that an earlier process did not get back
             if not file.with_suffix(".parquet").exists():
-                since = min(since, datetime.strptime(file.stem, "%Y-%m").replace(tzinfo=UTC))
+                with suppress(ValueError):  # a person may have left copies with other names
+                    since = min(since, _named(file))
         since = max(since, end - scanner.HISTORY)
-        return _Past(end, since, min([since, *known]))
+        return _Past(since, min([since, *known]))
 
     def _fetch(self, market: str, symbol: str, start: datetime, stop: datetime) -> pl.DataFrame:
         """What the broker has. The store gets those bars that it has not, or has with other prices."""
@@ -248,10 +270,9 @@ class Collector:
     # -- contract terms ----------------------------------------------------------------------
 
     def _read_terms(self, market: str, symbol: str, end: datetime) -> None:
-        last = self._terms_read.get(market)
-        if last is None or passed(last, end, THOROUGH):
+        if market not in self._terms_read:
             self._keep_terms(market, symbol, asdict(self._market.spec(symbol)))
-            self._terms_read[market] = end
+            self._terms_read.add(market)
 
     def _keep_terms(self, market: str, symbol: str, terms: dict[str, Any]) -> None:
         """One row per distinct terms; the one with the latest time holds those in force."""
@@ -292,16 +313,15 @@ class Collector:
             scanner.store(self._db, scanner.scan(inputs, now), now)
 
     def _candidate(self, market: str, symbol: str, now: datetime, budget: float) -> scanner.Candidate:
-        spec = quote = None
+        spec = quote = minutes = None
         with suppress(*_FAILURES):
             spec = self._market.spec(symbol)
         with suppress(*_FAILURES):
             quote = self._market.quote(symbol)
         try:
             minutes = self._store.load(FEED, market, now - scanner.HISTORY, now)
-        except _UNREADABLE:
-            minutes = pl.DataFrame(schema=BAR_SCHEMA)
-            self._pasts.pop(market, None)  # the next look puts the damaged file aside
+        except _FAILURES:
+            self._pasts.pop(market, None)  # the next look puts a damaged file aside
         return scanner.Candidate(market, symbol, spec, quote, minutes, budget)
 
     def _refresh_calendar(self) -> None:
@@ -312,27 +332,32 @@ class Collector:
             self._refreshed = now
 
 
-def _beat(db: Database, clock: Clock, status: str, detail: str) -> None:
-    board.beat(db, "collector", clock.now(), status=status, detail=detail[:300], pid=os.getpid())
-
-
-def _reconnect(market: Market, symbols: Mapping[str, str]) -> Mapping[str, str]:
-    market.connect()
-    return symbols
-
-
 def _times(file: Path) -> pl.Series | None:
     """The minutes in a month file; None when it is damaged.
 
-    It is read as a whole, because nothing else shows that a part of it is damaged. The store sorts what it
-    writes, so minutes in another order are damage as well. Polars gets the bytes and not the path: it would
-    keep a file mapped that it cannot read, and Windows might not rename that one.
+    It is read as a whole, because nothing else shows that a part of it is damaged. What can be read counts
+    as damaged too, unless this collector can have written it: every fifth file with a block of zeros can be
+    read, with wrong times or prices, and one with other columns makes the others of its market unreadable.
+    A file that is only locked counts as well, but Windows will not rename it, so it stays. Polars gets the
+    bytes and not the path: it would keep a file mapped that it cannot read, and that one might not be
+    renamed either.
     """
     try:
-        times = pl.read_parquet(file.read_bytes())["t"]
-    except _UNREADABLE:
+        first = _named(file)
+        bars = pl.read_parquet(file.read_bytes())
+    except (OSError, ValueError, *_UNREADABLE):
         return None
-    return times if times.is_sorted() else None
+    if bars.schema != BAR_SCHEMA or bars.is_empty():
+        return None
+    own = pl.col("t").is_between(first, _month(first + timedelta(days=32)), closed="left")
+    whole = pl.col("t").to_physical() % 60_000_000 == 0
+    sound = bars.filter(own, whole, scanner.SOUND)
+    return bars["t"] if sound.height == bars.height and bars["t"].is_sorted() else None
+
+
+def _named(file: Path) -> datetime:
+    """Beginning of the month after which the file is named."""
+    return datetime.strptime(file.stem, "%Y-%m").replace(tzinfo=UTC)
 
 
 def _month(moment: datetime) -> datetime:
@@ -366,21 +391,19 @@ def run(ctx: Context, market: Market | None = None, http: httpx.Client | None = 
     settings = ctx.settings
     market = market or Mt5Broker(settings.broker, ctx.clock, gold=settings.symbols.get("XAUUSD", ""))
     with closing(market), closing(http or httpx.Client()) as web, suppress(KeyboardInterrupt):
-        connect, budget = partial(_connect, ctx, market), partial(_budget, ctx)
-        collector = Collector(market, ctx.store, ctx.db, ctx.clock, {}, web, budget, connect=connect)
+        choose, budget = partial(_choose, ctx, market), partial(_budget, ctx)
+        collector = Collector(market, ctx.store, ctx.db, ctx.clock, {}, web, budget, choose=choose)
         while True:
             collector.step()
             ctx.clock.sleep(PAUSE)
 
 
-def _connect(ctx: Context, market: Market) -> dict[str, str]:
-    """Connect and choose the symbols.
+def _choose(ctx: Context, market: Market) -> dict[str, str]:
+    """The broker's symbol for every market that it offers.
 
     Between equal contracts the spread of the moment decides, so the trader may have chosen another one a
     minute ago. Then its choice counts, unless the owner has given a name by hand.
     """
-    market.connect()
-    _beat(ctx.db, ctx.clock, "busy", "wybor instrumentow")
     by_hand, view = ctx.settings.symbols, _posted(ctx.db, board.SymbolsView)
     traded = {row.market: row.symbol for row in view.rows} if view else {}
     symbols = {}
