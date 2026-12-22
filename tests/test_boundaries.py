@@ -38,6 +38,8 @@ BY_NAME = {
     "importlib.util",
     "runpy",
 }
+#: The switches by which something may trade that did not before.
+OPENING = {"release", "set_experiments", "set_mode"}
 #: The beginning of a statement that changes a table.
 CHANGE = re.compile(r"\b(?:INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+(\w+)", re.IGNORECASE)
 #: The refusal of every account that is not certainly a demo account.
@@ -101,6 +103,12 @@ def by_name(tree: ast.AST) -> set[str]:
     """Where the code gets hold of other code without an import that names it."""
     names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     return (names | set(imported(tree))) & BY_NAME | references(tree, *BY_NAME)
+
+
+def opened(tree: ast.AST) -> set[str]:
+    """The switches with which the code lets something trade. The way back to the simulation is free."""
+    trading = re.search(r"\bset_mode\b(?!\([^,]*, Mode\.DRY_RUN,)", ast.unparse(tree))
+    return taken(tree, "desk.switches") & (OPENING if trading else OPENING - {"set_mode"})
 
 
 def settings(tree: ast.AST) -> set[str]:
@@ -181,8 +189,12 @@ def test_language_models_and_the_panel_change_no_table_of_trading(process):
 
 
 def test_only_the_command_line_opens_what_a_switch_has_closed():
-    opening = {"release", "set_experiments", "set_mode"}
-    assert [m for m, t in TREES.items() if taken(t, "desk.switches") & opening] == ["desk.cli"]
+    assert [module for module, tree in TREES.items() if opened(tree)] == ["desk.cli"]
+
+
+def test_the_panel_moves_no_switch_but_the_one_that_stops():
+    hands = within_reach("desk.api.app")
+    assert {name for module in hands for name in taken(TREES[module], "desk.switches")} & OPENING == set()
 
 
 @pytest.mark.parametrize(("process", "may"), [("desk.ai.runner", set()), ("desk.api.app", {"'kill', 'on'"})])
@@ -270,6 +282,26 @@ def test_a_module_that_is_loaded_by_name_is_found(code):
 )
 def test_a_switch_is_found_under_every_name(code):
     assert taken(parsed(code), "desk.switches") == {"release"}
+
+
+SIMULATE = "switches.set_mode(db, Mode.DRY_RUN, actor='trader')"
+TRADE = "switches.set_mode(db, Mode.DEMO, actor='trader')"
+
+
+@pytest.mark.parametrize(
+    ("code", "found"),
+    [
+        (SIMULATE, set()),
+        (TRADE, {"set_mode"}),
+        (f"{SIMULATE}\n{TRADE}", {"set_mode"}),
+        ("switches.set_mode(db, Mode.DRY_RUN if careful else Mode.DEMO, actor='trader')", {"set_mode"}),
+        ("call = switches.set_mode\ncall(db, Mode.DEMO)", {"set_mode"}),
+        ("switches.release(db)\nswitches.set_experiments(db, True)", {"release", "set_experiments"}),
+        ("switches.mode(db)\nswitches.kill(db)", set()),
+    ],
+)
+def test_a_switch_that_lets_something_trade_is_found(code, found):
+    assert opened(parsed(f"from desk import switches\n{code}")) == found
 
 
 @pytest.mark.parametrize(
