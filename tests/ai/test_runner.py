@@ -165,6 +165,7 @@ def test_every_run_leaves_one_entry_with_its_cost(office):
         "reason": "",
         "due": "2027-01-05T12:00:00.000+00:00",
         "again": None,
+        "exception": None,
         "report": 1,
         "call": 1,
         "model": OPUS,
@@ -399,8 +400,9 @@ def test_a_mistake_in_the_program_is_written_down_with_its_place_and_nobody_stop
     beat = desk.step(times=3)
     (run,) = desk.runs("researcher")
     assert (run["ok"], run["reason"]) == (False, "error")
-    assert run["message"].startswith("researcher: nieoczekiwany blad TypeError w sources.py:")
-    assert run["message"].endswith("('' not supported, key *** lacze)")  # only signs that a console shows
+    # what an error quotes may come from a model or from the internet, and the message goes to the phone
+    assert re.fullmatch(r"researcher: nieoczekiwany blad TypeError w sources\.py:\d+", run["message"])
+    assert run["exception"] == "'' not supported, key *** lacze"  # only signs that a console shows
     assert beat.detail == run["message"]
     assert len(desk.runs("auditor")) == 1
 

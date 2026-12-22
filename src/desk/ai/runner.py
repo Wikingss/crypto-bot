@@ -129,7 +129,7 @@ class Runner:
     def _perform(self, role: Role, due: datetime, model: Model, now: datetime) -> None:
         self._doing = role.name
         self._busy()
-        report, reason, text = None, "", ""
+        report, reason, text, quoted = None, "", "", ""
         try:
             done = role.run(self._reach, model, now)
             if isinstance(done, int):
@@ -139,16 +139,25 @@ class Runner:
         except AiUnavailable as exc:
             reason, text = exc.reason, str(exc)
         except Exception as exc:  # noqa: BLE001 - a mistake in one role must not stop the others
-            said = f" ({exc})" if str(exc) else ""
-            reason, text = "error", f"nieoczekiwany blad {type(exc).__name__} w {_place(exc)}{said}"
-        self._write_down(role, due, reason, text, report)
+            reason, text = "error", f"nieoczekiwany blad {type(exc).__name__} w {_place(exc)}"
+            quoted = str(exc)
+        self._write_down(role, due, reason, text, report, quoted)
 
     def _write_down(
-        self, role: Role, due: datetime | None, reason: str, text: str, report: int | None = None
+        self,
+        role: Role,
+        due: datetime | None,
+        reason: str,
+        text: str,
+        report: int | None = None,
+        quoted: str = "",
     ) -> None:
+        """`quoted` may have words of a model or of the internet, so it stays out of the message, which
+        goes to the phone."""
         now, calls = self._ctx.clock.now(), self._unwritten(role)
         cost = sum(call["usd"] for call in calls)
-        text = plain(clean(discreet(text, self._hide), 500)) + (f", koszt {cost:.3f} USD" if cost else "")
+        text, quoted = (plain(clean(discreet(words, self._hide), 500)) for words in (text, quoted))
+        text += f", koszt {cost:.3f} USD" if cost else ""
         again, waited = None, self._waited(role, due)
         if reason in PASSING and waited < _TRIES and role.due(now + _WAIT) == due:
             again = now + _WAIT
@@ -165,6 +174,7 @@ class Runner:
                 "reason": reason,
                 "due": due and iso(due),
                 "again": again and iso(again),
+                "exception": quoted or None,
                 "report": report,
                 "call": calls[-1]["id"] if calls else None,
                 "model": calls[-1]["model"] if calls else None,
