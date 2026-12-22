@@ -149,7 +149,7 @@ def publish_stops(ctx: Context) -> None:
     Its trades were stored when it was opened. Nothing is run or chosen again, so this is no opening.
     """
     study, folder = report.load(_published(ctx)), _folder(ctx) / "holdout"
-    if study is None or not study.openings or not folder.exists():
+    if study is None or not folder.exists():
         raise LabError("nie ma zapisanych transakcji z danych odlozonych na koniec: desk lab holdout")
     sealed = Study.load(folder)
     count = dict(sealed.trades.group_by("trial").len().iter_rows())
