@@ -6,7 +6,7 @@ early have none, so nothing is said about them.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from statistics import median
@@ -52,6 +52,27 @@ def shares(store: BarStore, day: date, markets: Iterable[str] = MARKETS) -> dict
             *before, now = (bars.height for bars in known)
             found[market] = now / median(before)
     return found
+
+
+def holes(shares: Mapping[str, float]) -> str:
+    """The markets that lack more minutes than a quiet day does, or nothing."""
+    short = [f"{market} {share:.0%}" for market, share in shares.items() if share < SHORT]
+    return f"{', '.join(short)} zwyklej liczby minut" if short else ""
+
+
+def describe(store: BarStore, day: date) -> str:
+    """One line about the stored quotes of a session that is over. Empty when nobody knows what is usual."""
+    line = "Notowania z tej sesji"
+    try:
+        found = shares(store, day)
+    except (OSError, pl.exceptions.PolarsError, pl.exceptions.PanicException):
+        return f"{line}: nie moge ich odczytac"
+    if not found:
+        return ""
+    if text := holes(found):
+        return f"{line} NIEPELNE: {text}"
+    least = min(found, key=lambda market: found[market])
+    return f"{line}: komplet (najmniej ma {least}, {found[least]:.0%} zwyklej liczby minut)"
 
 
 def spikes(store: BarStore, day: date, markets: Iterable[str] = MARKETS) -> list[Spike]:

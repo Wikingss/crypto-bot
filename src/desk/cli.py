@@ -384,6 +384,7 @@ def _status(args: argparse.Namespace) -> None:
 
 def _report(args: argparse.Namespace) -> None:
     from desk.clock import is_session, trading_day
+    from desk.quality import describe
     from desk.reports import daily
     from desk.supervisor import last_session
 
@@ -397,6 +398,8 @@ def _report(args: argparse.Namespace) -> None:
         _say(ctx, daily(ctx.db, switches.mode(ctx.db), day, now=present))
         if day == today and is_session(day):
             print("Ten dzien jeszcze trwa, wynik moze sie zmienic.")
+        elif quotes := describe(ctx.store, day):
+            print(quotes)
 
 
 # -- strategies and proposals ----------------------------------------------------------------------

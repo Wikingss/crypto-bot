@@ -21,20 +21,23 @@ from types import ModuleType
 from typing import Any
 
 import httpx
+import polars as pl
 import psutil
 import pytest
 
 from desk import board, cli, context, doctor, registry, supervisor, switches, tryout
 from desk.clock import Clock
 from desk.config import BrokerSettings, load
-from desk.data.barstore import BROKER
+from desk.data.barstore import BROKER, BarStore
 from desk.domain import Check, Mode
 from desk.lab.universe import trials
+from desk.performance import opening
 from desk.recordings import Recording
 from desk.store.db import Database, iso
 from desk.supervisor import exclusive
 from tests.broker.fake_mt5 import FakeMt5, ManualClock
 from tests.factories import decision, equity, intent, work
+from tests.quant.market import random_market
 from tests.supervisor_doubles import ALERTS, FakeClock, until
 
 NOW = datetime(2027, 1, 5, 15, 0, tzinfo=UTC)  # Tuesday, 10:00 in New York
@@ -752,6 +755,41 @@ def test_a_day_that_is_not_over_is_not_reported_as_a_result(desk, db):
     answer = desk("report", "--day", "2027-01-06")
     assert answer.code == 1
     assert "Wynik" not in answer.text
+
+
+def recorded(home: Path, market: str, *, lacking: int = 0) -> Path:
+    """The broker's bars of seven weeks; Monday, 4 January, lacks so many hours. Returns the last file."""
+    bars = random_market(50, start=opening(date(2026, 11, 16)), every="5m")
+    noon = datetime(2027, 1, 4, 12, tzinfo=UTC)
+    hole = pl.col("t").is_between(noon, noon + timedelta(hours=lacking), closed="left")
+    BarStore(home / "data" / "bars").write(BROKER, market, bars.filter(~hole))
+    return max((home / "data" / "bars").rglob("*.parquet"))
+
+
+def test_the_report_tells_whether_the_quotes_of_the_session_are_complete(desk, home):
+    assert "Notowania" not in desk("report").out  # there are none, so nobody knows what is usual
+    recorded(home, "XAUUSD")
+    recorded(home, "GRXEUR", lacking=1)
+    line = "Notowania z tej sesji: komplet (najmniej ma GRXEUR, 96% zwyklej liczby minut)"
+    assert line in desk("report").out.splitlines()
+    assert "Notowania" not in desk("report", "--day", "2027-01-05").out  # it is not over
+    assert "Notowania" not in desk("report", "--day", "2027-01-03").out  # a Sunday
+
+
+def test_the_report_names_the_markets_whose_quotes_have_a_hole(desk, home):
+    recorded(home, "XAUUSD")
+    recorded(home, "GRXEUR", lacking=6)
+    recorded(home, "SPXUSD", lacking=10)
+    line = "Notowania z tej sesji NIEPELNE: SPXUSD 57%, GRXEUR 74% zwyklej liczby minut"
+    assert line in desk("report").out.splitlines()
+
+
+def test_quotes_that_cannot_be_read_do_not_cost_the_report(desk, home):
+    recorded(home, "XAUUSD").write_bytes(b"to nie sa notowania")
+    answer = desk("report")
+    assert answer.code == 0
+    assert "poniedzialek 04.01.2027" in answer.out
+    assert "Notowania z tej sesji: nie moge ich odczytac" in answer.out
 
 
 # -- experiments, strategies, proposals ------------------------------------------------------------

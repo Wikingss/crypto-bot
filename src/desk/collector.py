@@ -396,8 +396,8 @@ def _month(moment: datetime) -> datetime:
 def _faults(shares: Mapping[str, float], spikes: Sequence[quality.Spike]) -> str:
     """What is wrong with the quotes of a session; empty when nothing is."""
     parts = []
-    if short := [f"{market} {share:.0%}" for market, share in shares.items() if share < quality.SHORT]:
-        parts.append(f"niepelne: {', '.join(short)} zwyklej liczby minut")
+    if holes := quality.holes(shares):
+        parts.append(f"niepelne: {holes}")
     if spikes:
         largest = sorted(spikes, key=lambda s: -abs(s.size))[:NAMED]
         named = [f"{s.market} {s.time.astimezone(WARSAW):%d.%m %H:%M} {s.size:+.1%}" for s in largest]
