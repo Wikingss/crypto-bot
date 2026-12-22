@@ -26,6 +26,7 @@ from desk.broker.base import Broker
 from desk.broker.mt5 import Mt5Broker
 from desk.config import BrokerSettings
 from desk.context import Context, open_context
+from desk.data.histdata import SpreadProfile, with_modelled_ask
 from desk.doctor import Probe, examine
 from desk.domain import Check, OrderRequest, Side, SymbolSpec
 from desk.lab import report, stops
@@ -41,12 +42,13 @@ from tests.wishes import Wish, trial
 NOW = datetime(2026, 11, 10, 15, 0, tzinfo=UTC)
 NAMES = [
     "python", "config", "disk", "database", "strategies", "calendar", "clock", "terminal", "build", "account",
-    "login", "server_time", "symbols", "sizing", "history", "foreign_positions", "try_order", "mcp_ports",
-    "session", "ai", "alerts",
+    "login", "server_time", "symbols", "spreads", "sizing", "history", "foreign_positions", "try_order",
+    "mcp_ports", "session", "ai", "alerts",
 ]  # fmt: skip
 #: Checks that ask the broker and come after the connection itself.
 ASK_THE_BROKER = {
-    "build", "account", "login", "server_time", "symbols", "sizing", "history", "foreign_positions",
+    "build", "account", "login", "server_time", "symbols", "spreads", "sizing", "history",
+    "foreign_positions",
 }  # fmt: skip
 LOGIN, SERVER = 5_012_345, "Broker-Demo"
 SECRETS = ("sk-ant-secret", "https://ntfy.sh/secret", "https://hc-ping.com/secret")
@@ -284,8 +286,13 @@ def publish(
     return path
 
 
-def measured(desk: Desk, *, code: str | None = None, **found: list[float]) -> None:
-    """The lab's stops beside its report: ten signals a month in each of these markets, with these stops."""
+def measured(
+    desk: Desk, *, code: str | None = None, paid: dict[str, list[float]] | None = None, **found: list[float]
+) -> None:
+    """The lab's stops beside its report: ten signals a month in each of these markets, with these stops.
+
+    `paid` holds the spreads of the study, in basis points for every hour. Without them it was one.
+    """
     path = desk.ctx.settings.home / "research" / "results.json"
     study = report.load(path)
     rows = [
@@ -294,8 +301,9 @@ def measured(desk: Desk, *, code: str | None = None, **found: list[float]) -> No
         for symbol in t.symbols
         if t.verdict != "REJECTED"
     ]
+    spreads = {row.symbol: [1.0] * 24 for row in rows} | (paid or {})
     made = stops.Stops(
-        code=code or study.code, start=date(2024, 1, 2), end=date(2026, 11, 13), signals=rows, spreads={}
+        code=code or study.code, start=date(2024, 1, 2), end=date(2026, 11, 13), signals=rows, spreads=spreads
     )
     report.save(made, path.with_name("stops.json"))
 
@@ -477,7 +485,7 @@ def test_an_unknown_clock_of_the_server_is_told_once_and_does_not_hide_the_rest(
     assert "NY+7" in desk.checks()["server_time"].detail
     desk.api.first_bar = NOW - timedelta(days=8)
     failed = desk.failures()
-    assert list(failed) == ["server_time", "symbols", "sizing", "history", "foreign_positions"]
+    assert list(failed) == ["server_time", "symbols", "spreads", "sizing", "history", "foreign_positions"]
     assert "strefy czasowej" in failed.pop("server_time")
     assert set(failed.values()) == {"nie sprawdzono: nieznany czas serwera brokera"}
 
@@ -670,6 +678,69 @@ def test_the_limit_is_counted_from_the_part_that_the_desk_has(desk, for_demo):
     desk.api.account["balance"] = 1000.0
     assert "2.50 USD" in limit()
     assert "pomoze mniejszy kontrakt albo wieksze saldo konta demo" in limit()
+
+
+def test_the_usual_spread_stands_beside_the_one_that_the_study_paid(desk):
+    publish(desk, "EXPERIMENT", markets=["SPXUSD", "XAUUSD", "GRXEUR"])
+    measured(desk, paid={"XAUUSD": [1.5] * 24, "SPXUSD": [1.0] * 24, "GRXEUR": [1.0] * 24})
+    desk.api.add("US500", 6000.0, spread=50)
+    check = desk.checks()["spreads"]
+    assert check.ok
+    assert check.detail == (
+        "zwykly spread, a w nawiasie ten z badania: zloto 0.18 (0.54), SPXUSD (US500) 0.5 (0.6)"
+    )
+
+
+@pytest.mark.parametrize(("points", "dear"), [(107, False), (109, True), (144, True)])
+def test_a_broker_that_takes_more_than_twice_as_much_is_told_with_both_numbers(desk, points, dear):
+    """The desk compares a spread with the usual one of the same broker, so it would never notice."""
+    publish(desk, "EXPERIMENT", markets=["XAUUSD", "SPXUSD"])
+    measured(desk, paid={"XAUUSD": [1.5] * 24, "SPXUSD": [1.0] * 24})
+    desk.api.add("XAUUSD", 3600.0, spread=points)
+    desk.api.add("US500", 6000.0, spread=50)
+    check = desk.checks()["spreads"]
+    assert check.ok
+    if dear:
+        assert check.detail == (
+            "uwaga: spread jest zwykle ponad dwa razy wiekszy niz w badaniu:"
+            f" zloto {points / 100:.2f} zamiast 0.54; koszty moga zjesc caly wynik, poszukaj tanszego brokera"
+        )
+    else:
+        assert check.detail.startswith("zwykly spread")
+
+
+def test_a_spread_is_compared_with_that_of_the_same_hour_and_not_by_the_present_quote(desk):
+    """Many brokers take more in the evening, and so they did in the study."""
+    publish(desk, "EXPERIMENT")
+    paid = [5.0 if hour % 2 == 0 else 1.0 for hour in range(24)]
+    measured(desk, paid={"XAUUSD": paid})
+    whole = random_market(days=230, start=NOW - timedelta(days=230))
+    same = with_modelled_ask(whole, SpreadProfile(tuple(paid)))
+    desk.api.price("XAUUSD", 2000.0, 2040.0)
+    for longer_ago in (1, 100):  # what the broker has taken months ago does not matter any more
+        spread = pl.when(pl.col("t") < NOW - timedelta(days=29)).then(longer_ago).otherwise(1) * pl.col("sp")
+        desk.api.history("XAUUSD", same.with_columns(sp=spread))
+        detail = desk.checks()["spreads"].detail
+        usual, studied = re.fullmatch(r"zwykly spread, .+: zloto (\S+) \((\S+)\)", detail).groups()
+        assert float(usual) == pytest.approx(float(studied), abs=0.011)
+        assert float(studied) > 0.5
+
+
+def test_a_broker_without_a_commission_may_have_it_in_the_spread(desk):
+    """The study paid 0.6 basis points for every currency pair, on top of the spread."""
+    publish(desk, "EXPERIMENT", markets=["EURUSD"])
+    measured(desk, paid={"EURUSD": [0.1] * 24})
+    detail = desk.checks()["spreads"].detail
+    assert detail == "zwykly spread, a w nawiasie ten z badania: EURUSD (EURUSD) 8e-05 (7.56e-05)"
+
+
+def test_without_a_measurement_of_the_study_there_is_nothing_to_compare(desk):
+    publish(desk, "EXPERIMENT", markets=["XAUUSD", "GRXEUR"])
+    for code in (None, "inny"):
+        if code:
+            measured(desk, code=code, paid={"XAUUSD": [0.001] * 24})
+        check = desk.checks()["spreads"]
+        assert (check.ok, check.detail) == (True, "nie ma czego porownac z badaniem")
 
 
 def test_the_part_that_the_desk_will_take_is_named(desk):

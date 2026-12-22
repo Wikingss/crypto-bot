@@ -22,6 +22,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import anthropic
+import numpy as np
 import polars as pl
 
 from desk import riskbook, scanner, switches, tryout
@@ -34,8 +35,9 @@ from desk.context import Context
 from desk.domain import Account, Check, Mode, Side, Terminal
 from desk.lab import stops
 from desk.lab.report import load
-from desk.lab.stops import Signals
-from desk.quant.bars import Bars, resample
+from desk.lab.stops import Stops
+from desk.markets import MARKETS
+from desk.quant.bars import Bars, Floats, resample, to_micros
 from desk.quant.daily import average_range
 from desk.quant.strategies.common import RANGE_DAYS, calendar_days
 from desk.quant.strategy import code_fingerprint
@@ -57,6 +59,7 @@ NAMES = (
     "login",
     "server_time",
     "symbols",
+    "spreads",
     "sizing",
     "history",
     "foreign_positions",
@@ -76,6 +79,8 @@ _CLOCK_SECONDS = 2.0
 _TOLERANCE = 0.05
 #: A small account cannot follow every signal, but with clearly less than half of them it does little.
 _FEW = 0.4
+#: The studied strategies earn little. With twice the costs hardly anything is left on the indices.
+_DEAR = 2.0
 #: Less than one percent on top of `capital` is no payment that anybody would ask about.
 _MORE = 1.01
 #: Sessions that may be missing in the history: a broker can stay closed on a local holiday.
@@ -204,6 +209,8 @@ class _Exam:
         self._state: Terminal | None = None
         self._clockless = ""
         """Why the connected broker cannot tell any time."""
+        self._read: dict[str, tuple[Bars, str]] = {}
+        """The hourly bars that the terminal has given so far."""
 
     # -- the computer and the program --------------------------------------------------------
 
@@ -413,16 +420,16 @@ class _Exam:
             )
         return self._choices[GOLD].symbol
 
-    @cached_property
-    def _gold_bars(self) -> tuple[Bars, str]:
-        return self._hours(GOLD, self._gold, HISTORY)
-
-    def _hours(self, market: str, symbol: str, span: timedelta) -> tuple[Bars, str]:
+    def _hours(self, market: str) -> tuple[Bars, str]:
         """Hourly bars as far back as the terminal answers, and why it did not go further.
 
         Asked backwards in steps, because a terminal can answer a period before its first bar with an
         error, and then the shorter history it does have would stay unknown.
         """
+        if market in self._read:
+            return self._read[market]
+        symbol = self._gold if market == GOLD else self._choices[market].symbol
+        span = HISTORY if market == GOLD else timedelta(days=calendar_days(scanner.NEEDED_DAYS))
         now, parts, reason = self._ctx.clock.now(), list[pl.DataFrame](), ""
         end = now
         while end > now - span:
@@ -437,23 +444,22 @@ class _Exam:
             end -= timedelta(days=28)
         if not parts:
             raise _Problem(reason or f"{symbol}: brak swiec minutowych")
-        return resample(pl.concat(reversed(parts)), market, 60), reason
+        self._read[market] = resample(pl.concat(reversed(parts)), market, 60), reason
+        return self._read[market]
 
     @cached_property
-    def _signals(self) -> dict[str, list[Signals]]:
-        """The markets of the strategies that may trade, gold first, and what the study knows of the signals
-        there: nothing when it has not been measured."""
+    def _measured(self) -> tuple[list[str], Stops | None]:
+        """The markets of the strategies that may trade, gold first, and what the study has measured there."""
         folder, study = self._ctx.settings.home / "research", None
         with suppress(ValueError):  # told by `strategies`
             study = load(folder / "results.json")
         if study is None:
-            return {}
-        known = stops.load(folder / "stops.json", study)
+            return [], None
         markets = dict.fromkeys(m for t in study.trials if t.verdict != "REJECTED" for m in t.symbols)
-        return {
-            market: [s for s in known.signals if s.symbol == market] if known else []
-            for market in sorted(markets, key=lambda m: m != GOLD)
-        }
+        return sorted(markets, key=lambda m: m != GOLD), stops.load(folder / "stops.json", study)
+
+    def _name(self, market: str) -> str:
+        return "zloto" if market == GOLD else f"{market} ({self._choices[market].symbol})"
 
     def _swing(self, market: str) -> float:
         """What the smallest position loses when the price moves by its present average daily range."""
@@ -461,11 +467,7 @@ class _Exam:
         spec = self._market.spec(symbol)
         if not spec.tradable:
             raise _Problem(f"{symbol}: broker nie pozwala teraz otwierac pozycji")
-        if market == GOLD:
-            bars, _ = self._gold_bars
-        else:
-            bars, _ = self._hours(market, symbol, timedelta(days=calendar_days(scanner.NEEDED_DAYS)))
-        average = float(average_range(bars, RANGE_DAYS)[-1])
+        average = float(average_range(self._hours(market)[0], RANGE_DAYS)[-1])
         if not average > 0:
             raise _Problem(f"{symbol}: za krotka historia, by ocenic zmiennosc")
         return spec.min_risk(average)
@@ -474,7 +476,9 @@ class _Exam:
         """Which share of the studied signals the smallest position can follow within this limit, for every
         market, how many a month they are together, and the markets of which nobody can say it."""
         shares, monthly, unknown = dict[str, float](), 0.0, list[str]()
-        for market, signals in self._signals.items():
+        markets, known = self._measured
+        for market in markets:
+            signals = [s for s in known.signals if s.symbol == market] if known else []
             offered = sum(s.monthly for s in signals)
             if not offered or market not in self._choices:
                 continue
@@ -484,8 +488,7 @@ class _Exam:
                 unknown.append(f"{market} ({exc})")
                 continue
             fitting = sum(s.monthly * s.share(reach) for s in signals)
-            name = "zloto" if market == GOLD else f"{market} ({self._choices[market].symbol})"
-            shares[name], monthly = fitting / offered, monthly + fitting
+            shares[self._name(market)], monthly = fitting / offered, monthly + fitting
         return shares, monthly, unknown
 
     def symbols(self) -> str:
@@ -508,12 +511,39 @@ class _Exam:
             larger = "wieksze capital w desk.toml" if stake.beyond else "wieksze saldo konta demo"
             rest = "reszta bedzie odrzucana, " if monthly else ""
             parts.append(f"{rest}pomoze mniejszy kontrakt albo {larger}")
-        if lacking := [market for market in self._signals if market not in self._choices]:
+        if lacking := [market for market in self._measured[0] if market not in self._choices]:
             parts.append(f"broker nie ma: {', '.join(lacking)}")
         if unknown:
             parts.append(f"nie wiadomo: {', '.join(unknown)}")
         remarkable = stake.eased or few or lacking or unknown
         return f"{'uwaga: ' if remarkable else ''}{'; '.join(parts)}"
+
+    def spreads(self) -> str:
+        """The gate compares a spread with the usual one of the same broker, so only this check notices a
+        broker that is always dear."""
+        choices, (markets, known) = self._choices, self._measured
+        since = to_micros(self._ctx.clock.now() - scanner.SPREAD_SPAN)
+        usual, dear = list[str](), list[str]()
+        for market in markets:
+            if known is None or market not in choices:
+                continue
+            try:
+                bars, _ = self._hours(market)
+            except (BrokerError, _Problem):  # told by `symbols`
+                continue
+            paid = np.array(known.spreads[market]) + MARKETS[market].commission_bp
+            ours, studied = _spreads(bars, paid, since)
+            usual.append(f"{self._name(market)} {ours:.3g} ({studied:.3g})")
+            if ours > _DEAR * studied:
+                dear.append(f"{self._name(market)} {ours:.3g} zamiast {studied:.3g}")
+        if dear:
+            return (
+                f"uwaga: spread jest zwykle ponad dwa razy wiekszy niz w badaniu: {', '.join(dear)};"
+                " koszty moga zjesc caly wynik, poszukaj tanszego brokera"
+            )
+        if usual:
+            return f"zwykly spread, a w nawiasie ten z badania: {', '.join(usual)}"
+        return "nie ma czego porownac z badaniem"
 
     def sizing(self) -> str:
         symbols, wrong = [choice.symbol for choice in self._choices.values()], []
@@ -533,7 +563,7 @@ class _Exam:
         return f"kwoty zgodne z kalkulatorem brokera: {', '.join(symbols)}"
 
     def history(self) -> str:
-        bars, reason = self._gold_bars
+        bars, reason = self._hours(GOLD)
         known, today = set(bars.day.tolist()), trading_day(self._ctx.clock.now()).toordinal()
         length = today - min(known)
         if length < HISTORY.days:
@@ -618,6 +648,17 @@ class _Exam:
         if not self._ctx.secrets.ping_url:
             lacking.append("brak DESK_PING_URL, wiec nikt nie zauwazy awarii calego komputera")
         return f"uwaga: {'; '.join(lacking)}" if lacking else "adresy powiadomien ustawione"
+
+
+def _spreads(bars: Bars, paid: Floats, since: int) -> tuple[float, float]:
+    """The usual spread of a broker, and what the study would have paid at the same hours and prices.
+
+    MetaTrader does not say which spread of its minute a bar holds, the study has the median. If it is the
+    smallest one, the broker is dearer than he looks here.
+    """
+    last = bars.close_time > since
+    hour = (bars.ny_minute[last] - bars.minutes) // 60 % 24  # of its beginning, as the study counts
+    return float(np.median(bars.spread[last])), float(np.median(paid[hour] / 1e4 * bars.c[last]))
 
 
 def _told(shares: dict[str, float], monthly: float) -> str:

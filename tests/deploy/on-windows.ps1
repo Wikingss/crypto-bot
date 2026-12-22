@@ -98,7 +98,7 @@ try {
     Pop-Location
     Confirm-Equal 1 $LASTEXITCODE 'exit code of the doctor'
     $failed = @([regex]::Matches($said, '(?m)^BLAD +(\w+)') | ForEach-Object { $_.Groups[1].Value })
-    $wanted = 'terminal', 'build', 'account', 'server_time', 'symbols', 'sizing', 'history', 'foreign_positions', 'ai'
+    $wanted = 'terminal', 'build', 'account', 'server_time', 'symbols', 'spreads', 'sizing', 'history', 'foreign_positions', 'ai'
     # whether a runner reaches a time server and has a desktop says nothing about the desk
     Confirm-Equal $wanted @($failed | Where-Object { $_ -notin 'clock', 'session' }) 'failed checks'
 

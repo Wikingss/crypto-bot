@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, time
 from pathlib import Path
+from typing import Annotated
 
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from desk.data.barstore import BarStore
 from desk.data.histdata import measure_spread
@@ -53,7 +54,7 @@ class Stops(_Part):
     start: date
     end: date
     signals: list[Signals]
-    spreads: dict[str, list[float]]
+    spreads: dict[str, Annotated[list[float], Field(min_length=24, max_length=24)]]
     """Typical spread that the study paid in every market, in basis points of the price, for each hour of
     the day in New York (0-23)."""
 
@@ -64,8 +65,13 @@ def load(path: Path, study: LabReport) -> Stops | None:
         found = Stops.model_validate_json(path.read_text("utf-8"))
     except (OSError, ValueError):
         return None
-    same = found.code == study.code and {(s.trial, s.symbol) for s in found.signals} == set(_admitted(study))
-    return found if same else None
+    admitted = set(_admitted(study))
+    fits = (
+        found.code == study.code
+        and {(s.trial, s.symbol) for s in found.signals} == admitted
+        and set(found.spreads) == {symbol for _, symbol in admitted}
+    )
+    return found if fits else None
 
 
 def measure(store: BarStore, study: LabReport, sealed: Study) -> Stops:

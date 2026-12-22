@@ -150,3 +150,13 @@ def test_a_file_of_another_study_does_not_count(tmp_path, study, known):
     assert stops.load(path, with_verdict("EXPERIMENT", "APPROVED")) == known
     path.write_text(path.read_text("utf-8")[:-20], encoding="utf-8")
     assert stops.load(path, study) is None
+
+
+@pytest.mark.parametrize("day", [None, [1.0] * 23])
+def test_a_file_without_the_costs_of_a_market_does_not_count(tmp_path, study, known, day):
+    lacking = {s: hours for s, hours in known.spreads.items() if s != "XAUUSD"} | (
+        {"XAUUSD": day} if day else {}
+    )
+    path = tmp_path / "stops.json"
+    report.save(known.model_copy(update={"spreads": lacking}), path)
+    assert stops.load(path, study) is None

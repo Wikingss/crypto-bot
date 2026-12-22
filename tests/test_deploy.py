@@ -20,6 +20,7 @@ from desk.doctor import NAMES
 from desk.reports import LABELS, status
 from desk.store.db import Database
 from tests.factories import intent
+from tests.test_doctor import ASK_THE_BROKER
 
 ROOT = Path(__file__).parents[1]
 FOLDERS = (ROOT / "deploy" / "windows", ROOT / "tests" / "deploy")
@@ -131,7 +132,8 @@ def test_the_real_run_knows_the_words_of_the_desk(config):
     """Otherwise only the run on Windows would tell, many minutes after the push."""
     real = (ROOT / "tests" / "deploy" / "on-windows.ps1").read_text(encoding="utf-8")
     failing = re.findall(r"'(\w+)'", found(r"^    \$wanted = ('terminal', .+?)$", real))
-    assert failing == [name for name in NAMES if name in failing]
+    lacking = {"terminal", "ai"} | ASK_THE_BROKER - {"login"}  # nobody has chosen an account there
+    assert failing == [name for name in NAMES if name in lacking]
 
     alive, missing = (found(rf"\$Status -{operator} '(.+?)'", real) for operator in ("match", "notmatch"))
     with open_context(config) as ctx:
