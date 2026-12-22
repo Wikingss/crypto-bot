@@ -9,12 +9,12 @@ from desk.data.schema import BAR_SCHEMA
 
 
 def random_market(
-    days: int = 60, seed: int = 1, start: datetime = datetime(2025, 1, 5, tzinfo=UTC)
+    days: int = 60, seed: int = 1, start: datetime = datetime(2025, 1, 5, tzinfo=UTC), every: str = "1m"
 ) -> pl.DataFrame:
     """A random walk with a daily volatility pattern, a pause at 17:00-18:00 New York and weekends."""
     rng = np.random.default_rng(seed)
     t = pl.datetime_range(
-        start, start + timedelta(days=days), "1m", eager=True, time_unit="us", closed="left"
+        start, start + timedelta(days=days), every, eager=True, time_unit="us", closed="left"
     )
     frame = pl.DataFrame({"t": t}).with_columns(
         pl.col("t").dt.convert_time_zone("America/New_York").alias("ny")

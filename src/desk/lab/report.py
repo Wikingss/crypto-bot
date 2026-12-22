@@ -5,6 +5,7 @@ Numbers are in R, the money risked on one trade, after all costs unless a name s
 
 from __future__ import annotations
 
+import os
 from datetime import date, datetime
 from pathlib import Path
 from typing import Literal
@@ -108,6 +109,25 @@ class AccountCase(_Part):
     period: str = ""
 
 
+class SideCheck(_Part):
+    """The same configuration on a market kept aside. For information: nothing is chosen from it."""
+
+    id: str
+    family: str
+    params: dict[str, float | int | str]
+    symbols: list[str]
+    research: Score
+    holdout: Score | None
+
+
+class Opening(_Part):
+    """One look at the sealed period. The more there are, the less its result is worth."""
+
+    ts: datetime
+    reason: str
+    code: str
+
+
 class LabReport(_Part):
     created: datetime
     code: str
@@ -126,8 +146,19 @@ class LabReport(_Part):
     winner_loses: float | None = None
     """How often the best trial of one half of the days loses money in the other half."""
     gates: list[Gate] = []
+    checks: list[SideCheck] = []
+    openings: list[Opening] = []
+    quarter: date | None = None
+    """First day of the quarter for which the approved strategies were chosen."""
 
 
 def load(path: Path) -> LabReport | None:
     """The report, or None when the lab has not published one yet."""
     return LabReport.model_validate_json(path.read_text("utf-8")) if path.exists() else None
+
+
+def save(report: LabReport, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_suffix(".partial")
+    partial.write_text(report.model_dump_json(indent=1) + "\n", encoding="utf-8")
+    os.replace(partial, path)  # the panel never sees half a report

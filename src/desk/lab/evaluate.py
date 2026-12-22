@@ -14,7 +14,17 @@ import numpy as np
 import polars as pl
 
 from desk.lab.accounts import Case, months, summary
-from desk.lab.report import AccountCase, Curve, Gate, LabReport, Portfolio, Score, Trial, Verdict
+from desk.lab.report import (
+    AccountCase,
+    Curve,
+    Gate,
+    LabReport,
+    Portfolio,
+    Score,
+    SideCheck,
+    Trial,
+    Verdict,
+)
 from desk.lab.select import Choice, choose, follow, next_quarter, walk
 from desk.lab.stats import (
     TRADING_DAYS,
@@ -53,13 +63,6 @@ CASES = (
 )
 
 
-@dataclass(frozen=True)
-class Evaluation:
-    report: LabReport
-    chosen: tuple[str, ...]
-    """Trials that the rule trades from the quarter after the last day on."""
-
-
 def evaluate(
     research: Study,
     holdout: Study | None,
@@ -70,7 +73,7 @@ def evaluate(
     notes: Sequence[str] = (),
     yen: Mapping[int, float] | None = None,
     draws: int = 5000,
-) -> Evaluation:
+) -> LabReport:
     """Judge the procedure and every trial. Without a holdout nothing can be approved."""
     if [t.id for t in tested] != research.ids or (holdout and holdout.ids != research.ids):
         raise ValueError("wyniki nie pasuja do listy prob")
@@ -118,7 +121,7 @@ def evaluate(
         _Series(tested[k].id, whole.days, whole.daily["base"][:, k], whole.trades) for k in candidates
     ]
     unseen = after or picked.since(end - 3 * 365)
-    report = LabReport(
+    return LabReport(
         created=created,
         code=code_fingerprint(),
         data=dict(data or {}),
@@ -135,8 +138,24 @@ def evaluate(
         accounts=[_account(unseen, case, yen) for case in CASES],
         notes=list(notes),
         gates=gates,
+        quarter=quarter,
     )
-    return Evaluation(report, tuple(tested[k].id for k in chosen))
+
+
+def side_checks(research: Study, holdout: Study | None, tested: Sequence[Tested]) -> list[SideCheck]:
+    return [
+        SideCheck(
+            id=trial.id,
+            family=trial.family,
+            params=dict(trial.params),
+            symbols=[u.symbol for u in trial.units],
+            research=score(research.daily["base"][:, k], research.days, _only(research, trial.id)),
+            holdout=score(holdout.daily["base"][:, k], holdout.days, _only(holdout, trial.id))
+            if holdout
+            else None,
+        )
+        for k, trial in enumerate(tested)
+    ]
 
 
 @dataclass(frozen=True)

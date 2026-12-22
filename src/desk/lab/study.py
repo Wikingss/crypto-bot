@@ -71,6 +71,18 @@ class Study:
         about |= self.daily | {f"per_trade_{name}": x for name, x in self.per_trade.items()}
         np.savez_compressed(folder / "daily.npz", **about)
 
+    def only(self, ids: Sequence[str]) -> Study:
+        """The results of these trials alone."""
+        columns = [self.ids.index(i) for i in ids]
+        return Study(
+            list(ids),
+            self.days,
+            {name: x[:, columns] for name, x in self.daily.items()},
+            self.count[:, columns],
+            {name: x[columns] for name, x in self.per_trade.items()},
+            self.trades.filter(pl.col("trial").is_in(list(ids))),
+        )
+
     @classmethod
     def load(cls, folder: Path) -> Study:
         with np.load(folder / "daily.npz") as saved:

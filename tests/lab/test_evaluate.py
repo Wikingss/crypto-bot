@@ -6,7 +6,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from desk.lab.evaluate import evaluate, score
+from desk.lab.evaluate import evaluate, score, side_checks
 from desk.lab.study import SCENARIOS, Period, Study
 from desk.lab.universe import trials
 from desk.quant.bars import MINUTE
@@ -75,53 +75,53 @@ def test_a_score_describes_one_period():
 
 
 def test_a_real_edge_passes_every_gate_and_is_approved(strong):
-    assert all(g.ok for g in strong.report.gates), strong.report.gates
-    verdicts = {t.id: t.verdict for t in strong.report.trials}
+    assert all(g.ok for g in strong.gates), strong.gates
+    verdicts = {t.id: t.verdict for t in strong.trials}
     assert verdicts[TRIALS[GOOD].id] == "APPROVED"
     assert verdicts[TRIALS[ALSO].id] == "APPROVED"
-    assert set(strong.chosen) >= {TRIALS[GOOD].id, TRIALS[ALSO].id}
+    assert strong.quarter == date(2020, 1, 1)
     assert sum(v == "APPROVED" for v in verdicts.values()) <= 4
 
 
 def test_every_trial_is_reported_the_bad_ones_too(strong):
-    assert len(strong.report.trials) == len(TRIALS) == strong.report.trials_counted
-    rejected = [t for t in strong.report.trials if t.verdict == "REJECTED"]
+    assert len(strong.trials) == len(TRIALS) == strong.trials_counted
+    rejected = [t for t in strong.trials if t.verdict == "REJECTED"]
     assert len(rejected) >= len(TRIALS) - 4
     assert all(t.reasons for t in rejected)
 
 
 def test_noise_is_never_approved():
     result = report({})
-    assert not all(g.ok for g in result.report.gates)
-    assert "APPROVED" not in {t.verdict for t in result.report.trials}
+    assert not all(g.ok for g in result.gates)
+    assert "APPROVED" not in {t.verdict for t in result.trials}
 
 
 def test_an_edge_that_died_before_the_holdout_is_only_an_experiment():
     result = report({GOOD: 0.15, ALSO: 0.13}, later={GOOD: -0.15, ALSO: -0.15})
-    gates = {g.name: g.ok for g in result.report.gates}
+    gates = {g.name: g.ok for g in result.gates}
     assert gates["spa"]
     assert not gates["holdout"]
-    assert "APPROVED" not in {t.verdict for t in result.report.trials}
+    assert "APPROVED" not in {t.verdict for t in result.trials}
 
 
 def test_an_unopened_holdout_approves_nothing():
     result = evaluate(study(RESEARCH, {GOOD: 0.15}, seed=1), None, TRIALS, created=NOW, draws=200)
-    assert {g.name: g.ok for g in result.report.gates}["holdout"] is False
-    assert all(t.holdout is None for t in result.report.trials)
-    assert "APPROVED" not in {t.verdict for t in result.report.trials}
+    assert {g.name: g.ok for g in result.gates}["holdout"] is False
+    assert all(t.holdout is None for t in result.trials)
+    assert "APPROVED" not in {t.verdict for t in result.trials}
 
 
 def test_costs_that_eat_the_edge_block_the_approval():
     before = study(RESEARCH, {GOOD: 0.1, ALSO: 0.1}, seed=1, cost=0.4)
     after = study(HOLDOUT, {GOOD: 0.1, ALSO: 0.1}, seed=2, cost=0.4)
     result = evaluate(before, after, TRIALS, created=NOW, draws=200)
-    assert not {g.name: g.ok for g in result.report.gates}["costs"]
+    assert not {g.name: g.ok for g in result.gates}["costs"]
 
 
 def test_the_report_shows_the_rule_next_to_no_selection_at_all(strong):
-    names = [p.name for p in strong.report.portfolios]
+    names = [p.name for p in strong.portfolios]
     assert len(names) == 2
-    rule, everything = strong.report.portfolios
+    rule, everything = strong.portfolios
     assert rule.research.sharpe > everything.research.sharpe
     assert rule.holdout is not None
     assert rule.low < rule.research.mean_r * 10
@@ -129,7 +129,7 @@ def test_the_report_shows_the_rule_next_to_no_selection_at_all(strong):
 
 
 def test_curves_are_running_sums_at_month_ends(strong):
-    curve = strong.report.curves[0]
+    curve = strong.curves[0]
     assert curve.months[0] == "2015-01"
     assert curve.months[-1] == "2019-12"
     assert curve.holdout_from == "2018-01"
@@ -137,9 +137,18 @@ def test_curves_are_running_sums_at_month_ends(strong):
 
 
 def test_accounts_of_different_size_are_simulated_on_trades_not_used_for_the_choice(strong):
-    cases = strong.report.accounts
+    cases = strong.accounts
     assert {c.balance for c in cases} == {1000.0, 10_000.0}
     assert all(c.months == 24 for c in cases)
     small = next(c for c in cases if c.balance == 1000 and c.contract == "1 oz")
     micro = next(c for c in cases if c.balance == 1000 and c.contract == "0.01 oz")
     assert small.traded < micro.traded
+
+
+def test_the_market_kept_aside_is_shown_without_a_verdict():
+    before, after = study(RESEARCH, {GOOD: 0.1}, seed=1), study(HOLDOUT, {}, seed=2)
+    found = side_checks(before, after, TRIALS)
+    assert [c.id for c in found] == [t.id for t in TRIALS]
+    assert found[GOOD].research.mean_r > 0
+    assert found[GOOD].holdout is not None
+    assert side_checks(before, None, TRIALS)[0].holdout is None

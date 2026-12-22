@@ -1,0 +1,161 @@
+"""Which strategies may trade.
+
+Only the published report of the lab can add one. A person or the auditor can take it away, and
+nobody can bring back more than the lab allowed. A strategy is always looked up in the closed list
+of tested trials, so nothing untested can run, whatever the database says.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
+
+from desk.lab.report import LabReport
+from desk.lab.universe import Trial, trials
+from desk.quant.strategy import code_fingerprint
+from desk.store.db import Database, dumps, insert, iso, log
+
+
+class RegistryError(RuntimeError):
+    """The request makes no sense for the strategy's present status."""
+
+
+@dataclass(frozen=True)
+class Entry:
+    trial: Trial
+    status: str
+    """APPROVED, EXPERIMENT or SUSPENDED."""
+    fingerprint: str
+    """Code with which the lab produced the results."""
+    reason: str
+
+    @property
+    def id(self) -> str:
+        return self.trial.id
+
+    @property
+    def current(self) -> bool:
+        """Is this still the code that was tested?"""
+        return self.fingerprint == code_fingerprint()
+
+
+def entries(db: Database) -> list[Entry]:
+    """Strategies that run or are held back, approved ones first."""
+    known = {t.id: t for t in trials()}
+    rows = db.query(
+        "SELECT * FROM strategies WHERE status IN ('APPROVED', 'EXPERIMENT', 'SUSPENDED')"
+        " ORDER BY status != 'APPROVED', id"
+    )
+    return [
+        Entry(known[r["id"]], r["status"], r["fingerprint"], r["reason"]) for r in rows if r["id"] in known
+    ]
+
+
+def sync(db: Database, report: LabReport, *, now: datetime) -> None:
+    """Take over a published report: keep its results and update what may run."""
+    known = {t.id: t for t in trials()}
+    if strange := [t.id for t in report.trials if t.id not in known]:
+        raise RegistryError(f"raport zawiera strategie spoza listy: {', '.join(strange)}")
+    text = report.model_dump_json()
+    run_id = hashlib.sha256(text.encode()).hexdigest()[:16]
+    with db.write() as con:
+        if con.execute("SELECT 1 FROM lab_runs WHERE id = ?", (run_id,)).fetchone():
+            return
+        kind = "holdout" if any(t.holdout for t in report.trials) else "research"
+        insert(
+            con,
+            "lab_runs",
+            {"id": run_id, "created": iso(report.created), "kind": kind, "config": "{}", "report": text},
+        )
+        data = hashlib.sha256(dumps(report.data).encode()).hexdigest()[:16]
+        wanted = {}
+        for trial in report.trials:
+            con.execute(
+                "INSERT INTO trials(run_id, family, params, universe, data_fp, code_fp, metrics, created)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET"
+                " run_id = excluded.run_id, metrics = excluded.metrics, created = excluded.created",
+                (
+                    run_id,
+                    trial.family,
+                    dumps(trial.params),
+                    ",".join(trial.symbols),
+                    data,
+                    report.code,
+                    trial.model_dump_json(),
+                    iso(report.created),
+                ),
+            )
+            if trial.verdict != "REJECTED":
+                wanted[trial.id] = trial
+        old = {r["id"]: r for r in con.execute("SELECT * FROM strategies").fetchall()}
+        for name, row in old.items():
+            if name not in wanted and row["status"] != "RETIRED":
+                _set(con, name, "RETIRED", "nowe badanie jej nie wybralo", "rejestr", now)
+        for name, trial in wanted.items():
+            held = name in old and old[name]["status"] == "SUSPENDED"
+            con.execute(
+                "INSERT INTO strategies"
+                "(id, family, version, params, fingerprint, symbols, status, reason, evidence, updated)"
+                " VALUES (?, ?, ?, ?, ?, ?, 'RESEARCH', '', ?, ?)"
+                " ON CONFLICT DO UPDATE SET fingerprint = excluded.fingerprint,"
+                " evidence = excluded.evidence, updated = excluded.updated",
+                (
+                    name,
+                    trial.family,
+                    known[name].units[0].strategy.version,
+                    dumps(trial.params),
+                    report.code,
+                    dumps(trial.symbols),
+                    dumps({"verdict": trial.verdict, "run": run_id}),
+                    iso(now),
+                ),
+            )
+            if not held and (name not in old or old[name]["status"] != trial.verdict):
+                _set(con, name, trial.verdict, "; ".join(trial.reasons), "rejestr", now)
+
+
+def suspend(db: Database, strategy_id: str, *, actor: str, now: datetime, reason: str) -> None:
+    """Stop new trades of one strategy. Its open positions run to their own exit."""
+    with db.write() as con:
+        row = _row(con, strategy_id)
+        if row["status"] not in ("APPROVED", "EXPERIMENT"):
+            raise RegistryError(f"{strategy_id} nie jest aktywna (stan {row['status']})")
+        _set(con, strategy_id, "SUSPENDED", reason, actor, now, severity="critical")
+
+
+def resume(db: Database, strategy_id: str, *, actor: str, now: datetime, reason: str) -> None:
+    """Lift a suspension. The strategy returns to what the lab allowed, never higher."""
+    with db.write() as con:
+        row = _row(con, strategy_id)
+        if row["status"] != "SUSPENDED":
+            raise RegistryError(f"{strategy_id} nie jest wstrzymana (stan {row['status']})")
+        verdict = con.execute(
+            "SELECT json_extract(evidence, '$.verdict') FROM strategies WHERE id = ?", (strategy_id,)
+        ).fetchone()[0]
+        _set(con, strategy_id, verdict, reason, actor, now, severity="warning")
+
+
+def _row(con: sqlite3.Connection, strategy_id: str) -> sqlite3.Row:
+    row: sqlite3.Row | None = con.execute("SELECT * FROM strategies WHERE id = ?", (strategy_id,)).fetchone()
+    if row is None:
+        raise RegistryError(f"nie ma strategii {strategy_id}")
+    return row
+
+
+def _set(
+    con: sqlite3.Connection,
+    strategy_id: str,
+    status: str,
+    reason: str,
+    actor: str,
+    now: datetime,
+    severity: str = "info",
+) -> None:
+    con.execute(
+        "UPDATE strategies SET status = ?, reason = ?, updated = ? WHERE id = ?",
+        (status, reason, iso(now), strategy_id),
+    )
+    payload = {"strategy": strategy_id, "status": status, "reason": reason}
+    log(con, actor, "strategy", payload, now=now, ref=strategy_id, severity=severity)

@@ -104,3 +104,10 @@ def test_a_study_survives_the_disk(study, tmp_path):
     np.testing.assert_array_equal(again.daily["stress"], study.daily["stress"])
     np.testing.assert_array_equal(again.per_trade["double"], study.per_trade["double"])
     assert again.trades.equals(study.trades)
+
+
+def test_a_part_of_a_study_keeps_its_own_numbers(study):
+    part = study.only([study.ids[3], study.ids[1]])
+    np.testing.assert_array_equal(part.daily["base"][:, 0], study.daily["base"][:, 3])
+    np.testing.assert_array_equal(part.per_trade["double"], study.per_trade["double"][[3, 1]])
+    assert set(part.trades["trial"].unique()) == {study.ids[3], study.ids[1]}
