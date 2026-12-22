@@ -1,6 +1,7 @@
 """The loop itself: from a strategy's wish to a closed trade, and everything that may go wrong between."""
 
 import itertools
+import json
 import sqlite3
 from collections.abc import Callable
 from contextlib import contextmanager, suppress
@@ -10,7 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 import polars as pl
 import pytest
 
-from desk import board, calendar_feed, registry, riskbook, switches, trader
+from desk import board, calendar_feed, performance, registry, riskbook, switches, trader
 from desk.broker import paper
 from desk.broker.base import BrokerError
 from desk.broker.mt5 import Mt5Broker
@@ -28,6 +29,7 @@ from desk.risk import RiskLimits
 from desk.riskbook import RiskBook
 from desk.store.db import Database, iso, parse
 from desk.trader import Trader
+from tests import wishes
 from tests.broker.fake_mt5 import FakeMt5, ManualClock
 from tests.factories import intent
 from tests.quant.market import random_market
@@ -2592,3 +2594,39 @@ def test_a_replay_without_a_study_or_without_prices_says_what_is_missing(recorde
     published({silver: "APPROVED"}, recorded.settings.home)
     with pytest.raises(ValueError, match="danych rynkow"):
         trader.replay(recorded, start=date(2026, 10, 12), days=1, speed=0)
+
+
+# -- what the broker charges and what the study has paid -------------------------------------------
+
+
+def paid_by_the_hour(rig: Rig, **more) -> None:
+    """The study has paid as many basis points as the hour in New York says."""
+    wishes.measured(rig.home, paid={"XAUUSD": [float(hour) for hour in range(24)]}, **more)
+
+
+def test_a_trade_remembers_the_spread_of_the_broker_beside_that_of_the_study(rig):
+    paid_by_the_hour(rig)
+    rig.start()  # a new day reads it
+    rig.until(T + timedelta(minutes=1), every=1)
+    context = json.loads(rig.trade["context"])
+    assert context["quote_spread"] == pytest.approx(0.18)
+    assert context["study_spread"] == pytest.approx(10 / 1e4 * 3600.09)  # ten o'clock in New York
+    assert context["regime"]  # what the strategy has written down is still there
+    rig.until(at("16:30"), every=60)
+    [day] = performance.days(rig.db, Mode.DEMO, T.date(), 1)
+    assert day.trades == 1
+    found = performance.costs(rig.db, Mode.DEMO, T.date(), 20)
+    assert found.trades == 1
+    assert found.spread / found.studied_spread == pytest.approx(0.18 / 3.60009)
+
+
+@pytest.mark.parametrize("trouble", ["missing", "of another study", "nothing paid"])
+def test_without_the_costs_of_the_study_a_trade_is_made_and_nothing_is_said_about_them(rig, trouble):
+    if trouble == "of another study":
+        paid_by_the_hour(rig, code="aaaaaaaaaaaaaaaa")
+    elif trouble == "nothing paid":
+        wishes.measured(rig.home, paid={"XAUUSD": [0.0] * 24})
+    rig.start()
+    rig.until(at("16:30"), every=60)
+    assert not json.loads(rig.trade["context"]).keys() & {"quote_spread", "study_spread"}
+    assert performance.costs(rig.db, Mode.DEMO, T.date(), 20) is None

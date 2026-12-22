@@ -8,7 +8,7 @@ from desk import audit, registry
 from desk.domain import Mode
 from desk.lab.report import LabReport, load
 from desk.quant.strategy import code_fingerprint
-from desk.store.db import Database
+from desk.store.db import Database, dumps
 from tests.factories import intent
 from tests.wishes import Wish, published, trial
 
@@ -148,20 +148,42 @@ def test_a_desk_without_strategies_has_nothing_to_review(tmp_path):
 # -- what the broker takes on top ------------------------------------------------------------------
 
 
-def test_slippage_is_measured_at_the_entry_and_at_the_stop(db):
-    # 0.50 worse at the entry and 1.00 worse than the stop at 3590, which was 10 away
-    trades(db, -1.15, requested_price=3600.0, fill_price=3600.5, close_price=3589.0, exit_reason="STOP")
-    trades(db, 0.5, requested_price=3600.0, fill_price=3600.0)
-    assert check(db).slip_r == pytest.approx((0.05 + 0.10 + 0.0) / 2)
+def paid(db: Database, count: int, spread: float, closed: datetime = NOW, **more) -> None:
+    """Trades of any strategy, for which the study had reckoned with a spread of 0.20."""
+    for number in range(count):
+        context = dumps({"quote_spread": spread, "study_spread": 0.20})
+        more = {"context": context, "strategy_id": f"s-{number % 2}", "fill_price": 3600.05} | more
+        intent(db, closed - timedelta(hours=number), **more)
 
 
-def test_slippage_beyond_all_costs_of_the_lab_is_reported_once_a_month(db):
-    trades(db, *[0.1] * 20, requested_price=3600.0, fill_price=3600.6)  # 0.06 R, the lab counted 0.04
+def warned(db: Database) -> list[str]:
+    return [e.payload["message"] for e in db.events(kind="strategy", min_severity="warning")]
+
+
+def test_the_owner_hears_once_a_month_that_the_broker_is_much_dearer_than_the_study(db):
+    paid(db, 6, 0.42)
     check(db)
     check(db)
+    [text] = warned(db)
+    for part in ("2.1 raza", "6 transakcji", "brokera", "desk report"):
+        assert part in text
     [event] = db.events(kind="strategy", min_severity="warning")
-    assert "0.06 R" in event.payload["message"]
-    assert "0.04 R" in event.payload["message"]
-    assert status(db) == "EXPERIMENT"
-    audit.enforce(db, Mode.DRY_RUN, NOW + timedelta(days=31))
-    assert len(db.events(kind="strategy", min_severity="warning")) == 2
+    assert event.ref.startswith("phone:")
+    assert status(db) == "EXPERIMENT"  # nothing is taken away for that
+    later = NOW + timedelta(days=31)
+    paid(db, 6, 0.42, later)
+    audit.enforce(db, Mode.DRY_RUN, later)
+    assert len(warned(db)) == 2
+
+
+def test_costs_like_those_of_the_study_are_no_news(db):
+    paid(db, 20, 0.28)
+    check(db)
+    assert warned(db) == []
+
+
+def test_costs_of_the_other_mode_or_of_long_ago_warn_nobody(db):
+    paid(db, 6, 0.90, mode="DEMO")
+    paid(db, 6, 0.90, NOW - timedelta(days=60))
+    check(db)
+    assert warned(db) == []

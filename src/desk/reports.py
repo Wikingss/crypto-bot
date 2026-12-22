@@ -59,6 +59,8 @@ def daily(db: Database, mode: Mode, day: date, *, now: datetime | None = None) -
     if count := unsettled(db, mode, end):
         result += f", nierozliczone: {count} (wynik niepelny)"
     lines = [head, result, f"Srednio na sesje: {_average(period, performance.WINDOWS[0], currency)}"]
+    if costs := performance.costs(db, mode, day, performance.WINDOWS[0]):
+        lines.append(_costs(costs, currency))
     if not _watched(db, mode, start, end):
         lines.append("Uwaga: brak zapisow rachunku z tego dnia, desk mogl nie pracowac")
     signals = [e for e in _during(db, start, end, kind="gate") if e.payload.get("mode") == mode.value]
@@ -74,6 +76,14 @@ def daily(db: Database, mode: Mode, day: date, *, now: datetime | None = None) -
     lines.append(f"Problemy: {f'alarmy {len(alarms)}, ostrzezenia {len(warnings)}' if found else 'brak'}")
     lines += [f"- {e.ts.astimezone(WARSAW):%H:%M} {_short(e)}" for e in (alarms + warnings)[:3]]
     return "\n".join(lines)
+
+
+def _costs(paid: performance.Costs, currency: str) -> str:
+    about = f"srednio z {paid.trades}{f', w {currency}' if currency else ''}"
+    return (
+        f"Koszty transakcji ({about}): spread {paid.spread:.3f}, w badaniu {paid.studied_spread:.3f};"
+        f" poslizg i prowizja {paid.rest:.3f}, w badaniu {paid.studied_rest:.3f}"
+    )
 
 
 @dataclass(frozen=True, slots=True)

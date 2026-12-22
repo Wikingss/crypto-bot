@@ -12,7 +12,8 @@ from datetime import datetime
 
 import numpy as np
 
-from desk import registry
+from desk import performance, registry
+from desk.clock import trading_day
 from desk.domain import Mode
 from desk.lab.report import Score, Trial
 from desk.store.db import Database
@@ -38,10 +39,6 @@ class Review:
     """What so many trades would have earned in the lab, in its latest period."""
     limit_r: float
     """A result below this is not explained by bad luck."""
-    slip_r: float
-    """How much worse than asked for the prices of an average trade were, at the entry and at the stop."""
-    cost_r: float
-    """All costs of an average trade in the lab, slippage included."""
 
     @property
     def failed(self) -> bool:
@@ -68,15 +65,15 @@ def enforce(db: Database, mode: Mode, now: datetime) -> None:
                 f" {found.expected_r:+.1f} R, a pechem da sie wytlumaczyc najwyzej {found.limit_r:+.1f} R"
             )
             registry.suspend(db, name, actor="audytor", now=now, reason=reason)
-        ref = f"phone:slip:{name}:{now:%Y-%m}"
-        dear = found.trades >= FEWEST and found.slip_r > found.cost_r
-        if dear and not db.events(kind="strategy", ref=ref, limit=1):
-            text = (
-                f"poslizgi w {name} kosztuja srednio {found.slip_r:.2f} R na transakcje, a badanie"
-                f" zakladalo {found.cost_r:.2f} R na wszystkie koszty razem"
-            )
-            payload = {"strategy": name, "message": text}
-            db.log("audytor", "strategy", payload, now=now, ref=ref, severity="warning")
+    costs = performance.costs(db, mode, trading_day(now), performance.WINDOWS[0])
+    ref = f"phone:costs:{now:%Y-%m}"
+    if costs and costs.dear and not db.events(kind="strategy", ref=ref, limit=1):
+        text = (
+            f"koszty sa {costs.times:.1f} raza wieksze niz w badaniu (srednio z ostatnich {costs.trades}"
+            " transakcji), a z takimi badane strategie glownie traca: poszukaj tanszego brokera,"
+            " szczegoly w desk report"
+        )
+        db.log("audytor", "strategy", {"message": text}, now=now, ref=ref, severity="warning")
 
 
 def _promise(db: Database, name: str) -> Score | None:
@@ -121,14 +118,4 @@ def _judge(name: str, promise: Score, trades: list[sqlite3.Row]) -> Review:
         total_r=float(results.sum()),
         expected_r=expected,
         limit_r=expected - SURE * scatter * n**0.5,
-        slip_r=float(np.mean([slippage(t) for t in trades])) if n else 0.0,
-        cost_r=promise.cost_r,
     )
-
-
-def slippage(trade: sqlite3.Row) -> float:
-    """What the fills of one trade cost beyond the prices asked for, in units of the planned risk."""
-    side, stop = trade["side"], trade["stop_distance"]
-    entry = side * (trade["fill_price"] - trade["requested_price"])
-    beyond = side * (trade["sl"] - trade["close_price"]) if trade["exit_reason"] == "STOP" else 0.0
-    return float((entry + beyond) / stop)

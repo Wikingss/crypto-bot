@@ -13,7 +13,7 @@ from desk.config import BrokerSettings, Secrets, Settings
 from desk.context import Context
 from desk.data.barstore import BarStore
 from desk.domain import Mode
-from desk.store.db import Database, Event, insert, iso
+from desk.store.db import Database, Event, dumps, insert, iso
 from tests.factories import equity, intent
 from tests.supervisor_doubles import ALERTS, PINGS, FakeClock
 
@@ -85,6 +85,24 @@ def test_a_day_is_summed_up_in_four_short_lines(db):
         "Sygnaly: brak",
         "Problemy: brak",
     ]
+
+
+def test_the_costs_of_the_broker_stand_beside_those_of_the_study(db):
+    equity(db, NOW, 1000)
+    context = dumps({"quote_spread": 0.60, "study_spread": 0.52})
+    for hours in range(3):  # 1 USD of the price is 0.25 USD here
+        closed = NOW - timedelta(hours=hours)
+        intent(db, closed, net=1.0, context=context, requested_price=3600.0, fill_price=3600.04)
+    assert "Koszty transakcji (srednio z 3): spread 0.150" in reports.daily(db, Mode.DRY_RUN, TUESDAY)
+    board.post(db, account(), NOW)
+    lines = reports.daily(db, Mode.DRY_RUN, TUESDAY).splitlines()
+    assert lines[2].startswith("Srednio na sesje")
+    assert lines[3] == (
+        "Koszty transakcji (srednio z 3, w USD): spread 0.150, w badaniu 0.130;"
+        " poslizg i prowizja 0.010, w badaniu 0.033"
+    )
+    equity(db, NOW, 1000, mode="DEMO")
+    assert "Koszty" not in reports.daily(db, Mode.DEMO, TUESDAY)
 
 
 def signal(db: Database, now: datetime, ok: bool, mode: str = "DRY_RUN") -> None:

@@ -12,7 +12,7 @@ import threading
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,6 +32,7 @@ from desk.domain import Check, Mode, OrderRequest, Side, SymbolSpec
 from desk.lab import report, stops
 from desk.lab.universe import Unit, trials
 from desk.risk import RiskLimits
+from tests import wishes
 from tests.ai.doubles import Claude, error
 from tests.broker.fake_mt5 import CONSTANTS, FakeMt5, ManualClock
 from tests.factories import intent
@@ -274,23 +275,8 @@ def publish(
 def measured(
     desk: Desk, *, code: str | None = None, paid: dict[str, list[float]] | None = None, **found: list[float]
 ) -> None:
-    """The lab's stops beside its report: ten signals a month in each of these markets, with these stops.
-
-    `paid` holds the spreads of the study, in basis points for every hour. Without them it was one.
-    """
-    path = desk.ctx.settings.home / "research" / "results.json"
-    known = report.load(path)
-    rows = [
-        stops.Signals(trial=t.id, symbol=symbol, monthly=10.0, stops=found.get(symbol, []))
-        for t in known.trials
-        for symbol in t.symbols
-        if t.verdict != "REJECTED"
-    ]
-    spreads = {row.symbol: [1.0] * 24 for row in rows} | (paid or {})
-    made = stops.Stops(
-        code=code or known.code, start=date(2024, 1, 2), end=date(2026, 11, 13), signals=rows, spreads=spreads
-    )
-    report.save(made, path.with_name("stops.json"))
+    """The lab's stops beside its report, see `tests.wishes.measured`."""
+    wishes.measured(desk.ctx.settings.home, code=code, paid=paid, **found)
 
 
 def test_without_a_report_of_the_lab_nothing_may_trade_and_that_is_no_fault(desk):

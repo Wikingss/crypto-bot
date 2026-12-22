@@ -11,6 +11,7 @@ from typing import ClassVar
 import numpy as np
 
 from desk.lab import report as lab
+from desk.lab import stops
 from desk.lab.universe import Trial, Unit
 from desk.lab.verdict import judge
 from desk.markets import MARKETS, Group
@@ -154,3 +155,33 @@ def study(
 
 def published(verdicts: Mapping[Trial, str], home: Path, *, quarter: date = date(2027, 1, 1)) -> None:
     lab.save(study(verdicts, quarter=quarter), home / "research" / "results.json")
+
+
+def measured(
+    home: Path,
+    *,
+    code: str | None = None,
+    paid: Mapping[str, list[float]] | None = None,
+    **found: list[float],
+) -> None:
+    """The lab's stops beside its report: ten signals a month in each of these markets, with these stops.
+
+    `paid` holds the spreads of the study, in basis points for every hour. Without them it was one.
+    """
+    folder = home / "research"
+    known = lab.load(folder / "results.json")
+    assert known is not None
+    rows = [
+        stops.Signals(trial=t.id, symbol=symbol, monthly=10.0, stops=found.get(symbol, []))
+        for t in known.trials
+        for symbol in t.symbols
+        if t.verdict != "REJECTED"
+    ]
+    made = stops.Stops(
+        code=code or known.code,
+        start=date(2024, 1, 2),
+        end=date(2026, 11, 13),
+        signals=rows,
+        spreads={row.symbol: [1.0] * 24 for row in rows} | dict(paid or {}),
+    )
+    lab.save(made, folder / "stops.json")

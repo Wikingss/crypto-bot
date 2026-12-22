@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import traceback
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import closing, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
@@ -23,14 +23,15 @@ from desk.broker.choose import choose
 from desk.broker.mt5 import RES_E_FAIL, RES_E_INTERNAL_FAIL, RES_E_NO_MEMORY, Mt5Broker
 from desk.broker.paper import PaperBroker
 from desk.broker.replay import ReplayClock, ReplayMarket
-from desk.clock import Clock, flat_deadline, is_market_open, is_session, trading_day
+from desk.clock import NEW_YORK, Clock, flat_deadline, is_market_open, is_session, trading_day
 from desk.config import Settings
 from desk.context import Context
 from desk.data.barstore import BarStore
 from desk.domain import Account, Check, ExitReason, Mode, Quote, Terminal
 from desk.execution import Executor, Holding, flatten, intent_id
 from desk.history import Tape
-from desk.lab.report import load
+from desk.lab import stops
+from desk.lab.report import LabReport, load
 from desk.markets import MARKETS, Group
 from desk.performance import opening
 from desk.pulse import Pulse
@@ -103,6 +104,8 @@ class _Day:
     tapes: dict[str, Tape]
     """Those that can be used. One of them is also unread while its beginning is still missing."""
     signals: Signals
+    paid: Mapping[str, Sequence[float]]
+    """The spread of every market in the study, in basis points for each hour in New York."""
     heard: list[Opinion] = field(default_factory=list)
     """What the strategies have said and nobody has dealt with yet. They say it once for each bar."""
     wishes: list[Opinion] = field(default_factory=list)
@@ -319,7 +322,7 @@ class Trader:
 
     def _new_day(self, books: _Books, now: datetime) -> _Day:
         self._busy("wybor instrumentow")
-        learn(self._db, self._settings.home, now)
+        study = learn(self._db, self._settings.home, now)
         audit.enforce(self._db, books.mode, now)
         choices = choose(self._market, self._settings.symbols)
         symbols = {market: choice.symbol for market, choice in choices.items()}
@@ -339,7 +342,9 @@ class Trader:
         self._say("system", text, ref="day")
         again = dict.fromkeys(absent, now + _DAY_AGAIN)
         signals = Signals(tapes, self._quiet)
-        return _Day(trading_day(now), now, symbols, unread, tapes, signals, again=again, absent=absent)
+        known = stops.load(self._settings.home / "research" / "stops.json", study) if study else None
+        paid = known.spreads if known else {}
+        return _Day(trading_day(now), now, symbols, unread, tapes, signals, paid, again=again, absent=absent)
 
     def _look_for_absent(self, day: _Day) -> None:
         """One answer that did not come must not cost a market its day."""
@@ -533,6 +538,7 @@ class Trader:
                 windows=self._windows(wish.market, now),
             )
             verdict = gate.examine(desk, place, signal, entry, self._settings.risk, books.broker)
+            signal = replace(signal, context=signal.context | _spreads(quote, day.paid.get(wish.market), now))
         if young and verdict.worth_waiting:
             return False
         payload = {
@@ -883,8 +889,14 @@ def _terminal_view(terminal: Terminal) -> board.TerminalView:
     )
 
 
-def learn(db: Database, home: Path, now: datetime) -> None:
-    """Take over the published study. A file that cannot be read changes nothing."""
+def _spreads(quote: Quote, paid: Sequence[float] | None, now: datetime) -> dict[str, float]:
+    """What the broker charges now and what the study has paid at this hour, for `performance.costs`."""
+    studied = paid[now.astimezone(NEW_YORK).hour] / 1e4 * quote.mid if paid else 0.0
+    return {"quote_spread": quote.spread, "study_spread": studied} if studied else {}
+
+
+def learn(db: Database, home: Path, now: datetime) -> LabReport | None:
+    """Take over the published study and return it. A file that cannot be read changes nothing."""
 
     def warn(text: str, ref: str) -> None:
         if not db.events(kind="strategy", ref=ref, limit=1):
@@ -898,12 +910,13 @@ def learn(db: Database, home: Path, now: datetime) -> None:
         reason = str(exc) if isinstance(exc, registry.RegistryError) else type(exc).__name__
         text = f"nie moge przyjac wynikow badania z research/results.json ({reason}), zostaja poprzednie"
         warn(text, f"study:{now:%Y-%m-%d}")
-        return
+        return None
     if report is not None and report.quarter is not None:
         months = report.quarter.year * 12 + report.quarter.month + 2
         if now.date() >= date(months // 12, months % 12 + 1, 1):
             text = f"badanie strategii bylo na kwartal od {report.quarter}, pora je powtorzyc"
             warn(text, f"study:{now:%Y-%m}")
+    return report
 
 
 # -- the process ---------------------------------------------------------------------------------------
