@@ -31,7 +31,9 @@ Co z tego wynika:
 - **20 USD dziennie na 1000 USD jest poza zasięgiem w każdym wariancie.** To około 400 USD miesięcznie. Najlepszy z 35 miesięcy przy najwyższym ryzyku dał 225 USD. Nawet w tych dobrych latach na minusie kończyło się od 27% do 56% miesięcy, zależnie od konta.
 - Kolumny 2024–2026 są zbyt ładne. Te cztery strategie wybrałem, znając już te lata.
 - **Na 1000 USD o wszystkim decyduje najmniejsza pozycja u brokera.** U zwykłego brokera wchodzi 13% transakcji i ani jedna na złocie, bo najmniejsza pozycja ryzykuje za dużo.
-- Tabela zakłada, że na indeksach najmniejsza pozycja to 0,10 USD na punkt. Na 1000 USD mieści się wtedy praktycznie tylko S&P 500. Nasdaq i DAX potrzebują 0,02 USD na punkt. Gdy broker pozwala dopiero od 1 USD na punkt, a na złocie od 1 uncji, konto 1000 USD nie zawarłoby przez te 35 miesięcy **ani jednej transakcji**. Sprawdź to przed wyborem brokera: [INSTALACJA.md](INSTALACJA.md).
+- Tabela zakłada, że na indeksach najmniejsza pozycja to 0,10 USD na punkt. Na 1000 USD mieści się wtedy tylko część sygnałów na S&P 500, a na Nasdaq i DAX prawie żaden. Pozycje dziesięć razy mniejsze dałyby więcej transakcji, ale nie więcej pieniędzy: średni miesiąc z lat 2024–2026 wyszedłby 0, +8 i +10 USD zamiast +1, +9 i +11, a z lat 2010–2023 taki sam jak w tabeli. Prawie cały zysk z ostatnich trzech lat był ze złota.
+- W samym 2026 roku ceny wahały się mocniej, więc na 1000 USD mieściło się mniej: przy złocie od 0,01 uncji średnio 29 transakcji i +9 USD miesięcznie, od 0,1 uncji 16 transakcji i +6 USD, od 1 uncji 8 transakcji i +2 USD.
+- Gdy broker pozwala na indeksach dopiero od 1 USD na punkt, a na złocie od 1 uncji, konto 1000 USD nie zawarłoby przez te 35 miesięcy **ani jednej transakcji**. Sprawdź to przed wyborem brokera: [INSTALACJA.md](INSTALACJA.md).
 - Większe ryzyko powiększa wahania w obie strony. W gorszym wariancie powiększa też średnią stratę.
 - Serwer kosztuje około 20–24 USD miesięcznie. Przy 1000 USD i ryzyku 0,25% to więcej niż średni miesiąc w lepszym wariancie.
 

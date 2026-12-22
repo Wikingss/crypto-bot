@@ -30,7 +30,8 @@ TIMEOUT = httpx.Timeout(5)
 REMINDER = timedelta(days=1)
 
 _KEY = "alerts"
-_LENGTH = 800
+#: Enough for the longest summary of a day. The service itself takes 4096.
+_LENGTH = 1600
 
 
 def passed(since: datetime, now: datetime, span: timedelta) -> bool:

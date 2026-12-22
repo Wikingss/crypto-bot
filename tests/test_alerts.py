@@ -296,9 +296,16 @@ def test_prices_amounts_and_times_are_not_mistaken_for_account_numbers(db, inter
 def test_a_text_without_end_or_with_control_characters_becomes_a_short_line(db, internet, alerts):
     assert alerts.say("a\x00b\x1b[31m\r\n" + "x" * 10_000) is True
     (message,) = internet.messages
-    assert len(message.encode()) < 1000
+    assert len(message.encode()) < 2000
     assert "\x00" not in message
     assert "\x1b" not in message
+
+
+def test_the_longest_summary_of_a_day_arrives_whole(db, internet, alerts):
+    summary = "Wynik dnia: -10.25\n" * 78  # 1482 characters
+    critical(db, summary)
+    alerts.flush(NOW)
+    assert summary.strip() in internet.messages[0]
 
 
 def test_an_event_without_a_message_shows_its_fields(db, internet, alerts):

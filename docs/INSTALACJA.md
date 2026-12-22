@@ -60,14 +60,16 @@ Przy 1000 USD i ryzyku 0,25% jedna transakcja może stracić 2,50 USD. Najmniejs
 
 To warunki ze stron brokerów z grudnia 2026, niesprawdzone w terminalu.
 
-Sprawdź też indeksy, bo z nich korzystają trzy z czterech strategii. Ile powinna być warta najmniejsza pozycja na koncie 1000 USD:
+**Najważniejsze jest złoto.** W badaniu to z niego był prawie cały zysk z lat 2024–2026. Mniejsze pozycje na indeksach dają więcej transakcji, ale nie dawały więcej pieniędzy. Tyle sygnałów mieściło się na koncie 1000 USD w 2026 roku, zależnie od najmniejszej pozycji u brokera:
 
-| Indeks | Najwyżej |
-|---|---|
-| S&P 500 | 0,10 USD na punkt |
-| Nasdaq 100 i DAX | 0,02 USD na punkt |
+| Rynek | Dobra najmniejsza pozycja | Za duża |
+|---|---|---|
+| Złoto | 0,01 uncji: wszystkie sygnały | 0,1 uncji: 26%, od sierpnia 54% |
+| S&P 500 | 0,05 USD na punkt: 94% | 0,10 USD na punkt: 31% |
+| Nasdaq 100 | 0,01 USD na punkt: 85% | 0,02 USD na punkt: 28% |
+| DAX | 0,01 USD na punkt: 98% | 0,02 USD na punkt: 41% |
 
-Przy 0,10 USD na punkt mieści się połowa sygnałów na S&P 500, a na Nasdaq i DAX prawie żaden. W terminalu policzysz to tak: prawy przycisk na instrumencie, **Specification**, potem **Contract size** razy **Minimal volume**. Gdy wychodzi 1 USD na punkt, a złoto jest od 1 uncji, konto 1000 USD nie zawrze ani jednej transakcji.
+W terminalu policzysz to tak: prawy przycisk na instrumencie, **Specification**, potem **Contract size** razy **Minimal volume**. Gdy na indeksach wychodzi 1 USD na punkt, a złoto jest od 1 uncji, konto 1000 USD nie zawrze ani jednej transakcji.
 
 Liczy się też spread, czyli różnica między ceną kupna i sprzedaży. Badanie zakładało na złocie około 0,60 USD, na S&P 500 0,8 punktu, na Nasdaq 1,3, a na DAX 3 punkty (przy cenach z listopada 2026). Przy kosztach dwa razy wyższych na indeksach prawie nic nie zostaje: [tabela w wynikach badania](BADANIE.md#cztery-eksperymenty). Po zalogowaniu porówna to za Ciebie `desk doctor`.
 
@@ -174,7 +176,7 @@ Przeczytaj też linie z `uwaga`. Najważniejsza jest `symbols`. Mówi, jaka czę
 | W linii `symbols` | Co znaczy |
 |---|---|
 | `zloto 50% sygnalow` | przy połowie sygnałów na złocie najmniejsza pozycja mieści się w limicie, resztę system odrzuci |
-| `razem okolo 14 sygnalow miesiecznie` | tyle sygnałów w miesiącu zmieści się na koncie, jeśli będzie ich tyle co w latach 2024–2026; transakcji będzie trochę mniej, bo część zatrzymają inne zasady |
+| `razem okolo 14 sygnalow miesiecznie` | tyle sygnałów w miesiącu zmieści się na koncie, jeśli będzie ich tyle co w latach 2024–2026; transakcji będzie mniej, bo część zatrzymają inne zasady, na przykład limit pozycji otwartych naraz |
 | `wiec system nie zawrze zadnej transakcji` | najmniejsza pozycja jest wszędzie za duża |
 | `broker nie ma: …` | system nie znalazł tego rynku; jeśli broker nazywa go inaczej, wpisz tę nazwę w `desk.toml` |
 | `nie wiadomo: …` | broker nie podał warunków albo historii tego rynku, powód stoi w nawiasie; otwórz wykres M1 tego rynku, odczekaj kilka minut i powtórz `desk doctor` |
@@ -248,8 +250,13 @@ powershell -ExecutionPolicy Bypass -File C:\desk\deploy\windows\install.ps1 -Sto
 Na telefon ma przyjść wiadomość od healthchecks.io. To jedyny alarm, który działa, gdy serwer nie żyje. Potem włącz system, uruchamiając `install.ps1` bez `-Stop`.
 
 5. Zostaw system na co najmniej 4 dni handlu bez ingerencji.
+6. W sobotę każ mu przeżyć te same dni jeszcze raz, na zapisanych cenach. Wpisz datę poniedziałku i liczbę dni, w które rynek działał. W tygodniu z Bożym Narodzeniem i w tygodniu z Nowym Rokiem są cztery:
 
-**Sprawdzenie:** `desk report` pokazuje sygnały, a w panelu na stronie Decyzje każdy z nich ma odpowiedź: transakcja na papierze albo powód odmowy. Nie ma też czerwonych alarmów, których nie rozumiesz.
+```powershell
+desk replay --start 2026-12-28 --days 4
+```
+
+**Sprawdzenie:** `desk report` pokazuje sygnały, a w panelu na stronie Decyzje każdy z nich ma odpowiedź: transakcja na papierze albo powód odmowy. Nie ma też czerwonych alarmów, których nie rozumiesz. Odtworzenie kończy się akapitem, który zaczyna się od `Sygnaly zgodne`. Inne zakończenia objaśnia [obsługa](OBSLUGA.md#odtworzenie-tygodnia). Dopiero potem przejdź do punktu 10.
 
 ## 10. Włączenie zleceń na demo
 

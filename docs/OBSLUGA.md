@@ -45,7 +45,11 @@ Wyłącznika nie da się zwolnić z panelu. Po sposobie 4 włącz też z powrote
 
 ## Codziennie
 
-Po każdej sesji na telefon przychodzi podsumowanie dnia. Jeśli przyszło, nie ma w nim alarmów ani wiersza `Nowe pozycje: WSTRZYMANE`, nic nie musisz robić. Dokładniej pokazują to panel i:
+Po każdej sesji, krótko po 23:00 czasu polskiego, na telefon przychodzi podsumowanie dnia. Jeśli przyszło, w wierszu `Problemy` stoi `brak` i nie ma wiersza `Nowe pozycje: WSTRZYMANE`, nic nie musisz robić.
+
+Gdy są problemy, podsumowanie wymienia najwyżej pięć: najpierw alarmy, potem najnowsze ostrzeżenia. Znajdź je w tabelach niżej. Wszystkie są w panelu, na stronie Alerty. Poniedziałkowe podsumowanie obejmuje też weekend.
+
+Dokładniej pokazują to panel i:
 
 ```powershell
 desk status
@@ -56,7 +60,9 @@ Wiersze zaczynające się od `!` wymagają uwagi. Dzień bez transakcji jest nor
 
 ## Wiadomości na telefonie
 
-Alarmy mają tytuł `Trading desk: ALARM`, pozostałe wiadomości `Trading desk`. Wszystkie są też w panelu, na stronie Alerty. Wiadomość może przyjść dwa razy, to nie jest osobne zdarzenie.
+Alarmy mają tytuł `Trading desk: ALARM`, pozostałe wiadomości `Trading desk`. Wiadomość może przyjść dwa razy, to nie jest osobne zdarzenie.
+
+Alarmy i ostrzeżenia są też w panelu, na stronie Alerty. Nie ma tam podsumowań dnia (pokaże je `desk report`), wiadomości o starcie i o końcu kłopotu ani wiadomości `baza danych nie odpowiada`, bo wtedy nie ma jej gdzie zapisać.
 
 ### Działaj od razu
 
@@ -72,6 +78,7 @@ Alarmy mają tytuł `Trading desk: ALARM`, pozostałe wiadomości `Trading desk`
 | `baza danych nie odpowiada` | Coś blokuje plik bazy. Po 2 minutach program sam zamyka pozycje. | Zamknij programy, które otwierają `desk.db`. Gdy to nie one, uruchom serwer ponownie. |
 | `baza danych jest uszkodzona` albo `dziennik zmieniony poza programem` | Baza danych nie przeszła codziennej kontroli. | [Przywróć kopię](#kopie-i-przywracanie). |
 | `… nie daje znaku zycia i nie daje sie zatrzymac` | Część programu wisi i nie da się jej uruchomić od nowa. | Uruchom serwer ponownie, a pozycje sprawdź w telefonie. |
+| `… nie da sie uruchomic (…)` | Windows nie pozwala uruchomić części programu, najczęściej przez program antywirusowy albo brak miejsca. | Sprawdź wolne miejsce i historię programu antywirusowego, potem uruchom `install.ps1`. Pozycje sprawdź w telefonie. |
 | Alarm z healthchecks.io | Milczy cały serwer albo internet, albo system jest zatrzymany. | Połącz się przez Tailscale. Gdy się nie da, użyj konsoli dostawcy serwera, a pozycje sprawdź w telefonie. |
 
 ### Sprawdź jeszcze tego dnia
@@ -92,6 +99,9 @@ Alarmy mają tytuł `Trading desk: ALARM`, pozostałe wiadomości `Trading desk`
 | `nowe badanie dopuscilo strategie: …` | Nowe wyniki badania dopuściły te strategie. Handlują na demo także przy wyłączonych eksperymentach. | Jeśli to nie Ty powtórzyłeś badanie ani nie zaktualizowałeś programu, naciśnij wyłącznik i sprawdź, kto ma dostęp do serwera. |
 | `W kalendarzu programu brakuje` albo `Rozne terminy` | Nie wiadomo, kiedy jest ważna publikacja. W tym czasie system nie otwiera pozycji. | Zaktualizuj program. Terminy sięgają listopada 2027. |
 | `dysk jest prawie pelny` | Zostało mniej niż 2 GB. | Usuń zbędne pliki z serwera. |
+| `nie udalo sie zrobic kopii bazy: …` (w podsumowaniu dnia) | Po tej sesji nie ma kopii. Handel działa dalej. | Sprawdź wolne miejsce, potem wpisz `desk backup`. |
+| `powiadomienie na telefon: nie dochodzi (…)` (w podsumowaniu dnia) | Przez jakiś czas nic nie docierało na telefon. Wpis bez `znowu dochodzi` na końcu znaczy, że nadal nie dociera. | Zaległe wiadomości przyjdą same. Gdy wpis wraca codziennie, porównaj adres w `.env` z nazwą w aplikacji ntfy. |
+| `nie moge przyjac wynikow badania …` (w podsumowaniu dnia) | Plik z wynikami badania jest uszkodzony albo ktoś go zmienił. Działają poprzednie wyniki. | Uruchom `update.ps1`. Jeśli wpis wróci, prześlij go osobie, która poprawia program. |
 | `trader zatrzymany przez blad …` albo `nadzorca, …` | Błąd w programie. Przy pierwszym pozycje zostały zamknięte, a handel startuje od nowa. | Prześlij treść razem z plikami z `C:\desk\var\logs` osobie, która poprawia program. |
 | `liczba procesow, ktore nadal dzialaja` | System jest wyłączony, ale coś po nim zostało. | Uruchom serwer ponownie. |
 
@@ -105,11 +115,12 @@ Alarmy mają tytuł `Trading desk: ALARM`, pozostałe wiadomości `Trading desk`
 | `proces nie daje znaku zycia, zatrzymany` albo `proces zakonczyl sie sam` | Część programu zawisła albo padła kilka razy z rzędu. Nadzorca uruchamia ją od nowa, a gdy handel zawiśnie drugi raz w ciągu godziny, także terminal. Przy powtórkach zajrzyj do `C:\desk\var\logs`. |
 | `znowu pracuje`, `polaczenie z brokerem wrocilo`, `baza danych znowu odpowiada`, `wylacznik awaryjny zwolniony` | Wcześniejszy kłopot minął. |
 | `… SUSPENDED: …` z nazwą strategii (przychodzi jako ALARM) | Strategia została wstrzymana. Jeśli sam ją wstrzymałeś, to tylko potwierdzenie. W innym wypadku miała błąd albo wynik wyraźnie gorszy niż w badaniu. Nie przywracaj jej bez zrozumienia powodu. |
-| `i … kolejnych, ostatni: …` | Przyszło naraz wiele wiadomości. Wszystkie są w panelu, na stronie Alerty. |
+| `i … kolejnych, ostatni: …` | Przyszło naraz wiele wiadomości. Alarmy i ostrzeżenia z tej chwili są w panelu, na stronie Alerty. |
+| `ForexFactory: kalendarza nie pobrano …` albo `Fed: kalendarza nie pobrano …` (w podsumowaniu dnia) | Strona z terminami publikacji przez chwilę nie odpowiadała. Program ma własny kalendarz i próbuje dalej. |
 | `przerwa w handlu … wedlug AI, powod w panelu` (w podsumowaniu dnia) | Agent znalazł zapowiedź ważnego wydarzenia. Przez najwyżej 4 godziny nie będzie nowych pozycji, otwarte zostają. Godziny są w UTC: w Polsce zimą jest godzinę później, latem dwie. Powód i cytat są w panelu, na stronie AI. |
 | `researcher: …`, `auditor: …` albo `scientist: …` z końcówką `sprobuje ponownie o …` (w podsumowaniu dnia) | Agent AI nie dostał odpowiedzi i spróbuje jeszcze najwyżej trzy razy. Drugi wpis, już bez tej końcówki, znaczy, że tego przeglądu najpewniej nie będzie. Handel działa bez zmian. |
 
-Niektóre ostrzeżenia nie przychodzą osobno na telefon. Są w panelu, na stronie Alerty, a część z nich w podsumowaniu dnia. Najważniejsze trzy:
+Niektóre ostrzeżenia nie przychodzą osobno na telefon, tylko w podsumowaniu dnia. Najważniejsze trzy:
 
 - `terminal nie odpowiada, zostanie uruchomiony od nowa`: gdy MetaTrader przez kilka minut nie wpuszcza programu, system sam go zamyka i otwiera. Jeśli chcesz dłużej pracować w terminalu, zatrzymaj najpierw system.
 - `w kalendarzu programu zabraknie …`: kończą się zapisane terminy publikacji. Zaktualizuj program.
@@ -174,15 +185,24 @@ Limitów nie da się podnieść powyżej granic zapisanych w kodzie. Możesz je 
 3. Zainstaluj aktualizacje Windows i uruchom serwer ponownie. Same się nie instalują, wyłączył to `harden.ps1`.
 4. Po restarcie sprawdź `desk status`, a w poniedziałek rano `desk doctor`. Terminal mógł się w międzyczasie sam zaktualizować.
 
-Po pierwszym tygodniu symulacji zrób jeszcze jeden sprawdzian, z datą poniedziałku tego tygodnia:
+Zdalny pulpit zamykaj krzyżykiem, nigdy przez „Wyloguj”.
+
+### Odtworzenie tygodnia
+
+Po pierwszym tygodniu symulacji odtwórz te dni:
 
 ```powershell
 desk replay --start 2027-01-11 --days 5
 ```
 
-System przeżywa wtedy te same dni jeszcze raz, na zapisanych cenach. Ostatni akapit powinien zaczynać się od `Sygnaly zgodne`, a w alarmach z tego tygodnia nie powinno być `notowania z sesji … niepelne`. Gdy zobaczysz `Sygnaly ROZNE`, prześlij cały wynik osobie, która poprawia program.
+`--start` to poniedziałek, a `--days` liczba dni, w które rynek działał. W tygodniu ze świętem jest ich mniej niż pięć, a program podpowie ile. System przeżywa wtedy te same dni jeszcze raz, na zapisanych cenach. Sygnały mają wyjść takie same. Transakcje i wynik mogą się różnić, bo w odtworzeniu nie ma opóźnień ani przerw. Tak kończy się wynik:
 
-Zdalny pulpit zamykaj krzyżykiem, nigdy przez „Wyloguj”.
+| Początek ostatniego akapitu | Co zrobić |
+|---|---|
+| `Sygnaly zgodne` | Nic, tak ma być. |
+| `Sygnaly ROZNE` | Prześlij cały wynik osobie, która poprawia program. Najpierw sprawdź, czy w alarmach z tego tygodnia nie ma `notowania z sesji … niepelne`, bo wtedy ceny są niepełne i różnica nic nie mówi. |
+| `Sygnalow nie ma z czym porownac` | System w te dni nie pracował albo nie miał połączenia z brokerem. Odtwórz inny tydzień. |
+| `Sygnalow nie bylo jak porownac` | W te dni żadna strategia nic nie znalazła. Powtórz po następnym tygodniu. |
 
 ## Zmiana ustawień, aktualizacja, wyłączenie
 
@@ -274,6 +294,6 @@ Jeden miesiąc odpowiada na pytanie, czy system działa. Na pytanie, czy zarabia
 | Czy wynik pasuje do badania? | panel, strategie | żadna nie została wstrzymana za wynik |
 | Czy to się opłaca? | wynik minus serwer i API | patrz [liczby z badania](BADANIE.md) |
 
-Ujemny miesiąc nie znaczy, że system jest zepsuty, a dodatni nie znaczy, że zarabia. Do oceny wyniku potrzeba co najmniej 120 dni i 200 transakcji.
+Ujemny miesiąc nie znaczy, że system jest zepsuty, a dodatni nie znaczy, że zarabia. Do oceny wyniku potrzeba co najmniej 120 dni i 200 transakcji. W tempie z 2026 roku 200 transakcji na koncie 1000 USD zbiera się około 7 miesięcy przy złocie od 0,01 uncji, ponad rok przy 0,1 uncji i dwa lata przy 1 uncji.
 
 Ten program nie obsługuje prawdziwych pieniędzy i odmówi pracy na takim rachunku. Zanim ktokolwiek zacznie o tym myśleć, przeczytaj [co musi się stać przed prawdziwymi pieniędzmi](STAN.md#zanim-ktoś-wpłaci-prawdziwe-pieniądze) i [czego badanie nie mówi](BADANIE.md#czego-to-badanie-nie-mówi).

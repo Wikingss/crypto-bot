@@ -32,7 +32,7 @@ from desk.alerts import PHONE, Address, Alerts, Backoff, passed
 from desk.clock import Clock, is_session, trading_day
 from desk.context import DEFAULT_CONFIG, Context
 from desk.domain import Mode
-from desk.reports import AHEAD, LABELS, WARSAW, alive, daily, discreet, halted, private, unsettled
+from desk.reports import AHEAD, LABELS, SUMMARY, WARSAW, alive, daily, discreet, halted, private, unsettled
 from desk.store.db import Database, JournalBroken, iso
 
 #: Every process of the desk and the command that runs it.
@@ -626,7 +626,7 @@ class Supervisor:
         now, db = self._now(), self._ctx.db
         if (day := last_session(now - SETTLED)) == self._summed:
             return
-        mode, ref = switches.mode(db), f"{PHONE}summary:{day}"
+        mode, ref = switches.mode(db), f"{SUMMARY}{day}"
         if performance.days(db, mode, day, 1) and not db.events(ref=ref, limit=1):
             db.log("supervisor", "system", {"message": daily(db, mode, day, now=now)}, now=now, ref=ref)
         self._summed = day

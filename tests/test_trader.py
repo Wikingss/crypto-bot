@@ -2615,12 +2615,28 @@ def test_a_replay_knows_its_strategies_from_the_first_moment_on(recorded, monkey
     assert [e.ts for e in recorded.db.events(kind="strategy")] == [opening(date(2026, 10, 12))]
 
 
-@pytest.mark.parametrize(("now", "over"), [("2026-10-12T20:59", 0), ("2026-10-13T20:59", 1)])
-def test_only_sessions_that_are_over_can_be_replayed(recorded, now, over):
+@pytest.mark.parametrize(
+    ("now", "start", "said"),
+    [
+        ("2026-10-12T20:59", "2026-10-12", "od 2026-10-12 nie ma jeszcze zakonczonej sesji. Wpisz wczesn"),
+        (
+            "2026-10-13T20:59",
+            "2026-10-12",
+            "zakonczonych sesji od 2026-10-12 jest dopiero: 1. Wpisz --days 1",
+        ),
+        (
+            "2027-01-02T12:00",
+            "2026-12-28",
+            "zakonczonych sesji od 2026-12-28 jest dopiero: 4. Wpisz --days 4",
+        ),
+    ],
+    ids=["none", "one", "the week of New Year"],
+)
+def test_only_sessions_that_are_over_can_be_replayed(recorded, now, start, said):
     """The collector goes on writing: a day that still runs would end with the last price it has by now."""
     recorded = replace(recorded, clock=ManualClock(datetime.fromisoformat(f"{now}+00:00")))
-    with pytest.raises(ValueError, match=f"2026-10-12.*: {over},"):
-        trader.prepare(recorded, start=date(2026, 10, 12), days=2)
+    with pytest.raises(ValueError, match=said):
+        trader.prepare(recorded, start=date.fromisoformat(start), days=5)
 
 
 @pytest.mark.parametrize(

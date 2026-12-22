@@ -10,7 +10,7 @@ Stan na 22 grudnia 2026.
 
 | Część | Sprawdzone na prawdziwym | Tylko na udawanym |
 |---|---|---|
-| Instalacja, aktualizacja, powrót do starej wersji, start po zalogowaniu | Windows Server 2022 i 2025 | |
+| Instalacja, aktualizacja, powrót do starej wersji | Windows Server 2022 i 2025 | |
 | Badanie strategii | notowania 13 rynków z lat 2010–2026 | |
 | Pętla handlowa: sygnały, limity, zamykanie na koniec dnia | 20 nagranych sesji, transakcje zgodne z badaniem | |
 | Połączenie z MetaTraderem | instalacja, start, zamknięcie i ponowny start terminala, odmowa bez zalogowania | rachunek, ceny, historia, zegar serwera |
@@ -25,6 +25,8 @@ Stan na 22 grudnia 2026.
 | Zamknięcie zdalnego pulpitu przed internetem | zapora Windows Server | Tailscale |
 | Kopie bazy, przywracanie, kontrola dziennika | tak | |
 
+Windows Server 2022 i 2025 to jednorazowe komputery, które GitHub włącza na czas testu i zaraz potem kasuje. Na Twoim serwerze nikt jeszcze niczego nie uruchamiał.
+
 Liczby i sposób sprawdzania: [TESTY.md](TESTY.md).
 
 ## Czego nikt jeszcze nie sprawdził
@@ -35,7 +37,7 @@ Liczby i sposób sprawdzania: [TESTY.md](TESTY.md).
 | Czy Twój broker ma dość małe pozycje na 1000 USD i czy nie jest za drogi | `desk doctor` po zalogowaniu, linie `symbols` i `spreads` |
 | Jakość i prawdziwy koszt przeglądów AI | pierwszy dzień z kluczem; limit 0,50 USD dziennie działa od pierwszego zapytania |
 | Praca bez przerwy dłużej niż @LONGEST@ | pierwszy tydzień w symulacji |
-| Automatyczne logowanie po restarcie serwera i Tailscale razem z zaporą | punkty 7 i 9 instalacji |
+| Start po zalogowaniu, automatyczne logowanie po restarcie serwera, Tailscale razem z zaporą | punkty 7 i 9 instalacji |
 | Panel w Safari i Firefoksie | otwórz i zobacz |
 | Czy zlecenia na prawdziwym rynku kosztowałyby tyle, ile zakłada badanie | demo tego nie pokaże, bo realizuje zlecenia lepiej niż prawdziwy rynek |
 
@@ -43,7 +45,7 @@ Liczby i sposób sprawdzania: [TESTY.md](TESTY.md).
 
 **Pieniądze**
 
-- Strategie handlują na czterech rynkach: złoto, S&P 500, Nasdaq 100 i DAX. Program zbiera i porównuje też srebro i 8 par walut, ale na nich nie handluje. Waluty traciły w badaniu w obu okresach, a srebro zarobiło odrobinę dopiero w latach 2024–2026, przedtem traciło. Kryptowalut nie ma.
+- Strategie handlują na czterech rynkach: złoto, S&P 500, Nasdaq 100 i DAX. Program zbiera i porównuje też srebro i 8 par walut, ale na nich nie handluje. Waluty traciły w badaniu w obu okresach. Srebro też: w latach 2010–2023 wszystkie 27 sprawdzonych ustawień, w latach 2024–2026 25 z 27. Kryptowalut nie ma.
 - Na 1000 USD przechodzi tylko część transakcji, u zwykłego brokera około 13% i żadna na złocie. Dlatego wybór brokera jest ważniejszy niż wszystko inne w tym projekcie: [INSTALACJA.md](INSTALACJA.md#wybór-brokera).
 - Miesiąc pokaże, czy system działa bez awarii. Nie pokaże, czy strategia zarabia: [BADANIE.md](BADANIE.md#czego-można-się-spodziewać-na-demo).
 - Prowizja brokera nie wchodzi do limitu jednej transakcji. Na złocie dodaje do straty około 0,7%, na walutach do 5%.
@@ -74,6 +76,6 @@ Liczby i sposób sprawdzania: [TESTY.md](TESTY.md).
 
 ## Zanim ktoś wpłaci prawdziwe pieniądze
 
-Ten program tego nie potrafi i tak zostało zaprojektowane. Jeden dobry miesiąc na demo nie jest powodem, żeby to zmienić. Potrzeba co najmniej 120 dni i 200 transakcji zgodnych z badaniem, umowy brokera, która pozwala na handel przez program, i własnego rachunku tej osoby. Prowadzenie cudzego rachunku może wymagać zezwolenia, a za jego brak grozi kara, więc zapytaj wcześniej prawnika.
+Ten program tego nie potrafi i tak zostało zaprojektowane. Jeden dobry miesiąc na demo nie jest powodem, żeby to zmienić. Potrzeba co najmniej 120 dni i 200 transakcji zgodnych z badaniem (przy 1000 USD to od pół roku do dwóch lat), umowy brokera, która pozwala na handel przez program, i własnego rachunku tej osoby. Prowadzenie cudzego rachunku może wymagać zezwolenia, a za jego brak grozi kara, więc zapytaj wcześniej prawnika.
 
 Różnice między tym systemem a pierwotnym planem opisuje [AUDYT.md](AUDYT.md).

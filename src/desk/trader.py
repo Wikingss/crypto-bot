@@ -973,8 +973,10 @@ def prepare(ctx: Context, *, start: date, days: int) -> Recording:
     db.query("PRAGMA synchronous = OFF")  # what is lost in a power cut can be played again
     # a day that still runs would end with the last price that the collector has so far
     over = sessions(start, trading_day(ctx.clock.now()) - timedelta(days=1))[:days]
-    if len(over) < days:
-        raise ValueError(f"zakonczonych sesji od {start} jest dopiero: {len(over)}, a --days to {days}")
+    if not over:
+        raise ValueError(f"od {start} nie ma jeszcze zakonczonej sesji. Wpisz wczesniejszy dzien")
+    if len(over) < days:  # a week with a holiday has less than five
+        raise ValueError(f"zakonczonych sesji od {start} jest dopiero: {len(over)}. Wpisz --days {len(over)}")
     learn(db, ctx.settings.home, opening(over[0]))
     return recordings.find(ctx.store, registry.entries(db), over)
 

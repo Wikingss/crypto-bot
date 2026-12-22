@@ -18,7 +18,7 @@ from desk import board, performance, switches
 from desk.clock import flat_deadline, is_session, trading_day
 from desk.context import Context
 from desk.domain import Mode
-from desk.store.db import Database, Event, iso
+from desk.store.db import Database, Event, iso, parse
 
 WARSAW = ZoneInfo("Europe/Warsaw")
 LABELS = {
@@ -30,10 +30,14 @@ LABELS = {
 }
 #: All processes share the clock of one computer, so a later time means that the clock was moved back.
 AHEAD = timedelta(seconds=5)
+#: Beginning of `ref` of the journal entry that holds the summary of a session; its date follows.
+SUMMARY = "phone:summary:"
 
 _STATES = {"ok": "pracuje", "busy": "zajety", "degraded": "dziala czesciowo", "error": "zglasza blad"}
 _ORIGIN = {"mt5": "RACHUNEK DEMO", "paper": "SYMULACJA", "replay": "ODTWARZANIE HISTORII"}
 _WEEKDAYS = ("poniedzialek", "wtorek", "sroda", "czwartek", "piatek", "sobota", "niedziela")
+#: So many different troubles are named one by one.
+_NAMED = 5
 
 # Six digits and more standing alone: an account or a ticket. Prices, amounts, fractions of a second
 # and strategy names (noise-123456) are none of these.
@@ -70,12 +74,41 @@ def daily(db: Database, mode: Mode, day: date, *, now: datetime | None = None) -
     if now and gate and _fresh(gate.time, now) and not gate.value.open:
         lines.append(_shut(gate.value))
 
-    found = list(problems(db, start, end))
+    found = list(problems(db, *_since_the_last(db, day, now)))
     alarms = [e for e in found if e.severity == "critical"]
     warnings = [e for e in found if e.severity != "critical"]
     lines.append(f"Problemy: {f'alarmy {len(alarms)}, ostrzezenia {len(warnings)}' if found else 'brak'}")
-    lines += [f"- {e.ts.astimezone(WARSAW):%H:%M} {_short(e)}" for e in (alarms + warnings)[:3]]
+    lines += [f"- {text}" for text in _named(alarms + warnings, day)]
     return "\n".join(lines)
+
+
+def _since_the_last(db: Database, day: date, now: datetime | None) -> tuple[datetime, datetime]:
+    """From the summary before to the one of this day, so that no evening and no weekend is left out.
+
+    Where none was sent, a session ends with its trading day. One that is being written reaches to `now`.
+    """
+    before = db.one(
+        "SELECT ts FROM events WHERE ref >= ? AND ref < ? ORDER BY ref DESC LIMIT 1",
+        (SUMMARY, f"{SUMMARY}{day}"),
+    )
+    last = performance.sessions(day - timedelta(days=10), day - timedelta(days=1))[-1]
+    start = parse(before["ts"]) if before else performance.opening(last + timedelta(days=1))
+    if sent := db.events(ref=f"{SUMMARY}{day}", limit=1):
+        return start, sent[0].ts
+    end = performance.opening(day + timedelta(days=1))
+    return start, max(end, now or end)
+
+
+def _named(found: Iterable[Event], today: date) -> Iterator[str]:
+    """Different troubles in the given order with their Polish time, each one once however often it came."""
+    same: dict[str, list[datetime]] = {}
+    for event in found:
+        same.setdefault(_short(event), []).append(event.ts.astimezone(WARSAW))
+    for text, times in list(same.items())[:_NAMED]:
+        often = f" ({len(times)} razy)" if len(times) > 1 else ""
+        yield f"{times[0]:{'%H:%M' if times[0].date() == today else '%d.%m %H:%M'}} {text}{often}"
+    if len(same) > _NAMED:
+        yield f"i jeszcze {len(same) - _NAMED}, wszystkie sa w panelu, na stronie Alerty"
 
 
 def _costs(paid: performance.Costs, currency: str) -> str:
@@ -199,8 +232,8 @@ def _trouble(ctx: Context, now: datetime) -> Iterator[_Line]:
     yield _Line(f"Alarmy na telefon: {reached}")
     recent = list(problems(ctx.db, now - timedelta(days=1), now + AHEAD))
     yield _Line(f"Alarmy i ostrzezenia z ostatniej doby: {len(recent) or 'brak'}")
-    for event in recent[:5]:
-        yield _Line(f"  {local(event.ts, now)} {_short(event)}")
+    for text in _named(recent, now.astimezone(WARSAW).date()):
+        yield _Line(f"  {text}")
 
 
 # -- facts that others need as well ----------------------------------------------------------------

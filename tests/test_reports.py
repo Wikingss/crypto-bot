@@ -61,6 +61,10 @@ def problem(
     db.log("trader", kind, {"message": text}, now=now, severity=severity)
 
 
+def problems_named(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.startswith("- ")]
+
+
 def halt(db: Database, reason: str, mode: str = "DRY_RUN") -> None:
     row = {"mode": mode, "account": "", "beyond": 0.0, "day": "2027-01-05", "high_water": 1.0, "paid_in": 1.0}
     with db.write() as con:
@@ -216,20 +220,94 @@ def test_problems_of_the_day_are_counted_and_the_worst_ones_named(db):
     db.set_control("mode", "DRY_RUN", actor="cli", now=NOW)  # a decision of the owner is no problem
     text = reports.daily(db, Mode.DRY_RUN, TUESDAY)
     assert "Problemy: alarmy 1, ostrzezenia 5" in text
-    assert [line for line in text.splitlines() if line.startswith("- ")] == [
+    assert problems_named(text)[:3] == [
         "- 15:00 zlecenie bez odpowiedzi",
         "- 16:04 ostrzezenie 4",
         "- 16:03 ostrzezenie 3",
     ]
+    assert "jutrzejszy" not in text
+    assert "wczorajszy" not in text
+
+
+def test_trouble_of_the_weekend_is_told_on_monday(db):
+    """Nobody writes a summary on Saturday, and the last audit of the week comes after that of Friday."""
+    friday, monday = date(2027, 1, 8), date(2027, 1, 11)
+    equity(db, datetime(2027, 1, 8, 15, 0, tzinfo=UTC), 1000)
+    problem(db, "piatkowe", datetime(2027, 1, 8, 15, 0, tzinfo=UTC))
+    problem(db, "sobotnie", datetime(2027, 1, 9, 14, 0, tzinfo=UTC))
+    problem(db, "poniedzialkowe", datetime(2027, 1, 11, 9, 0, tzinfo=UTC))
+    assert problems_named(reports.daily(db, Mode.DRY_RUN, friday)) == ["- 16:00 piatkowe"]
+    assert problems_named(reports.daily(db, Mode.DRY_RUN, monday)) == [
+        "- 10:00 poniedzialkowe",
+        "- 09.01 15:00 sobotnie",
+    ]
+
+
+def test_what_comes_between_the_end_of_a_day_and_its_summary_is_in_this_one_and_in_no_other(db):
+    """The AI agent that reads the journal of a day has finished before the summary is sent."""
+    wednesday, sent = TUESDAY + timedelta(days=1), datetime(2027, 1, 5, 22, 5, tzinfo=UTC)
+    equity(db, NOW, 1000)
+    problem(db, "audyt", sent - timedelta(minutes=4))
+    summary = reports.daily(db, Mode.DRY_RUN, TUESDAY, now=sent)
+    assert problems_named(summary) == ["- 23:01 audyt"]
+    db.log("supervisor", "system", {"message": summary}, now=sent, ref=f"{reports.SUMMARY}{TUESDAY}")
+    problem(db, "kopia", sent)
+    later = sent + timedelta(days=1)
+    assert problems_named(reports.daily(db, Mode.DRY_RUN, wednesday, now=later)) == ["- 05.01 23:05 kopia"]
+    assert problems_named(reports.daily(db, Mode.DRY_RUN, TUESDAY)) == ["- 23:01 audyt"]  # read again
+
+
+def test_a_summary_after_a_long_pause_looks_back_to_the_last_one(db):
+    equity(db, NOW, 1000)
+    told = datetime(2027, 1, 5, 22, 5, tzinfo=UTC)
+    db.log("supervisor", "system", {"message": "wtorek"}, now=told, ref=f"{reports.SUMMARY}{TUESDAY}")
+    problem(db, "sroda", told + timedelta(hours=20))
+    assert problems_named(reports.daily(db, Mode.DRY_RUN, date(2027, 1, 8))) == ["- 06.01 19:05 sroda"]
+
+
+def test_the_same_trouble_is_named_once_so_that_it_hides_no_other(db):
+    equity(db, NOW, 1000)
+    problem(db, "nikt nie zauwazy, ze serwer padl", NOW - timedelta(hours=6))
+    for hour in range(4):
+        problem(db, "kalendarza nie pobrano", NOW + timedelta(hours=hour))
+    text = reports.daily(db, Mode.DRY_RUN, TUESDAY)
+    assert "Problemy: alarmy 0, ostrzezenia 5" in text
+    assert problems_named(text) == [
+        "- 19:00 kalendarza nie pobrano (4 razy)",
+        "- 10:00 nikt nie zauwazy, ze serwer padl",
+    ]
+
+
+def test_a_list_that_is_cut_says_so(db):
+    equity(db, NOW, 1000)
+    for number in range(8):
+        problem(db, f"ostrzezenie {number}", NOW + timedelta(minutes=number))
+    *named, last = problems_named(reports.daily(db, Mode.DRY_RUN, TUESDAY))
+    assert [line[-1] for line in named] == ["7", "6", "5", "4", "3"]
+    assert last == "- i jeszcze 3, wszystkie sa w panelu, na stronie Alerty"
 
 
 def test_a_summary_stays_short_whatever_went_wrong(db):
+    """A longer message would arrive on the phone without its end."""
     equity(db, NOW, 1000)
-    for _ in range(500):
-        problem(db, "x" * 5000)
-    text = reports.daily(db, Mode.DRY_RUN, TUESDAY)
+    context = dumps({"quote_spread": 0.6, "study_spread": 0.6})
+    intent(db, closed=NOW, net=-1.5, context=context)
+    intent(db, state="OPEN", opened=NOW)
+    for number in range(500):
+        problem(db, f"{number % 9} {'x' * 5000}")
+    why = [
+        "wylacznik awaryjny (panel): spread oszalal po publikacji, zamykam wszystko do jutra",
+        "terminal nie ma polaczenia z serwerem brokera",
+        "strata dnia 10.25 z 1000.00, limit 1.0%, dzis nic juz nie otworze",
+    ]
+    board.post(db, board.GateView(mode="DRY_RUN", open=False, blocked_by=why), NOW)
+    text = reports.daily(db, Mode.DRY_RUN, TUESDAY, now=NOW)
     assert "ostrzezenia 500" in text
-    assert len(text) < 700
+    assert "Koszty transakcji" in text
+    assert "WSTRZYMANE" in text
+    assert "nierozliczone: 1" in text
+    assert text.endswith("i jeszcze 4, wszystkie sa w panelu, na stronie Alerty")
+    assert len(text) < 1500
 
 
 # -- the state of the desk -------------------------------------------------------------------------
@@ -273,6 +351,17 @@ def test_the_troubles_of_the_last_day_are_counted_and_the_latest_ones_shown(db, 
     assert "Alarmy i ostrzezenia z ostatniej doby: 7" in text
     assert [n for n in range(7) if f"ostrzezenie {n}" in text] == [2, 3, 4, 5, 6]
     assert "przedwczorajszy" not in text
+
+
+def test_the_state_names_the_same_trouble_once_as_well(db, ctx):
+    working(db)
+    problem(db, "zegar serwera", NOW - timedelta(hours=9))
+    for number in range(6):
+        problem(db, "kalendarza nie pobrano", NOW - timedelta(hours=6 - number))
+    text = reports.status(ctx, NOW)
+    assert "Alarmy i ostrzezenia z ostatniej doby: 7" in text
+    assert "  15:00 kalendarza nie pobrano (6 razy)" in text
+    assert "  07:00 zegar serwera" in text
 
 
 @pytest.mark.parametrize(("allowed", "word"), [(True, "dozwolone"), (False, "wylaczone")])
