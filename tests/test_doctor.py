@@ -2,6 +2,7 @@
 
 import ctypes
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -19,7 +20,7 @@ from types import SimpleNamespace
 import polars as pl
 import pytest
 
-from desk import doctor, switches, tryout
+from desk import board, doctor, switches, tryout
 from desk.ai.client import AiUnavailable
 from desk.broker.base import Broker
 from desk.broker.mt5 import Mt5Broker
@@ -29,10 +30,13 @@ from desk.doctor import Probe, examine
 from desk.domain import Check, OrderRequest, Side, SymbolSpec
 from desk.lab import report, stops
 from desk.quant.strategy import code_fingerprint
+from desk.risk import RiskLimits
 from tests.ai.doubles import Claude, error
 from tests.broker.fake_mt5 import CONSTANTS, FakeMt5, ManualClock
 from tests.factories import intent
 from tests.quant.market import random_market
+from tests.test_trader import Rig, T, at, owes
+from tests.wishes import Wish, trial
 
 NOW = datetime(2026, 11, 10, 15, 0, tzinfo=UTC)
 NAMES = [
@@ -668,17 +672,130 @@ def test_the_limit_is_counted_from_the_part_that_the_desk_has(desk, for_demo):
     assert "pomoze mniejszy kontrakt albo wieksze saldo konta demo" in limit()
 
 
-def test_the_part_of_the_account_is_named(desk):
+def test_the_part_that_the_desk_will_take_is_named(desk):
     assert "gra" not in desk.checks()["account"].detail
     desk.configure("risk", capital=1000.0)
     detail = desk.checks()["account"].detail
     assert detail.startswith("konto demo")
-    assert detail.endswith("saldo 10000.00 USD, hedging, system gra kwota 1000.00")
+    assert detail.endswith("saldo 10000.00 USD, hedging, system zagra kwota 1000.00")
     desk.configure("risk", capital=50_000.0)
     check = desk.checks()["account"]
     assert check.ok
     assert check.detail.startswith("uwaga: konto demo")
-    assert check.detail.endswith("mniej niz capital w desk.toml (50000.00), wiec system gra caloscia")
+    assert check.detail.endswith("mniej niz capital w desk.toml (50000.00), wiec system zagra caloscia")
+
+
+@pytest.fixture
+def trading(tmp_path, monkeypatch):
+    """A desk that trades on the demo account for its thousand dollars. The doctor is asked beside it."""
+    made = Rig(tmp_path, monkeypatch, risk=RiskLimits(capital=1000))
+    made.study(trial(Wish(at="10:00")))
+    made.demo()
+    yield made
+    made.db.close()
+
+
+def beside(rig: Rig) -> tuple[str, str]:
+    """What the doctor says of the money, after a comparison with the amounts that the trader uses."""
+    found = {c.name: c for c in examine(rig.ctx, rig.market(), for_demo=False, probe=computer())}
+    has, risks = rig.view(board.AccountView).balance, rig.view(board.RiskView).per_trade
+    assert found["account"].ok
+    assert found["symbols"].ok
+    if has > 0:
+        assert re.search(rf"system gra (kwota {has:.2f}|caloscia)", found["account"].detail)
+        assert f"limit na transakcje {risks:.2f} USD" in found["symbols"].detail
+    return found["account"].detail, found["symbols"].detail
+
+
+def test_the_amounts_are_those_of_the_desk_once_it_has_looked_at_the_account(trading):
+    """Its part is fixed at the first look. Losses are its own, and what is left of them limits a trade."""
+    trading.api.account["balance"] = 50_000.0
+    trading.start()
+    assert beside(trading)[0].endswith("saldo 50000.00 USD, hedging, system gra kwota 1000.00")
+    owes(trading, 49_980.0, 1000.0)
+    account, symbols = beside(trading)
+    assert account.endswith("saldo 49980.00 USD, hedging, system gra kwota 980.00")
+    assert "limit na transakcje 2.45 USD" in symbols
+    assert "uwaga" not in account + symbols
+
+
+def test_a_risk_that_is_halved_after_losses_is_told(trading):
+    trading.api.account["balance"] = 50_000.0
+    trading.start()
+    owes(trading, 49_970.0, 1000.0)
+    account, symbols = beside(trading)
+    assert "system gra kwota 970.00" in account
+    assert symbols.startswith("uwaga")
+    assert "limit na transakcje 1.21 USD, polowa zwyklego, bo system stracil juz polowe" in symbols
+
+
+def test_money_paid_in_belongs_to_the_desk_and_that_deserves_a_look(trading):
+    """The owner of a small account follows the advice of the doctor. `capital` does not stop that money."""
+    trading.api.account["balance"] = 640.0
+    trading.start()
+    account, symbols = beside(trading)
+    assert account.startswith("uwaga")
+    assert account.endswith("mniej niz capital w desk.toml (1000.00), wiec system gra caloscia")
+    assert "limit na transakcje 1.60 USD" in symbols
+    trading.api.account["balance"] += 10_000.0
+    trading.wait(70)
+    account, symbols = beside(trading)
+    assert account.startswith("uwaga")
+    assert "system gra kwota 10640.00, wiecej niz capital w desk.toml (1000.00), bo wplaty" in account
+    assert "limit na transakcje 26.60 USD" in symbols
+
+
+def test_a_profit_makes_the_part_larger_and_that_is_no_reason_to_worry(trading):
+    trading.api.account["balance"] = 48_213.37
+    trading.start()
+    trading.until(T)
+    trading.wait(5)
+    trading.api.price("XAUUSD", 3700.0)
+    trading.until(at("16:00"), every=30)
+    trading.wait(70)
+    won = trading.trade["net"]
+    assert won > 40
+    account, _ = beside(trading)
+    assert account.endswith(f"system gra kwota {1000 + won:.2f}")
+    assert "uwaga" not in account
+
+
+def test_a_part_of_which_nothing_is_left_is_told(trading):
+    """The broker sets a demo account back, and what is gone was the money beside the desk's part."""
+    trading.api.account["balance"] = 10_000.0
+    trading.start()
+    trading.api.account["balance"] = 8500.0
+    trading.wait(10)
+    account, symbols = beside(trading)
+    assert account.startswith("uwaga")
+    assert "saldo 8500.00 USD" in account
+    assert account.endswith("poza systemem 9000.00, wiec dla systemu nic nie zostalo")
+    assert "limit na transakcje 0.00 USD" in symbols
+
+
+def test_a_part_of_which_little_is_left_is_not_the_whole_account(trading):
+    trading.api.account["balance"] = 1500.0
+    trading.start()
+    trading.api.account["balance"] = 900.0
+    trading.wait(10)
+    assert beside(trading)[0].endswith("saldo 900.00 USD, hedging, system gra kwota 400.00")
+
+
+@pytest.mark.parametrize("change", [{"login": 5_019_967}, {"server": "Broker-Demo2"}, {"capital": 2000.0}])
+def test_what_is_known_of_another_account_or_part_does_not_count(trading, change):
+    trading.api.account["balance"] = 50_000.0
+    trading.start()
+    owes(trading, 49_970.0, 1000.0)
+    capital = change.pop("capital", 1000.0)
+    trading.api.account |= change
+    settings = trading.ctx.settings.model_copy(
+        update={"risk": RiskLimits(capital=capital), "broker": BrokerSettings()}
+    )
+    ctx = replace(trading.ctx, settings=settings)
+    broker = Mt5Broker(settings.broker, trading.clock, trading.api)
+    found = {c.name: c.detail for c in examine(ctx, broker, for_demo=False, probe=computer())}
+    assert found["account"].endswith(f"system zagra kwota {capital:.2f}")
+    assert f"limit na transakcje {capital / 400:.2f} USD" in found["symbols"]
 
 
 @pytest.mark.parametrize(

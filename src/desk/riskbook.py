@@ -294,3 +294,9 @@ def resume(db: Database, mode: Mode, *, actor: str, now: datetime, reason: str) 
 def _tell(con: sqlite3.Connection, news: _News, now: datetime) -> None:
     payload = {"message": news.message} | ({"halted": news.halted} if news.halted else {})
     log(con, "ryzyko", "risk", payload, now=now, ref=news.ref, severity=news.severity)
+
+
+def seen(db: Database, mode: Mode, limits: RiskLimits, account: str) -> sqlite3.Row | None:
+    """What is remembered of this account and this part of it. None while its first look is still to come."""
+    name = account if limits.capital is None else f"{account}, {limits.capital:.2f}"
+    return db.one("SELECT * FROM risk_state WHERE mode = ? AND account = ?", (mode.value, name))

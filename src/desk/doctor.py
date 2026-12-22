@@ -15,6 +15,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Iterable
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import date, timedelta
 from functools import cached_property
 from importlib.metadata import PackageNotFoundError, version
@@ -23,14 +24,14 @@ from pathlib import Path
 import anthropic
 import polars as pl
 
-from desk import scanner, switches, tryout
+from desk import riskbook, scanner, switches, tryout
 from desk.ai.client import AiUnavailable, connect, introduce, strange
 from desk.broker.base import Broker, BrokerError
 from desk.broker.choose import Choice, choose
 from desk.broker.mt5 import masked
 from desk.clock import Clock, is_session, trading_day
 from desk.context import Context
-from desk.domain import Check, Side, Terminal
+from desk.domain import Account, Check, Mode, Side, Terminal
 from desk.lab import stops
 from desk.lab.report import load
 from desk.lab.stops import Signals
@@ -39,6 +40,7 @@ from desk.quant.daily import average_range
 from desk.quant.strategies.common import RANGE_DAYS, calendar_days
 from desk.quant.strategy import code_fingerprint
 from desk.releases import missing, official
+from desk.risk import RiskState, allowance
 from desk.store.db import JournalBroken
 
 NAMES = (
@@ -74,6 +76,8 @@ _CLOCK_SECONDS = 2.0
 _TOLERANCE = 0.05
 #: A small account cannot follow every signal, but with clearly less than half of them it does little.
 _FEW = 0.4
+#: Less than one percent on top of `capital` is no payment that anybody would ask about.
+_MORE = 1.01
 #: Sessions that may be missing in the history: a broker can stay closed on a local holiday.
 _HOLES = 3
 #: Local servers through which any program, also a language model, could place orders past the desk.
@@ -161,6 +165,24 @@ def examine(
 
 class _Problem(Exception):
     """The answer is no, for this reason."""
+
+
+@dataclass(frozen=True)
+class _Stake:
+    """What the desk plays with on the connected demo account."""
+
+    account: Account
+    begun: bool
+    """It has looked at this account before. Otherwise the amounts are those of its first look."""
+    part: float
+    """Its share of the balance."""
+    beyond: float
+    paid_in: float
+    """What has been given to it, without the results of its own trades."""
+    limit: float
+    """Money that one trade may risk now."""
+    eased: bool
+    """That is half of the usual risk, after losses."""
 
 
 def _answer(name: str, question: Callable[[], str]) -> Check:
@@ -304,7 +326,8 @@ class _Exam:
         return f"terminal {build}"
 
     def account(self) -> str:
-        found = self._market.account()
+        stake, capital = self._stake, self._ctx.settings.risk.capital
+        found, plays = stake.account, "gra" if stake.begun else "zagra"
         shown = masked(found.login, found.server)
         if not found.is_demo:
             raise _Problem(f"rachunek {shown} nie jest kontem demo, a system pracuje tylko na demo")
@@ -312,11 +335,45 @@ class _Exam:
             raise _Problem(f"na rachunku {shown} programy nie moga handlowac (haslo inwestora?)")
         kind = "hedging" if found.hedging else "netting"
         text = f"konto demo {shown}, saldo {found.balance:.2f} {found.currency}, {kind}"
-        if (capital := self._ctx.settings.risk.capital) is None:
+        if capital is None:
             return text
-        if found.balance >= capital:
-            return f"{text}, system gra kwota {capital:.2f}"
-        return f"uwaga: {text}, mniej niz capital w desk.toml ({capital:.2f}), wiec system gra caloscia"
+        if stake.part <= 0:
+            return f"uwaga: {text}, poza systemem {stake.beyond:.2f}, wiec dla systemu nic nie zostalo"
+        wanted = f"niz capital w desk.toml ({capital:.2f})"
+        if found.balance < capital and not stake.beyond:
+            return f"uwaga: {text}, mniej {wanted}, wiec system {plays} caloscia"
+        text = f"{text}, system {plays} kwota {stake.part:.2f}"
+        if min(stake.part, stake.paid_in) > capital * _MORE:
+            return f"uwaga: {text}, wiecej {wanted}, bo wplaty naleza do jego czesci"
+        return text
+
+    @cached_property
+    def _stake(self) -> _Stake:
+        """By the books of the demo account, as the trader reads them. The simulation has its own account."""
+        account, limits = self._market.account(), self._ctx.settings.risk
+        name = f"{account.login}@{account.server}"
+        known = riskbook.seen(self._ctx.db, Mode.DEMO, limits, name)
+        beyond = known["beyond"] if known else max(account.balance - (limits.capital or account.balance), 0)
+        own = account.without(beyond)
+        state = RiskState(
+            balance=own.balance,
+            equity=own.equity,
+            day_start=own.equity,
+            peak=known["high_water"] if known else own.equity,
+            halted="",
+            exposures=(),
+            trades_today=0,
+        )
+        limit, usual = allowance(state, limits), limits.per_trade * min(own.balance, own.equity)
+        return _Stake(
+            account=account,
+            begun=known is not None,
+            part=own.balance,
+            beyond=beyond,
+            paid_in=known["paid_in"] - beyond if known else own.balance,
+            limit=max(limit, 0.0),
+            eased=limit < usual,
+        )
 
     def login(self) -> str:
         chosen, where = self._ctx.settings.broker, "w config/desk.toml, sekcja [broker]"
@@ -435,26 +492,28 @@ class _Exam:
         spec = self._market.spec(self._gold)
         if not spec.tradable:
             raise _Problem(f"{spec.name}: broker nie pozwala teraz otwierac pozycji")
-        account, limits = self._market.account(), self._ctx.settings.risk
-        money = min(account.balance, limits.capital or account.balance)
-        limit = limits.per_trade * money
-        shares, monthly, unknown = self._fitting(limit)
-        parts = [
+        stake = self._stake
+        shares, monthly, unknown = self._fitting(stake.limit)
+        text = (
             f"zloto to {spec.name}, najmniejsza pozycja {spec.volume_min:g} lota"
             f" ({spec.volume_min * spec.contract_size:g} oz), limit na transakcje"
-            f" {limit:.2f} {account.currency}"
-        ]
+            f" {stake.limit:.2f} {stake.account.currency}"
+        )
+        if stake.eased:
+            text += ", polowa zwyklego, bo system stracil juz polowe dozwolonego obsuniecia"
+        parts = [text]
         if shares:
             parts.append(f"przy obecnej zmiennosci miesci sie w nim: {_told(shares, monthly)}")
         if few := bool(shares) and min(shares.values()) < _FEW:
-            larger = "wieksze capital w desk.toml" if money < account.balance else "wieksze saldo konta demo"
+            larger = "wieksze capital w desk.toml" if stake.beyond else "wieksze saldo konta demo"
             rest = "reszta bedzie odrzucana, " if monthly else ""
             parts.append(f"{rest}pomoze mniejszy kontrakt albo {larger}")
         if lacking := [market for market in self._signals if market not in self._choices]:
             parts.append(f"broker nie ma: {', '.join(lacking)}")
         if unknown:
             parts.append(f"nie wiadomo: {', '.join(unknown)}")
-        return f"{'uwaga: ' if few or lacking or unknown else ''}{'; '.join(parts)}"
+        remarkable = stake.eased or few or lacking or unknown
+        return f"{'uwaga: ' if remarkable else ''}{'; '.join(parts)}"
 
     def sizing(self) -> str:
         symbols, wrong = [choice.symbol for choice in self._choices.values()], []
