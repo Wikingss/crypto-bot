@@ -81,7 +81,7 @@ Do zmiany:
 | S6 | **Próg 5% obsunięcia nie odróżnia dobrej strategii od złej.** | **Fakt:** przy Sharpe 0,5 obsunięcie równe rocznemu odchyleniu jest w ciągu 10 lat [prawie pewne (97,1%)](https://www.man.com/insights/youre-fired). **Pomiar:** 5% to około 21 strat po 0,25%. | Próg zostaje jako bezpiecznik całego rachunku. Po 2,5% ryzyko spada o połowę. O strategii decyduje osobny test audytora. |
 | S7 | **Kilka pozycji może być jednym zakładem**, na przykład S&P 500 i Nasdaq w górę. | **Pomiar:** w trzech odtworzonych dniach października 2026 ten powód pojawił się w 24 z 26 odmów. | Najwyżej jedna pozycja na ten sam kierunek w grupie: złoto i srebro, indeksy, dolar. |
 | S8 | **Jakość danych historycznych.** | **Pomiar:** plik DAX-a zawiera przez ponad 3 lata Euro Stoxx 50, w 2023 roku brakuje 765 godzin złota, a przed grudniem 2018 spread jest sztuczny. | Błędne okresy wypadają z badania. Pełna lista w [BADANIE.md](BADANIE.md). |
-| S9 | **Instrukcje ukryte w wiadomościach.** | **Fakt:** OWASP pisze, że [nie ma niezawodnej ochrony](https://genai.owasp.org/llm2026/llm012026-prompt-injection/), więc chronić ma architektura. | Model nie ma narzędzi, dostępu do bazy ani do zleceń. Może najwyżej zaproponować przerwę w handlu, do 4 godzin i 2 razy dziennie, z cytatem sprawdzonym w kodzie. |
+| S9 | **Instrukcje ukryte w wiadomościach.** | **Fakt:** OWASP pisze, że [nie ma niezawodnej ochrony](https://genai.owasp.org/llm2026/llm012026-prompt-injection/), więc chronić ma architektura. | Model nie ma narzędzi, dostępu do bazy ani do zleceń. Może najwyżej zaproponować przerwę w handlu, do 4 godzin i 2 razy dziennie, z cytatem sprawdzonym w kodzie. Jego słowa czyta się w panelu i w `desk proposals`, nie trafiają na telefon. |
 | S10 | **Koszt wyszukiwania w sieci.** | **Fakt:** wyszukiwarka kosztuje [10 USD za 1000 zapytań i dodatkowo tokeny wyników](https://platform.claude.com/docs/en/about-claude/pricing). | Wyszukiwarki nie ma. Python pobiera darmowe kanały urzędowe, a model dostaje gotowy tekst. |
 
 ### Niskie
@@ -103,6 +103,9 @@ Do zmiany:
 | MT5 Strategy Tester | zastąpiony własnym symulatorem | W3 |
 | Swap w testach | uproszczony | wszystko zamyka się tego samego dnia, więc swapu nie ma |
 | Osobny serwer frontendu | uproszczony | gotowe pliki panelu podaje ten sam program |
+| Handel tylko w reżimie, w którym strategia była sprawdzona | nie ma takiego filtra | Reżim jest pokazywany w panelu, ale niczego nie otwiera ani nie blokuje. Strategie były badane bez niego, a dopisanie go teraz byłoby nową, niesprawdzoną próbą. Wybicie i cofnięcie mają własny warunek na siłę trendu albo wąski zakres. |
+| Śledzenie wydarzeń geopolitycznych | nie ma | Agent czyta tylko źródła urzędowe: Fed, EBC i BEA. Darmowego i pewnego źródła takich wiadomości nie ma, a fałszywa wiadomość jest groźniejsza niż jej brak (W6). |
+| Testy Monte Carlo | są pod inną nazwą | Robią to losowania z wyników badania: bootstrap blokowy, test SPA i dziesięć losowań kolejności sygnałów na koncie. |
 
 ## 3. Architektura po poprawkach
 
@@ -210,7 +213,7 @@ Skaner jest zwykłym kodem. Porównuje rynki, dla których mamy historię i spra
 - **Akcje CFD** odpadają: nie mamy dla nich danych, a dochodzą wyniki spółek, prowizje i krótkie sesje.
 - **Kryptowaluty i energia** odpadają z tego samego powodu: brak danych i sprawdzonego adaptera.
 
-Ocena rynku zależy od kosztu, typowego ruchu i godzin handlu. Ustala kolejność, gdy kilka sygnałów przychodzi naraz. Nie otwiera pozycji.
+Ocena rynku zależy od kosztu w stosunku do typowego ruchu i od tego, jak żywy jest rynek na tle własnej historii. Ustala kolejność, gdy kilka sygnałów przychodzi naraz. Niczego nie otwiera i niczego nie blokuje, także wtedy, gdy panel pokazuje „Nadaje się: nie”. O każdym zleceniu rozstrzyga bramka. Gdy broker jest dużo droższy, niż zakładało badanie, ostrzega `desk doctor`.
 
 ## 7. Risk Manager
 
@@ -269,7 +272,7 @@ Plan zaczynał od konektora MT5. Zamieniłem kolejność: najpierw badanie, bo b
 | 2. Silnik i laboratorium | testy na danych losowych: brak przewagi daje brak wyniku | zrobione |
 | 3. Badanie | zasady zapisane przed wynikami, dane odłożone otwarte raz | zrobione |
 | 4. Ryzyko, bramka, zlecenia | losowe awarie nie tworzą podwójnej ani niechronionej pozycji | zrobione na atrapie |
-| 5. Pętla handlowa | transakcje zgodne z laboratorium co do minuty i powodu | zrobione na danych nagranych, dwie różnice są opisane w [TESTY.md](TESTY.md) |
+| 5. Pętla handlowa | transakcje zgodne z laboratorium co do minuty i powodu | zrobione na danych nagranych, różnice są opisane w [TESTY.md](TESTY.md#nagrane-dni-system-kontra-badanie) |
 | 6. AI, panel, alarmy, nadzorca | awaria każdej części nie zatrzymuje zamykania pozycji | zrobione na atrapach |
 | 7. Instalacja na Windows VPS | `desk doctor` bez błędów na prawdziwym terminalu demo | **do zrobienia przez właściciela** |
 | 8. Tydzień bez zleceń (DRY_RUN) | bez nieplanowanych restartów, notowania i sygnały kompletne | **do zrobienia** |

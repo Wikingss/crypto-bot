@@ -13,8 +13,15 @@ Wyłącznik awaryjny **blokuje nowe pozycje i od razu zamyka wszystkie otwarte**
 desk kill "dlaczego zatrzymuje"
 ```
 
-3. **Plik.** Utwórz pusty plik o nazwie `KILL`, bez rozszerzenia, w katalogu `C:\desk\var`. Działa także przy zepsutej bazie danych.
-4. **MetaTrader**, gdy program nie odpowiada: w terminalu wyłącz przycisk **Algo Trading** i zamknij pozycje ręcznie. To samo zrobisz w aplikacji MetaTrader 5 na telefonie, po zalogowaniu na ten sam rachunek demo.
+3. **Plik.** Utwórz pusty plik o nazwie `KILL` w katalogu `C:\desk\var`. Może mieć dowolne rozszerzenie, na przykład `KILL.txt`. Działa także przy zepsutej bazie danych. W PowerShell:
+
+```powershell
+New-Item C:\desk\var\KILL
+```
+
+4. **MetaTrader** na serwerze, gdy program nie odpowiada: wyłącz przycisk **Algo Trading** i zamknij pozycje ręcznie.
+
+**Aplikacja MetaTrader 5 na telefonie nie zatrzymuje programu.** Możesz w niej tylko zamknąć pozycję, a program przy następnym sygnale otworzy nową. Gdy masz pod ręką sam telefon i panel się nie otwiera, wyłącz serwer w panelu jego dostawcy, a potem zamknij pozycje w aplikacji.
 
 Potem sprawdź, czy nic nie zostało:
 
@@ -34,28 +41,29 @@ Najpierw ustal, co się stało (`desk status`, zakładka z alarmami w panelu). P
 desk unkill --reason "co bylo przyczyna"
 ```
 
-Wyłącznika nie da się zwolnić z panelu.
+Wyłącznika nie da się zwolnić z panelu. Po sposobie 4 włącz też z powrotem przycisk **Algo Trading**.
 
 ## Codziennie
 
-Po każdej sesji na telefon przychodzi podsumowanie dnia. Jeśli przyszło i nie ma alarmów, nic nie musisz robić. Dokładniej pokazują to panel i:
+Po każdej sesji na telefon przychodzi podsumowanie dnia. Jeśli przyszło, nie ma w nim alarmów ani wiersza `Nowe pozycje: WSTRZYMANE`, nic nie musisz robić. Dokładniej pokazują to panel i:
 
 ```powershell
 desk status
 desk report
 ```
 
-Wiersze zaczynające się od `!` wymagają uwagi. Dzień bez transakcji jest normalny.
+Wiersze zaczynające się od `!` wymagają uwagi. Dzień bez transakcji jest normalny. Wiersz `Sygnaly: 5, przyjete: 0` mówi, że strategie coś znalazły, a system to odrzucił. Powód każdej odmowy jest w panelu, na stronie Decyzje. Na rachunku 1000 USD to najczęściej za duża najmniejsza pozycja u brokera.
 
 ## Wiadomości na telefonie
 
-Alarmy mają w tytule słowo `ALARM`. Wiadomość może przyjść dwa razy, to nie jest osobne zdarzenie.
+Alarmy mają tytuł `Trading desk: ALARM`, pozostałe wiadomości `Trading desk`. Wszystkie są też w panelu, na stronie Alerty. Wiadomość może przyjść dwa razy, to nie jest osobne zdarzenie.
 
 ### Działaj od razu
 
 | Wiadomość | Co znaczy | Co zrobić |
 |---|---|---|
 | `pozycje zostaly otwarte`, `na rachunku demo sa otwarte pozycje`, `NIE UDALO SIE zamknac` albo `POZYCJA PROBY MOZE BYC OTWARTA` | Program kończył pracę i nie zdołał czegoś zamknąć. Pilnuje tego tylko stop loss u brokera. | Zamknij tę pozycję ręcznie, w terminalu albo w aplikacji MetaTrader 5 na telefonie. |
+| `pozycja … nie jest jeszcze zamknieta, zamknij ja teraz …` | Broker nie zamyka pozycji, a jej rynek może się skończyć za kilka minut. Program próbuje dalej. | Zamknij ją teraz, w terminalu albo w aplikacji MetaTrader 5 na telefonie. |
 | `na rachunku u brokera sa otwarte pozycje systemu … W trybie DRY_RUN nikt ich nie pilnuje` | System pracuje w symulacji, a na demo została jego pozycja, na przykład po przywróceniu kopii. | Zamknij ją w terminalu. |
 | `od … min nie ma polaczenia z brokerem` | Terminal nie łączy się z brokerem od 15 minut, a przy otwartej pozycji od 2. Wejścia są wstrzymane, pozycji pilnuje stop u brokera. | Sprawdź na serwerze, czy terminal jest zalogowany i czy nie czeka w nim jakieś okno. Otwarte pozycje możesz zamknąć w telefonie. |
 | `handel zatrzymany: …` | Blokada, która sama nie mija. Powód stoi po dwukropku. Wszystko zostało zamknięte. | [Ustal powód i dopiero potem zdejmij blokadę](#blokady-handlu). |
@@ -63,18 +71,25 @@ Alarmy mają w tytule słowo `ALARM`. Wiadomość może przyjść dwa razy, to n
 | `… BROKER: … zamkniete poza systemem (SO)` | Broker sam zamknął pozycję, bo na rachunku zabrakło depozytu. | Naciśnij wyłącznik i sprawdź rachunek w terminalu. Przy ustawionych limitach to się nie powinno zdarzyć. |
 | `baza danych nie odpowiada` | Coś blokuje plik bazy. Po 2 minutach program sam zamyka pozycje. | Zamknij programy, które otwierają `desk.db`. Gdy to nie one, uruchom serwer ponownie. |
 | `baza danych jest uszkodzona` albo `dziennik zmieniony poza programem` | Baza danych nie przeszła codziennej kontroli. | [Przywróć kopię](#kopie-i-przywracanie). |
+| `… nie daje znaku zycia i nie daje sie zatrzymac` | Część programu wisi i nie da się jej uruchomić od nowa. | Uruchom serwer ponownie, a pozycje sprawdź w telefonie. |
 | Alarm z healthchecks.io | Milczy cały serwer albo internet, albo system jest zatrzymany. | Połącz się przez Tailscale. Gdy się nie da, użyj konsoli dostawcy serwera, a pozycje sprawdź w telefonie. |
 
 ### Sprawdź jeszcze tego dnia
 
 | Wiadomość | Co znaczy | Co zrobić |
 |---|---|---|
+| `od … min nic nie moze sie otworzyc: …` | System działa, ale odrzuciłby każdy sygnał. Powód stoi po dwukropku. Wiadomość wraca raz na sesję, dopóki to trwa. | `handel automatyczny jest wylaczony`: włącz w terminalu **Algo Trading**, a gdy świeci na zielono, zapytaj brokera, czy demo nie wygasło. `obca pozycja`: zamknij to, co ktoś otworzył na tym rachunku ręcznie. `eksperymenty wylaczone`: `desk experiments on`. |
+| godzina, rynek i powód od brokera, na przykład `XAUUSD: … (Invalid stops)` | Broker odrzucił zlecenie. Nic się nie otworzyło, a system handluje dalej. | Jeden raz: nic. Gdy się powtarza, uruchom `desk doctor` i sprawdź w terminalu warunki tego rynku. |
+| `inny rachunek niz ten, na ktorym wlaczono zlecenia` | W `desk.toml` jest inny rachunek niż ten, na którym włączyłeś zlecenia. System sam wrócił do symulacji. | Jeśli to Twoja zmiana: `desk try-order`, potem `desk mode demo`. |
+| `obsuniecie …: transakcja ryzykuje teraz o polowe mniej` | Połowa dozwolonego obsunięcia jest już stracona. Na rachunku 1000 USD mieści się wtedy niewiele transakcji, więc system może ucichnąć na długo. | Przeczytaj `desk report` z ostatnich dni i zdecyduj, czy grać dalej. Zwykłe ryzyko wraca samo, gdy strata się zmniejszy. |
+| `audyt sesji …, pilne uwagi AI: …` (w podsumowaniu dnia i w panelu) | Agent, który po sesji czyta dziennik, uważa, że coś trzeba obejrzeć. Może się mylić. | W panelu, na stronie AI, przeczytaj część Audyt i wpisy, na które się powołuje. |
+| `sygnal dla straznika z zewnatrz: nie dochodzi (adres nieznany)` (w podsumowaniu dnia) | Adres healthchecks.io w pliku `.env` jest zły, więc nikt nie zauważy, że serwer padł. | Popraw adres i uruchom `install.ps1`. |
 | `brak nowych notowan od … min` albo `notowania przychodza juz stare` | Ceny jednego rynku nie dochodzą albo zegar się rozjechał. Dopóki to trwa, na tym rynku nic się nie otworzy. | W lokalne święto to normalne, na przykład w Poniedziałek Wielkanocny na DAX. W zwykły dzień sprawdź terminal, a potem `desk doctor`. |
-| `zlecenie … bez odpowiedzi brokera od … s`, `pozycja … nie jest jeszcze zamknieta` albo `pozycja … zniknela, a broker nie pokazuje jej zamkniecia` | Broker długo nie odpowiada. Program pyta dalej i sam to wyjaśnia. | Jeśli wiadomość się powtarza, porównaj pozycje w telefonie z `desk status`. |
+| `zlecenie … bez odpowiedzi brokera od … s` albo `pozycja … zniknela, a broker nie pokazuje jej zamkniecia` | Broker długo nie odpowiada. Program pyta dalej i sam to wyjaśnia. | Jeśli wiadomość się powtarza, porównaj pozycje w telefonie z `desk status`. |
 | `nie ma u brokera czynnego instrumentu dla rynku …` | Strategie na tym rynku nie handlują. | Jeśli broker nazywa go inaczej, wpisz tę nazwę w `desk.toml`, część `[symbols]`. |
 | `broker zmienil warunki kontraktu` | Zmieniła się na przykład wielkość kontraktu albo najmniejsza pozycja. | Uruchom `desk doctor`. |
 | `poslizgi w … kosztuja srednio …` | Zlecenia tej strategii realizują się gorzej, niż zakładało badanie. | Zapisz to do oceny miesiąca. Prawdziwy wynik byłby gorszy od badania. |
-| `W kalendarzu programu brakuje`, `w kalendarzu programu zabraknie` albo `Rozne terminy` | Nie wiadomo, kiedy jest ważna publikacja. W tym czasie system nie otwiera pozycji. | Zaktualizuj program. Terminy sięgają listopada 2027. |
+| `W kalendarzu programu brakuje` albo `Rozne terminy` | Nie wiadomo, kiedy jest ważna publikacja. W tym czasie system nie otwiera pozycji. | Zaktualizuj program. Terminy sięgają listopada 2027. |
 | `dysk jest prawie pelny` | Zostało mniej niż 2 GB. | Usuń zbędne pliki z serwera. |
 | `trader zatrzymany przez blad …` albo `nadzorca, …` | Błąd w programie. Przy pierwszym pozycje zostały zamknięte, a handel startuje od nowa. | Prześlij treść razem z plikami z `C:\desk\var\logs` osobie, która poprawia program. |
 | `liczba procesow, ktore nadal dzialaja` | System jest wyłączony, ale coś po nim zostało. | Uruchom serwer ponownie. |
@@ -84,13 +99,19 @@ Alarmy mają w tytule słowo `ALARM`. Wiadomość może przyjść dwa razy, to n
 | Wiadomość | Co znaczy |
 |---|---|
 | `Wynik dnia: …` | Podsumowanie po każdej sesji. |
-| `desk uruchomiony`, `desk zatrzymany` | System wstał albo został wyłączony. Jeśli nikt tego nie robił, zajrzyj do alarmów w panelu. |
+| `desk uruchomiony`, `desk zatrzymany` | System wstał albo został wyłączony. Jeśli nikt tego nie robił, zajrzyj do alarmów w panelu. Po `install.ps1 -Stop` wiadomość `desk zatrzymany` nie przychodzi. |
 | `… dzis nic juz nie otworze` | Strata dnia doszła do limitu i wszystko zostało zamknięte. Handel wraca sam z następnym dniem handlowym. |
 | `proces nie daje znaku zycia, zatrzymany` albo `proces zakonczyl sie sam` | Część programu zawisła albo padła kilka razy z rzędu. Nadzorca uruchamia ją od nowa, a gdy handel zawiśnie drugi raz w ciągu godziny, także terminal. Przy powtórkach zajrzyj do `C:\desk\var\logs`. |
 | `znowu pracuje`, `polaczenie z brokerem wrocilo`, `baza danych znowu odpowiada`, `wylacznik awaryjny zwolniony` | Wcześniejszy kłopot minął. |
-| `… SUSPENDED: …` z nazwą strategii | Strategia miała błąd albo wynik wyraźnie gorszy niż w badaniu i została wstrzymana. Nie przywracaj jej bez zrozumienia powodu. |
+| `… SUSPENDED: …` z nazwą strategii (przychodzi jako ALARM) | Strategia została wstrzymana. Jeśli sam ją wstrzymałeś, to tylko potwierdzenie. W innym wypadku miała błąd albo wynik wyraźnie gorszy niż w badaniu. Nie przywracaj jej bez zrozumienia powodu. |
+| `i … kolejnych, ostatni: …` | Przyszło naraz wiele wiadomości. Wszystkie są w panelu, na stronie Alerty. |
+| `przerwa w handlu … wedlug AI, powod w panelu` (w podsumowaniu dnia) | Agent znalazł zapowiedź ważnego wydarzenia. Przez najwyżej 4 godziny nie będzie nowych pozycji, otwarte zostają. Godziny są w UTC: w Polsce zimą jest godzinę później, latem dwie. Powód i cytat są w panelu, na stronie AI. |
+| `researcher: …`, `auditor: …` albo `scientist: …` z końcówką `sprobuje ponownie o …` (w podsumowaniu dnia) | Agent AI nie dostał odpowiedzi i spróbuje jeszcze najwyżej trzy razy. Drugi wpis, już bez tej końcówki, znaczy, że tego przeglądu najpewniej nie będzie. Handel działa bez zmian. |
 
-Niektóre rzeczy są tylko w panelu, w alarmach. Najważniejsza to `terminal nie odpowiada, zostanie uruchomiony od nowa`: gdy MetaTrader przez kilka minut nie wpuszcza programu, system sam go zamyka i otwiera. Jeśli chcesz dłużej pracować w terminalu, zatrzymaj najpierw system.
+Niektóre rzeczy są tylko w panelu, na stronie Alerty. Najważniejsze dwie:
+
+- `terminal nie odpowiada, zostanie uruchomiony od nowa`: gdy MetaTrader przez kilka minut nie wpuszcza programu, system sam go zamyka i otwiera. Jeśli chcesz dłużej pracować w terminalu, zatrzymaj najpierw system.
+- `w kalendarzu programu zabraknie …`: kończą się zapisane terminy publikacji. Zaktualizuj program.
 
 ## Blokady handlu
 
@@ -119,6 +140,10 @@ Wpłata na rachunek nie jest zyskiem: program zapisze w dzienniku `na rachunku p
 
 Gdy w `desk.toml` jest `capital`, system gra tylko tą częścią rachunku. Zyski, straty, wpłaty i wypłaty idą na jej konto, a reszta jest nietykana i panel pokazuje ją osobno. Po zmianie `capital` limity liczą się od nowa, od nowej kwoty.
 
+Gdy broker ustawi demo od nowa z mniejszą kwotą, z części systemu może nic nie zostać. System stoi wtedy na blokadzie `obsuniecie …`, a `desk resume` odlicza tę część jeszcze raz, od kwoty `capital`.
+
+Symulacja ma tyle pieniędzy, ile demo miało pierwszego dnia, i żyje dalej własnym życiem. Późniejsza wpłata na demo albo większy `capital` jej nie zmienia.
+
 Limitów nie da się podnieść powyżej granic zapisanych w kodzie. Możesz je obniżyć w `config\desk.toml`.
 
 ## Polecenia
@@ -142,9 +167,10 @@ Limitów nie da się podnieść powyżej granic zapisanych w kodzie. Możesz je 
 
 ## Co tydzień, w sobotę
 
-1. Przeczytaj tydzień w panelu: wynik, transakcje, odmowy bramki, alarmy.
-2. Zainstaluj aktualizacje Windows i uruchom serwer ponownie. Same się nie instalują, wyłączył to `harden.ps1`.
-3. Po restarcie sprawdź `desk status`, a w poniedziałek rano `desk doctor`. Terminal mógł się w międzyczasie sam zaktualizować.
+1. Przeczytaj tydzień w panelu: wynik, transakcje, odmowy bramki, alarmy i raporty agentów AI (strona AI, **Poprzednie raporty**).
+2. Zdecyduj o pomysłach agenta AI. `desk proposals` pokazuje listę z numerami, potem `desk proposals accept 3` albo `desk proposals reject 3 --note "dlaczego"`. Przyjęcie niczego nie uruchamia. Gdy trzy pomysły czekają na decyzję, agent nie szuka następnych.
+3. Zainstaluj aktualizacje Windows i uruchom serwer ponownie. Same się nie instalują, wyłączył to `harden.ps1`.
+4. Po restarcie sprawdź `desk status`, a w poniedziałek rano `desk doctor`. Terminal mógł się w międzyczasie sam zaktualizować.
 
 Zdalny pulpit zamykaj krzyżykiem, nigdy przez „Wyloguj”.
 
@@ -178,14 +204,53 @@ Usunięcie programu, bez bazy i ustawień: `deploy\windows\uninstall.ps1`.
 
 Kopia bazy powstaje po każdej sesji w `C:\desk\var\backup`, czternaście ostatnich zostaje. Raz na jakiś czas skopiuj ten katalog poza serwer.
 
-Przywracanie:
+Przywracanie, w zwykłym oknie PowerShell:
 
-1. Jeśli baza jeszcze odpowiada, wpisz `desk kill "przywracam kopie"` i poczekaj, aż `desk status` nie pokaże żadnej pozycji. Potem zatrzymaj system (`install.ps1 -Stop -Force`).
-2. W katalogu `C:\desk\var` zmień nazwę `desk.db` na `desk-stara.db`. Jeśli jest `desk.db-journal`, zmień nazwę też temu plikowi.
-3. Skopiuj najnowszą dobrą kopię z `backup` i nazwij ją `desk.db`.
-4. Uruchom `install.ps1`, potem `desk verify` i `desk status`. Na końcu zwolnij wyłącznik: `desk unkill --reason "baza przywrocona"`.
+1. Jeśli baza jeszcze odpowiada, zamknij najpierw pozycje i poczekaj, aż `desk status` nie pokaże żadnej:
 
-Transakcji zawartych po zrobieniu kopii baza nie zna. Jeśli jakaś jest jeszcze otwarta, to w trybie DEMO system sam ją zamknie i zatrzyma handel, dopóki nie wpiszesz `desk resume`. W symulacji tylko przyśle alarm, wtedy zamknij ją ręcznie.
+```powershell
+desk kill "przywracam kopie"
+desk status
+```
+
+2. Zatrzymaj system:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\desk\deploy\windows\install.ps1 -Stop -Force
+```
+
+3. Odłóż zepsutą bazę. Drugie polecenie może odpowiedzieć, że takiego pliku nie ma, i to jest w porządku:
+
+```powershell
+Rename-Item C:\desk\var\desk.db desk-stara.db
+Rename-Item C:\desk\var\desk.db-journal desk-stara.db-journal
+```
+
+4. Zobacz listę kopii i wstaw najnowszą dobrą, tu z 14 stycznia:
+
+```powershell
+Get-ChildItem C:\desk\var\backup
+Copy-Item C:\desk\var\backup\desk-2027-01-14.db C:\desk\var\desk.db
+```
+
+5. Włącz system i sprawdź bazę:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\desk\deploy\windows\install.ps1
+desk verify
+```
+
+Przywrócony system celowo wstaje **w symulacji i z wciśniętym wyłącznikiem awaryjnym**, bo kopia nie wie, co się działo po jej zrobieniu. Zanim pójdziesz dalej:
+
+6. Otwórz terminal. Jeśli na rachunku jest jeszcze pozycja systemu, zamknij ją ręcznie. Nikt inny już tego nie zrobi.
+7. Porównaj `desk status` i `desk strategy list` z tym, co pamiętasz. Strategia wstrzymana, blokada założona albo eksperymenty wyłączone po zrobieniu kopii wróciły do poprzedniego stanu. Ustaw je jeszcze raz.
+8. Zwolnij wyłącznik:
+
+```powershell
+desk unkill --reason "baza przywrocona"
+```
+
+9. Zlecenia (`desk mode demo`) włącz dopiero następnego dnia handlowego. Kopia nie zna dzisiejszych strat, więc dzisiejszy limit liczyłby się od nowa.
 
 ## Po miesiącu
 
@@ -201,4 +266,4 @@ Jeden miesiąc odpowiada na pytanie, czy system działa. Na pytanie, czy zarabia
 
 Ujemny miesiąc nie znaczy, że system jest zepsuty, a dodatni nie znaczy, że zarabia. Do oceny wyniku potrzeba co najmniej 120 dni i 200 transakcji.
 
-Ten program nie obsługuje prawdziwych pieniędzy i odmówi pracy na takim rachunku. Zanim ktokolwiek zacznie o tym myśleć, przeczytaj ostatnie rozdziały [audytu](AUDYT.md) i [badania](BADANIE.md).
+Ten program nie obsługuje prawdziwych pieniędzy i odmówi pracy na takim rachunku. Zanim ktokolwiek zacznie o tym myśleć, przeczytaj [co musi się stać przed prawdziwymi pieniędzmi](STAN.md#zanim-ktoś-wpłaci-prawdziwe-pieniądze) i [czego badanie nie mówi](BADANIE.md#czego-to-badanie-nie-mówi).

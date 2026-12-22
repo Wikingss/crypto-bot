@@ -4,7 +4,7 @@ Wersja 1.0, 22 grudnia 2026. To ostateczny dokument po [audycie](AUDYT.md): co s
 
 ## 1. Cel
 
-System handluje w ciągu dnia na rachunku **demo** w MetaTrader 5, bez nadzoru człowieka, przez cały czas, gdy rynek jest otwarty. Najpierw złoto, potem indeksy i waluty.
+System handluje w ciągu dnia na rachunku **demo** w MetaTrader 5, bez nadzoru człowieka, przez cały czas, gdy rynek jest otwarty. Najpierw złoto, potem indeksy. Srebro i waluty tylko obserwuje, bo w badaniu żadna strategia na nich nie zarobiła.
 
 Ma odpowiedzieć na dwa pytania:
 
@@ -35,17 +35,21 @@ Zmiana trybu zamyka najpierw wszystko, co otwarte w poprzednim.
 
 Przed włączeniem `DEMO` jedno zlecenie musi przejść całą drogę na tym rachunku. Robi to polecenie `desk try-order`: na sprawdzonym rachunku demo kupuje najmniejszą pozycję ze stop lossem i od razu ją zamyka. To jedyne zlecenie poza trybem `DEMO` i wydaje je tylko człowiek.
 
+Zgoda na zlecenia dotyczy jednego rachunku. Gdy w ustawieniach pojawi się inny, system sam wraca do `DRY_RUN`, pisze o tym na telefon i czeka na `desk try-order` oraz `desk mode demo` na nowym rachunku. Bez wpisanego rachunku nie wychodzi żadne zlecenie, nawet zamykające.
+
+Symulacja zaczyna z kwotą, jaką demo miało pierwszego dnia, i prowadzi dalej własny rachunek. Mniejszy `capital` działa w niej od razu, a większy albo wpłata na demo dopiero w trybie `DEMO`.
+
 ## 4. Części systemu
 
 | Część z planu | Gdzie | Odpowiedzialność |
 |---|---|---|
 | MT5 Connector | `desk/broker/mt5.py`, `choose.py` | terminal, czas serwera, kontrakty, jedno zlecenie naraz |
-| Market Data Collector | `desk/collector.py` | notowania, spready, specyfikacje, luki w danych |
+| Market Data Collector | `desk/collector.py`, `quality.py` | notowania, spready, specyfikacje, luki w danych i podejrzane ceny |
 | Market Research | `desk/ai/researcher.py` | przegląd komunikatów urzędowych |
-| Market Scanner | `desk/scanner.py` | porównanie rynków: koszt, zmienność, reżim |
+| Market Scanner | `desk/scanner.py` | porównanie rynków: koszt i zmienność; ustala tylko kolejność sygnałów |
 | Quant Engine | `desk/quant/` | wskaźniki, świece, strategie |
 | Strategy Lab, Backtesting | `desk/lab/` | badanie, symulator, statystyka, rejestr prób |
-| Regime Detection | `desk/quant/regime.py` | trend, bok, wysoka i niska zmienność |
+| Regime Detection | `desk/quant/regime.py` | opis rynku: trend, bok, duże i małe wahania; niczego nie otwiera ani nie blokuje |
 | Risk Manager | `desk/risk.py`, `riskbook.py` | wielkość pozycji, limity, blokady |
 | Trade Gate | `desk/gate.py` | wszystkie warunki jednego zlecenia |
 | Execution Engine | `desk/execution.py` | wysyłanie, uzgadnianie, zamykanie |
@@ -66,9 +70,10 @@ Cztery procesy: `trader`, `collector`, `agents`, `api`. Uruchamia je i pilnuje `
 3. Risk Manager liczy wielkość ze stopu. Zaokrągla w dół. Gdy najmniejsza pozycja jest za duża, transakcji nie ma.
 4. Trade Gate sprawdza wszystkie warunki z punktu 6 i zapisuje odpowiedź, także odmowną.
 5. Zamiar trafia do bazy.
-6. Terminal jest pytany, czy to na pewno rachunek demo z ustawień. Zlecenie wychodzi raz, razem ze stopem i celem.
-7. Odpowiedź jest zapisywana, a stan porównywany z pozycjami u brokera.
-8. Pozycja zamyka się przez stop, cel, sygnał, koniec czasu, koniec dnia albo zabezpieczenie.
+6. Tuż przed wysłaniem program patrzy jeszcze raz. Gdy cena uciekła od tej z decyzji o więcej niż jedną dziesiątą odległości stopu albo sygnał ma już ponad 60 sekund, zlecenie nie wychodzi.
+7. Terminal jest pytany, czy to na pewno rachunek demo z ustawień. Zlecenie wychodzi raz, razem ze stopem i celem.
+8. Odpowiedź jest zapisywana, a stan porównywany z pozycjami u brokera.
+9. Pozycja zamyka się przez stop, cel, sygnał, koniec czasu, koniec dnia albo zabezpieczenie.
 
 ## 6. Warunki wejścia (Trade Gate)
 
@@ -102,7 +107,9 @@ Każdy musi być spełniony. Nazwy są takie jak w dzienniku i w panelu.
 | `money` | strata przy stopie według tego kalkulatora zgadza się z naszą co do 5% |
 | `margin` | depozyt zajmuje najwyżej połowę wolnych środków |
 
-Gdy przeszkadza tylko coś, co może minąć samo w kilka sekund (`books`, `quote`, `spread`, `broker`), pytanie jest powtarzane, dopóki sygnał żyje. Każda inna odmowa jest ostateczna.
+Gdy przeszkadza tylko coś, co może minąć samo w kilka sekund (`connection`, `books`, `quote`, `spread`, `stop_distance`, `broker`), pytanie jest powtarzane, dopóki sygnał żyje. System czeka też na pozycję, która właśnie się zamyka. Każda inna odmowa jest ostateczna i ma swój wpis, także sygnał, o którym program dowiedział się za późno.
+
+Gdy warunki wspólne dla wszystkich sygnałów nie pozwalają niczego otworzyć przez 15 minut otwartego rynku, właściciel dostaje wiadomość z powodem, raz na sesję.
 
 ## 7. Ryzyko
 
@@ -112,11 +119,11 @@ Gdy przeszkadza tylko coś, co może minąć samo w kilka sekund (`books`, `quot
 | Suma otwartego ryzyka | 0,50% | 2% |
 | Strata dnia | 1%: zamknięcie wszystkiego, koniec dnia | 3% |
 | Obsunięcie od szczytu | 5%: zamknięcie wszystkiego, blokada do decyzji człowieka | 10% |
-| Połowa ryzyka na transakcję | po połowie dozwolonego obsunięcia | – |
+| Połowa ryzyka na transakcję | po połowie dozwolonego obsunięcia, z wiadomością na telefon | – |
 | Otwarte pozycje | 4 | 8 |
 | Transakcje dziennie | 12 | 40 |
 
-- Kapitał to cały rachunek albo jego część wpisana w ustawieniach (`capital`). Resztą system się nie zajmuje: nie liczy jej do limitów, wielkości pozycji, depozytu ani wyników. Część ustala się raz, przy pierwszym spojrzeniu na rachunek, i nigdy nie jest dopełniana.
+- Kapitał to cały rachunek albo jego część wpisana w ustawieniach (`capital`). Resztą system się nie zajmuje: nie liczy jej do limitów, wielkości pozycji, depozytu ani wyników. Część ustala się raz, przy pierwszym spojrzeniu na rachunek, i nie jest dopełniana. Od nowa odlicza się ją tylko po zmianie `capital` albo rachunku oraz po `desk resume`, gdy z części nic już nie zostało.
 - Straty liczone są tak, jakby wszystkie otwarte stopy zadziałały jednocześnie.
 - Na ten sam ruch (metale, indeksy, dolar, jen) otwarta jest najwyżej jedna pozycja w danym kierunku.
 - Limity są w ustawieniach, a górne granice w kodzie. Plik ustawień z większą wartością nie uruchomi programu.
@@ -129,14 +136,14 @@ Gdy przeszkadza tylko coś, co może minąć samo w kilka sekund (`books`, `quot
 
 | Zdarzenie | Pozycje | Nowe wejścia | Kto wznawia |
 |---|---|---|---|
-| Wyłącznik awaryjny (panel, polecenie, plik `KILL`) | zamykane od razu | zablokowane | człowiek: `desk unkill` |
+| Wyłącznik awaryjny (panel, polecenie, plik `KILL` z dowolnym rozszerzeniem) | zamykane od razu, także gdy czas serwera brokera jest nieznany | zablokowane | człowiek: `desk unkill` |
 | Limit straty dnia | zamykane | do następnego dnia handlowego | samo |
 | Limit obsunięcia albo brak miejsca na następną transakcję przed nim | zamykane | zablokowane | człowiek: `desk resume` |
 | Godzina zamknięcia dnia | zamykane | do następnego dnia | samo |
 | 10 minut przed NFP, CPI, FOMC, także według innego terminu z ForexFactory albo strony Fed | zamykane | 30 minut po publikacji (90 po FOMC) | samo |
 | Zmiana trybu | zamykane | do zamknięcia ostatniej | samo |
 | Utrata połączenia | chroni je stop u brokera | zablokowane | samo |
-| Terminal nie odpowiada od 10 minut (od 3, gdy coś jest otwarte) | chroni je stop u brokera | zablokowane | nadzorca zamyka terminal, a program otwiera go od nowa |
+| Terminal nie odpowiada od 10 minut (od 3, gdy coś jest otwarte) albo odpowiada samymi błędami | chroni je stop u brokera | zablokowane | nadzorca zamyka terminal, a program otwiera go od nowa |
 | Ceny rynku nie przychodzą albo są stare | bez zmian | na tym rynku zablokowane, po 15 minutach wiadomość na telefon | samo |
 | Zlecenie bez odpowiedzi, obca pozycja na rachunku | bez zmian | zablokowane do wyjaśnienia | samo |
 | Nierozpoznana odpowiedź brokera, pozycja bez stopu, spóźniona realizacja, pozycja ze znakiem systemu spoza zapisów, pozycja bez wyjaśnienia przez godzinę | zamykane | zablokowane | człowiek: `desk resume` |
@@ -166,6 +173,8 @@ Zasady: [PREREJESTRACJA.md](../research/PREREJESTRACJA.md). Wyniki: [BADANIE.md]
 - Odpowiedź musi pasować do schematu. Przegląd rynku przechodzi tylko z cytatem, który dosłownie stoi w źródle. Liczb z przeglądu program nie sprawdza, cytat stoi obok nich.
 - Audytor może podać tylko liczby z wyników i z wpisów, na które się powołuje. Uwaga z inną liczbą znika w całości.
 - Limity 0,50 USD dziennie i 5 USD miesięcznie sprawdzane są przed wysłaniem, według najgorszego możliwego kosztu.
+- Gdy zawiodą wszystkie źródła, łącze albo serwer modelu, program próbuje ponownie co 15 minut, najwyżej trzy razy i tylko w godzinach danej roli. Gdy zabraknie limitu dnia, audytor i naukowiec pytają znowu po północy UTC, a przegląd rynku przepada. Inne błędy czekają na następny termin.
+- Słowa modelu czyta się w panelu i w `desk proposals`. Na telefon, do `desk status` i do `desk report` trafia tylko zdanie programu: że AI wstrzymało handel albo ma pilne uwagi. Powód przerwy, który cytuje bramka, zaczyna się od „AI:”.
 - Bez klucza, po limicie albo przy awarii API system handluje dalej, tylko bez przeglądów.
 
 ## 11. Dane i odtwarzalność
@@ -174,23 +183,24 @@ Zasady: [PREREJESTRACJA.md](../research/PREREJESTRACJA.md). Wyniki: [BADANIE.md]
 - Baza przechowuje: zamiary i zlecenia, realizacje, pozycje, historię kapitału, stan ryzyka, strategie, próby i badania, decyzje i odmowy bramki, raporty i koszty AI, kalendarz, specyfikacje instrumentów, skany, błędy, zdarzenia i polecenia właściciela.
 - Notowania leżą w plikach Parquet, po jednym na rynek i miesiąc.
 - Dziennika nie da się zmienić bez śladu: każdy wpis zawiera skrót poprzedniego. `desk verify` to sprawdza.
-- Kopia bazy powstaje codziennie, w chwili bez otwartych pozycji.
+- Kopia bazy powstaje codziennie, w chwili bez otwartych pozycji. System uruchomiony z kopii wstaje w `DRY_RUN` i z wciśniętym wyłącznikiem awaryjnym, bo kopia nie wie, co się działo później.
 
 ## 12. Panel
 
-Pokazuje: stan procesów i terminala, saldo i kapitał, pozycje, transakcje, wynik dnia i miesiąca, obsunięcie, profit factor, skuteczność, średni wynik transakcji, strategie i wyniki badania, historię decyzji, koszty AI, alarmy, stan ryzyka i bramki.
+Pokazuje: stan procesów i terminala, saldo i kapitał, pozycje, transakcje, wynik dnia i miesiąca, obsunięcie, profit factor, skuteczność, średni wynik transakcji, strategie i wyniki badania, historię decyzji, koszty AI i 14 ostatnich raportów każdego agenta, alarmy, stan ryzyka i bramki.
 
 - Przy każdej liczbie widać, skąd pochodzi: rachunek demo, papier albo odtworzone dane.
 - Stare dane są oznaczone jako stare.
 - Czego nie ma, to jest puste, a nie zerowe.
 - Jedyna rzecz, którą panel może zrobić, to wcisnąć wyłącznik awaryjny.
 - Panel słucha tylko na serwerze, a z zewnątrz działa przez prywatną sieć Tailscale. Nie ma własnego hasła.
+- Przyjmuje najwyżej 200 połączeń naraz. Zamyka takie, na którym zapytanie nie przyszło w całości w 10 sekund albo odpowiedzi nikt nie odbiera przez 75 sekund, więc setki otwartych połączeń nie wyłączą ani panelu, ani przycisku zatrzymania.
 
 ## 13. Bezpieczeństwo
 
-- Klucz API i adresy alarmów są tylko w pliku `.env` na serwerze. Program ich nie wypisuje.
+- Klucz API i adresy alarmów są tylko w pliku `.env` na serwerze. Program ich nie wypisuje, także w dziennikach błędów, a z treści pytań do modelu językowego usuwa je nawet wtedy, gdy trafiły do dziennika.
 - Hasło rachunku pamięta terminal po ręcznym logowaniu. Program go nie zna.
-- Numery rachunków w logach i panelu są zasłonięte, na przykład `***45`.
+- Numery rachunków w logach, panelu i pytaniach do modelu są zasłonięte, na przykład `***45`.
 - Wbudowany w MetaTrader serwer dla agentów AI ma być wyłączony. Kontrola przed startem to sprawdza.
 
 ## 14. Środowisko
@@ -209,7 +219,7 @@ Pokazuje: stan procesów i terminala, saldo i kapitał, pozycje, transakcje, wyn
 |---|---|
 | Testy automatyczne | wszystkie przechodzą na Linuksie i Windows |
 | Instalacja | `desk doctor` bez błędów na serwerze z prawdziwym terminalem |
-| Tydzień `DRY_RUN` | żadnego nieplanowanego restartu, komplet notowań, sygnały zgodne z odtworzeniem tych samych dni |
+| Tydzień `DRY_RUN` | żadnego nieplanowanego restartu, komplet notowań (żadnego ostrzeżenia `notowania z sesji … niepelne`), sygnały zgodne z odtworzeniem tych samych dni (ostatni akapit `desk replay`) |
 | Pierwszy tydzień `DEMO` | każde zlecenie ma stop, zero pozycji na noc, zero niewyjaśnionych zleceń |
 | Miesiąc `DEMO` | poślizg i spread zgodne z założeniami badania, limity nieprzekroczone |
 | Ocena wyniku | co najmniej 120 dni i 200 transakcji |

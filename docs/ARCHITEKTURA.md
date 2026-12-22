@@ -99,7 +99,9 @@ Niektórzy brokerzy zastępują komentarz własnym, dlatego uzgadnianie zna też
 | Błąd w strategii | ta strategia zostaje wstrzymana, reszta działa |
 | Błąd w traderze | zamyka pozycje, zapisuje ślad błędu, nadzorca uruchamia go ponownie |
 | Zanik prądu | po starcie uzgodnienie zamiarów z pozycjami, potem dalsza praca |
-| Brak internetu dla AI albo wyczerpany limit | nie ma przeglądu, handel działa |
+| Brak internetu dla AI albo kłopot u dostawcy modelu | najwyżej trzy ponowne próby, co 15 minut i w godzinach danej roli; gdy się nie uda, nie ma przeglądu, handel działa |
+| Wyczerpany limit AI | nie ma przeglądu, handel działa |
+| Setki otwartych połączeń z panelem | panel trzyma najwyżej 200, a milczące zamyka po 10 sekundach; handel to osobny proces i działa dalej |
 
 ## Baza danych
 

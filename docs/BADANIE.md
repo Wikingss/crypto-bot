@@ -1,6 +1,6 @@
 # Badanie strategii: co wyszło
 
-Badanie z 22 grudnia 2026 na prawdziwych notowaniach 13 rynków, od stycznia 2010 do listopada 2026, razem około 75 milionów minut. Zasady spisałem przed policzeniem wyników: [PREREJESTRACJA.md](../research/PREREJESTRACJA.md). Pełne liczby są w [results.json](../research/results.json), a panel pokazuje je w zakładce badań.
+Badanie z 22 grudnia 2026 na prawdziwych notowaniach 13 rynków, od stycznia 2010 do listopada 2026, razem około 75 milionów minut. Zasady spisałem przed policzeniem wyników: [PREREJESTRACJA.md](../research/PREREJESTRACJA.md). Pełne liczby są w [results.json](../research/results.json), a panel pokazuje je na stronie Strategie.
 
 „R” to ryzyko jednej transakcji. Przy 1000 USD i 0,25% ryzyka 1 R to 2,50 USD.
 
@@ -31,7 +31,7 @@ Co z tego wynika:
 - **20 USD dziennie na 1000 USD jest poza zasięgiem w każdym wariancie.** To około 400 USD miesięcznie. Najlepszy z 35 miesięcy przy najwyższym ryzyku dał 225 USD. Nawet w tych dobrych latach na minusie kończyło się od 27% do 56% miesięcy, zależnie od konta.
 - Kolumny 2024–2026 są zbyt ładne. Te cztery strategie wybrałem, znając już te lata.
 - **Na 1000 USD o wszystkim decyduje najmniejsza pozycja u brokera.** U zwykłego brokera wchodzi 13% transakcji i ani jedna na złocie, bo najmniejsza pozycja ryzykuje za dużo.
-- Tabela zakłada, że na indeksach najmniejsza pozycja to 0,10 USD na punkt. Gdy broker pozwala dopiero od 1 USD na punkt, a na złocie od 1 uncji, konto 1000 USD nie zawarłoby przez te 35 miesięcy **ani jednej transakcji**. Sprawdź to przed wyborem brokera: [INSTALACJA.md](INSTALACJA.md).
+- Tabela zakłada, że na indeksach najmniejsza pozycja to 0,10 USD na punkt. Na 1000 USD mieści się wtedy praktycznie tylko S&P 500. Nasdaq i DAX potrzebują 0,02 USD na punkt. Gdy broker pozwala dopiero od 1 USD na punkt, a na złocie od 1 uncji, konto 1000 USD nie zawarłoby przez te 35 miesięcy **ani jednej transakcji**. Sprawdź to przed wyborem brokera: [INSTALACJA.md](INSTALACJA.md).
 - Większe ryzyko powiększa wahania w obie strony. W gorszym wariancie powiększa też średnią stratę.
 - Serwer kosztuje około 20–24 USD miesięcznie. Przy 1000 USD i ryzyku 0,25% to więcej niż średni miesiąc w lepszym wariancie.
 
@@ -69,6 +69,17 @@ Dlaczego żadna nie jest dopuszczona:
 - `noise-136f-indices` pochodzi z [głośnej pracy z maja 2024](https://ideas.repec.org/p/chf/rpseri/rp2497.html). Po publikacji efekt prawie zniknął. Reszta wisi na szybkości: przy wejściu o minutę późniejszym wynik z 2024–2026 spada z +0,005 do −0,008 R.
 - `breakout-8c92-indices` jest nie do odróżnienia od szczęścia: 597 transakcji to za mało przy tak małym zysku.
 - `pullback-ac22-indices` traciła w obu okresach. Jest na liście, bo reguła zostawia cztery miejsca, a pozostałe pomysły były jeszcze słabsze. **Radzę wstrzymać ją od razu:** `desk strategy suspend pullback-ac22-indices --reason "tracila w badaniu"`.
+
+**A przy wyższych kosztach?** Każdą próbę policzyłem też ze spreadem i poślizgiem większymi o połowę i dwa razy większymi. Średni wynik transakcji:
+
+| Strategia | 2010–2023: koszty zwykłe / o połowę większe / podwójne | 2024–2026: tak samo |
+|---|---|---|
+| `trend-8366-gold` | −0,060 / −0,127 / −0,203 R | +0,191 / +0,158 / +0,122 R |
+| `noise-136f-indices` | +0,032 / +0,021 / +0,010 R | +0,005 / −0,007 / −0,019 R |
+| `breakout-8c92-indices` | −0,020 / −0,043 / −0,066 R | +0,049 / +0,022 / +0,006 R |
+| `pullback-ac22-indices` | −0,101 / −0,144 / −0,179 R | −0,008 / −0,043 / −0,124 R |
+
+Drogi broker zabiera więc zysk najpierw na indeksach. Na złocie z ostatnich trzech lat zostaje zapas.
 
 ## Cała reguła wyboru
 
@@ -159,7 +170,7 @@ Wady, które znalazłem, i co z nimi zrobiłem:
 - Nie ma odrzuconych zleceń ani awarii brokera.
 - Gdy limit ryzyka odrzuci sygnał, program dostaje następny, a badanie już go nie liczy. Na 1000 USD zmienia to wynik miesiąca o mniej niż dolara.
 - Nieplanowane zamknięcia giełd w USA (huragan w 2012, żałoby narodowe w 2018 i 2025) nie są w żadnym kalendarzu. Pozycja na indeksie mogłaby wtedy zostać otwarta do wznowienia handlu, ze stopem u brokera.
-- Na DAX-ie program zamyka pozycję 5 minut przed końcem dnia tego rynku, a badanie liczyło ostatnią cenę dnia. W 20 odtworzonych sesjach dotyczyło to czterech transakcji, a największa różnica wyniosła 0,07 R.
+- Na DAX-ie program zamyka pozycję 5 minut przed końcem dnia tego rynku, a badanie liczyło ostatnią cenę dnia. W 20 odtworzonych sesjach dotyczyło to trzech transakcji, a największa różnica wyniosła 0,07 R.
 - Lata 2024–2026 zostały już użyte. Następne badanie potrzebuje nowych danych odłożonych, czyli czasu.
 
 ## Jak powtórzyć

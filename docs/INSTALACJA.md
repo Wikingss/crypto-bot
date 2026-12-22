@@ -12,6 +12,7 @@ Chcesz najpierw zobaczyć, jak to działa? Punkty 3–6 możesz przejść na zwy
 |---|---|
 | Serwer VPS z Windows: 4 rdzenie, 8 GB pamięci, 75 GB dysku | około 60–120 zł miesięcznie |
 | Rachunek **demo** MetaTrader 5 | 0 |
+| Aplikacja MetaTrader 5 na telefon, żeby w razie kłopotu zamknąć pozycję spoza domu | 0 |
 | Konto [Tailscale](https://tailscale.com/pricing), prywatna sieć między serwerem a telefonem | 0 |
 | Klucz [Claude API](https://platform.claude.com/) (nieobowiązkowy) | najwyżej 5 USD miesięcznie, tyle przepuszcza program |
 | Aplikacja [ntfy](https://ntfy.sh/) na telefon i konto [healthchecks.io](https://healthchecks.io/) (alarmy) | 0 |
@@ -59,7 +60,14 @@ Przy 1000 USD i ryzyku 0,25% jedna transakcja może stracić 2,50 USD. Najmniejs
 
 To warunki ze stron brokerów z grudnia 2026, niesprawdzone w terminalu.
 
-Sprawdź też indeksy (S&P 500, Nasdaq, DAX), bo z nich korzystają trzy z czterech strategii. Na koncie 1000 USD najmniejsza pozycja powinna być warta **najwyżej 0,10 USD na punkt**. W terminalu: prawy przycisk na instrumencie, **Specification**, potem **Contract size** razy **Minimal volume**. Gdy wychodzi 1 USD na punkt, a złoto jest od 1 uncji, konto 1000 USD nie zawrze ani jednej transakcji.
+Sprawdź też indeksy, bo z nich korzystają trzy z czterech strategii. Ile powinna być warta najmniejsza pozycja na koncie 1000 USD:
+
+| Indeks | Najwyżej |
+|---|---|
+| S&P 500 | 0,10 USD na punkt |
+| Nasdaq 100 i DAX | 0,02 USD na punkt |
+
+Przy 0,10 USD na punkt mieści się połowa sygnałów na S&P 500, a na Nasdaq i DAX prawie żaden. W terminalu policzysz to tak: prawy przycisk na instrumencie, **Specification**, potem **Contract size** razy **Minimal volume**. Gdy wychodzi 1 USD na punkt, a złoto jest od 1 uncji, konto 1000 USD nie zawrze ani jednej transakcji.
 
 Otwórz rachunek **demo** z saldem 1000 USD, bez bonusu. Gdy broker pyta o rodzaj rachunku, wybierz **hedging**. Zapisz numer, hasło i dokładną nazwę serwera.
 
@@ -139,7 +147,7 @@ DESK_PING_URL=https://hc-ping.com/adres-z-healthchecks
 
 - **Klucz API.** Bez klucza wpisz w `desk.toml` w części `[ai]` `enabled = false`. System handluje wtedy tak samo, tylko nie pisze przeglądów. Z kluczem ustaw dodatkowo limit wydatków w panelu Claude.
 - **Alarmy.** W aplikacji ntfy na telefonie zasubskrybuj tę samą nazwę, którą wpisałeś. Kto zna nazwę, może czytać powiadomienia, więc wymyśl długą i losową.
-- **Cisza serwera.** W healthchecks.io dodaj sprawdzenie z okresem 1 minuta i tolerancją 10 minut, a jego adres wklej do pliku. Gdy padnie cały serwer, napisze ta usługa.
+- **Cisza serwera.** W healthchecks.io dodaj sprawdzenie z okresem 1 minuta i tolerancją 10 minut, a jego adres wklej do pliku. Gdy padnie cały serwer, odezwie się ta usługa. Domyślnie wyśle tylko e-mail, a w nocy go nie usłyszysz. Wejdź w **Integrations**, dodaj **ntfy** i wpisz tę samą nazwę co wyżej, z najwyższym priorytetem.
 
 Tych plików nikomu nie wysyłaj i nie wklejaj klucza do czatów. Po każdej zmianie uruchom instalator jeszcze raz:
 
@@ -191,7 +199,9 @@ Gdy zamiast pytania jest `UWAGA: zdalny pulpit NIE jest zamkniety przed internet
 
 **Sprawdzenie:** bez dotykania czegokolwiek działa terminal i panel, a `desk status` pokazuje pracujące procesy.
 
-## 8. Panel na telefonie
+## 8. Telefon
+
+### Panel
 
 Na serwerze:
 
@@ -203,7 +213,12 @@ Za pierwszym razem polecenie poda link, pod którym trzeba włączyć certyfikat
 
 Nigdy nie używaj `tailscale funnel`. To polecenie wystawia panel do internetu, a panel nie ma hasła.
 
-**Sprawdzenie:** panel otwiera się na telefonie. Po wyłączeniu Tailscale już nie.
+### MetaTrader 5 i alarmy
+
+1. Zainstaluj na telefonie aplikację **MetaTrader 5** i zaloguj się na ten sam rachunek demo: nazwa serwera, numer, hasło. Znajdź listę otwartych pozycji i zobacz, jak się je zamyka. Aplikacja przyda się, gdy serwer nie odpowiada. Zatrzymać programu nią nie można.
+2. Pozwól ntfy budzić Cię w nocy. Na Androidzie przytrzymaj ikonę aplikacji ntfy, wybierz **Powiadomienia** i kanałowi o najwyższym priorytecie pozwól pomijać tryb „Nie przeszkadzać”. Tym kanałem przychodzą alarmy. Na iPhonie dodaj ntfy do dozwolonych aplikacji w ustawieniach trybu skupienia.
+
+**Sprawdzenie:** panel otwiera się na telefonie, a po wyłączeniu Tailscale już nie. W aplikacji MetaTrader 5 widać saldo rachunku demo.
 
 ## 9. Próba generalna
 
@@ -212,9 +227,17 @@ Zrób ją, zanim włączysz zlecenia.
 1. W Menedżerze zadań zakończ `terminal64.exe`. Program ma sam uruchomić terminal i w ciągu kilku minut `desk status` ma znów pokazywać pracę. Wiadomość na telefon przychodzi dopiero po 15 minutach bez połączenia, a przy otwartej pozycji po 2.
 2. Uruchom serwer ponownie i nie loguj się. Po kilku minutach na telefon ma przyjść `desk uruchomiony`.
 3. Naciśnij w panelu **Zatrzymaj handel** i potwierdź. Na telefon ma przyjść wiadomość, a `desk status` ma pokazać, że nowe pozycje są wstrzymane. Potem zwolnij go: `desk unkill --reason "proba"`.
-4. Zostaw system na co najmniej 4 dni handlu bez ingerencji.
+4. Sprawdź strażnika z zewnątrz. Zatrzymaj system na 15 minut:
 
-**Sprawdzenie:** `desk report` pokazuje sygnały i transakcje na papierze, a panel nie ma czerwonych alarmów, których nie rozumiesz.
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\desk\deploy\windows\install.ps1 -Stop
+```
+
+Na telefon ma przyjść wiadomość od healthchecks.io. To jedyny alarm, który działa, gdy serwer nie żyje. Potem włącz system, uruchamiając `install.ps1` bez `-Stop`.
+
+5. Zostaw system na co najmniej 4 dni handlu bez ingerencji.
+
+**Sprawdzenie:** `desk report` pokazuje sygnały, a w panelu na stronie Decyzje każdy z nich ma odpowiedź: transakcja na papierze albo powód odmowy. Nie ma też czerwonych alarmów, których nie rozumiesz.
 
 ## 10. Włączenie zleceń na demo
 
@@ -232,19 +255,23 @@ Jedną z nich proponuję od razu wstrzymać, bo traciła w obu okresach badania:
 desk strategy suspend pullback-ac22-indices --reason "tracila w badaniu"
 ```
 
+Na telefon przyjdzie ALARM ze słowem `SUSPENDED`. To tylko potwierdzenie tego polecenia.
+
 Gdy złoto jest w obrocie, wyślij jedno zlecenie próbne. Program kupi najmniejszą pozycję ze stop lossem, sprawdzi ją u brokera i od razu zamknie. Kosztuje to tyle co spread, zwykle mniej niż dolara:
 
 ```powershell
 desk try-order
 ```
 
-Na końcu ma być `Cala droga zlecenia dziala`. Bez tego program nie pozwoli włączyć zleceń. Gdy złoto jest za duże na limit, sam weźmie inny rynek. Po zmianie rachunku próbę trzeba powtórzyć.
+Na końcu ma być `Cala droga zlecenia dziala`. Bez tego program nie pozwoli włączyć zleceń. Gdy złoto jest za duże na limit, sam weźmie inny rynek.
 
 Włącz zlecenia. Program powtórzy wszystkie kontrole i poprosi o przepisanie numeru rachunku:
 
 ```powershell
 desk mode demo
 ```
+
+Zgoda dotyczy tylko tego rachunku. Gdy wpiszesz w `desk.toml` inny, system sam wróci do symulacji i trzeba powtórzyć `desk try-order` oraz `desk mode demo`.
 
 **Sprawdzenie:** `desk status` pokazuje tryb `DEMO`. Co dalej, jest w [OBSLUGA.md](OBSLUGA.md).
 
@@ -257,7 +284,7 @@ desk mode demo
 | `build`: terminal za stary | Zostaw terminal zalogowany, sam pobierze aktualizację, potem uruchom go ponownie. |
 | `account`: to nie jest konto demo | Zaloguj terminal na demo. Na innym rachunku system nie działa i nie da się tego zmienić. |
 | `history`: za mało dni | **Max. bars in chart** ustaw na Unlimited, uruchom terminal ponownie, otwórz wykres M1 złota i odczekaj kilka minut. |
-| `symbols`: broker nie ma złota pod znaną nazwą | W Market Watch znajdź nazwę złota i wpisz ją w `desk.toml`: `[symbols]`, `XAUUSD = "nazwa"`. |
+| `symbols`: broker nie ma złota pod znaną nazwą | W Market Watch znajdź nazwę złota i wpisz ją w `desk.toml`: `[symbols]`, `XAUUSD = "nazwa"`. Indeksy: [punkt 6](#6-kontrola). |
 | `clock`: zegar się spóźnia albo serwer czasu nie odpowiada | Uruchom `harden.ps1`. Zapora musi przepuszczać wychodzący UDP 123. |
 | `mcp_ports`: działa serwer AI | Wyłącz „Enable internal server” w terminalu i zamknij MetaEditor. |
 | `try_order`: żadne zlecenie nie przeszło drogi | Przy otwartym rynku wpisz `desk try-order` (punkt 10). |
