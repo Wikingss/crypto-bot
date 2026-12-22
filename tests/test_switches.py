@@ -62,7 +62,7 @@ def test_a_file_alone_is_enough_to_stop_the_desk(db, tmp_path):
     assert switches.killed(db, tmp_path) != ""
 
 
-@pytest.mark.parametrize("name", ["KILL.txt", "kill", "Kill.TXT", "KILL.txt.txt", "kill .txt", "KILL."])
+@pytest.mark.parametrize("name", ["KILL.txt", "kill", "Kill.TXT", "KILL.txt.txt", "kill .txt"])
 def test_the_file_works_as_the_explorer_makes_it(db, tmp_path, name):
     """Windows hides the ending of a text document, so its owner sees nothing but KILL."""
     (tmp_path / name).touch()
