@@ -2,7 +2,7 @@
 
 Przejdź punkty po kolei. Każdy kończy się sprawdzeniem. Jeśli sprawdzenie nie wychodzi, nie idź dalej, tylko zajrzyj do [tabeli na końcu](#gdy-coś-nie-działa).
 
-Skrypty z tego katalogu były testowane na atrapach Windows i w testach na GitHubie, a połączenie z MetaTraderem na atrapie terminala. **Pierwszy prawdziwy serwer i pierwszy prawdziwy terminal to Twoja instalacja.** Dlatego system startuje w trybie bez zleceń, a kontrola z punktu 6 pokazuje, co jest nie tak.
+Instalacja, aktualizacja, zabezpieczenie serwera i odinstalowanie przeszły na prawdziwych Windows Server 2022 i 2025, w testach na GitHubie. Połączenie z MetaTraderem działało dotąd tylko z atrapą terminala. **Pierwszy prawdziwy terminal to Twoja instalacja.** Dlatego system startuje w trybie bez zleceń, a kontrola z punktu 6 pokazuje, co jest nie tak.
 
 Chcesz najpierw zobaczyć, jak to działa? Punkty 3–6 możesz przejść na zwykłym komputerze z Windows 11. Do miesięcznej próby potrzebny jest serwer, bo komputer w domu zatrzyma każda przerwa w prądzie.
 
@@ -132,7 +132,7 @@ Tych plików nikomu nie wysyłaj i nie wklejaj klucza do czatów. Po każdej zmi
 powershell -ExecutionPolicy Bypass -File C:\desk\deploy\windows\install.ps1
 ```
 
-**Sprawdzenie:** instalator kończy się napisem `GOTOWE`.
+**Sprawdzenie:** instalator kończy się napisem `GOTOWE`, a na telefon przychodzi wiadomość `desk uruchomiony`. Jeśli nie przyszła, nazwa w pliku i w aplikacji ntfy różnią się choćby jedną literą. Program sam tego nie wykryje.
 
 ## 6. Kontrola
 
@@ -180,11 +180,11 @@ Nigdy nie używaj `tailscale funnel`. To polecenie wystawia panel do internetu, 
 
 ## 9. Próba generalna
 
-Zrób ją, zanim włączysz zlecenia. Za każdym razem system ma wrócić sam, a na telefon ma przyjść wiadomość.
+Zrób ją, zanim włączysz zlecenia.
 
-1. W Menedżerze zadań zakończ `terminal64.exe`.
-2. Uruchom serwer ponownie i nie loguj się.
-3. Naciśnij wyłącznik awaryjny w panelu, sprawdź `desk status`, potem zwolnij: `desk unkill --reason "proba"`.
+1. W Menedżerze zadań zakończ `terminal64.exe`. Program ma sam uruchomić terminal i w ciągu kilku minut `desk status` ma znów pokazywać pracę. Wiadomość na telefon przychodzi dopiero po 15 minutach bez połączenia, a przy otwartej pozycji po 2.
+2. Uruchom serwer ponownie i nie loguj się. Po kilku minutach na telefon ma przyjść `desk uruchomiony`.
+3. Naciśnij wyłącznik awaryjny w panelu. Na telefon ma przyjść wiadomość, a `desk status` ma pokazać, że nowe pozycje są wstrzymane. Potem zwolnij go: `desk unkill --reason "proba"`.
 4. Zostaw system na co najmniej 4 dni handlu bez ingerencji.
 
 **Sprawdzenie:** `desk report` pokazuje sygnały i transakcje na papierze, a panel nie ma czerwonych alarmów, których nie rozumiesz.

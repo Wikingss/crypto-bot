@@ -93,10 +93,14 @@ class Database:
                 self.path, timeout=self._patience, isolation_level=None, check_same_thread=False
             )
             con.row_factory = sqlite3.Row
-            con.execute("PRAGMA journal_mode = TRUNCATE")
-            # FULL: an order intent must survive a power cut, otherwise a restart could resend it
-            con.execute("PRAGMA synchronous = FULL")
-            con.execute("PRAGMA foreign_keys = ON")
+            try:
+                con.execute("PRAGMA journal_mode = TRUNCATE")
+                # FULL: an order intent must survive a power cut, otherwise a restart could resend it
+                con.execute("PRAGMA synchronous = FULL")
+                con.execute("PRAGMA foreign_keys = ON")
+            except sqlite3.Error:
+                con.close()  # Windows would keep a damaged file locked, and nobody could replace it
+                raise
             self._local.con = con
             with self._lock:
                 self._all.append(con)
@@ -153,10 +157,15 @@ class Database:
 
     def backup(self, target: Path) -> Path:
         """Consistent copy of the live database, safe while other processes write."""
+
+        def give_up(status: int, *_: int) -> None:  # without this it would try for ever
+            if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise sqlite3.OperationalError("database is locked")
+
         target.parent.mkdir(parents=True, exist_ok=True)
         copy = sqlite3.connect(target)
         try:
-            self._connection().backup(copy)
+            self._connection().backup(copy, progress=give_up)
         finally:
             copy.close()
         return target

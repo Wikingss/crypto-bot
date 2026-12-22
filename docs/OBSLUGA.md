@@ -51,22 +51,37 @@ Wiersze zaczynające się od `!` wymagają uwagi. Dzień bez transakcji jest nor
 
 | Wiadomość | Co znaczy | Co zrobić |
 |---|---|---|
-| `od … min nie ma polaczenia z brokerem` | Terminal nie łączy się z brokerem. Wejścia są wstrzymane, pozycji pilnuje stop u brokera. | Wejdź na serwer i sprawdź, czy terminal jest zalogowany i czy nie czeka w nim jakieś okno. Otwarte pozycje możesz zamknąć w aplikacji MetaTrader na telefonie. |
-| `handel zatrzymany: …` | Strata dnia albo obsunięcie przekroczyło limit. Wszystko zostało zamknięte. | Limit dnia mija sam z następnym dniem handlowym. Po limicie obsunięcia patrz niżej. |
-| `proces nie daje znaku zycia, zatrzymany` | Część programu zawisła. Nadzorca uruchomił ją ponownie, a przy powtórce także terminal. | Nic, jeśli przyjdzie `znowu pracuje`. Przy powtórkach zajrzyj do `C:\desk\var\logs`. |
+| `desk uruchomiony` | System wstał, na przykład po restarcie serwera. | Nic. Jeśli nikt go nie restartował, zajrzyj do alarmów w panelu. |
+| `wylacznik awaryjny …` | Ktoś nacisnął wyłącznik. Wszystko jest zamykane. | Jeśli to nie Ty, sprawdź, kto ma dostęp do panelu i serwera. |
+| `od … min nie ma polaczenia z brokerem` | Terminal nie łączy się z brokerem od 15 minut, a przy otwartej pozycji od 2. Wejścia są wstrzymane, pozycji pilnuje stop u brokera. | Wejdź na serwer i sprawdź, czy terminal jest zalogowany i czy nie czeka w nim jakieś okno. Otwarte pozycje możesz zamknąć w aplikacji MetaTrader na telefonie. |
+| `strata dnia … przekroczyla dzienny limit …` | Dzisiejsza strata doszła do limitu. Wszystko zostało zamknięte i dziś nic się już nie otworzy. | Nic. Handel wraca sam z następnym dniem handlowym. |
+| `handel zatrzymany: …` | Blokada, która sama nie mija. Powód stoi po dwukropku. Wszystko zostało zamknięte. | [Ustal powód i dopiero potem zdejmij blokadę](#blokady-handlu). |
+| `proces nie daje znaku zycia, zatrzymany` albo `proces zakonczyl sie sam` | Część programu zawisła albo padła kilka razy z rzędu. Nadzorca uruchamia ją ponownie, a gdy handel zawiśnie drugi raz w ciągu godziny, zamyka też terminal. | Nic, jeśli przyjdzie `znowu pracuje`. Przy powtórkach zajrzyj do `C:\desk\var\logs`. |
+| `baza danych nie odpowiada` | Coś blokuje plik bazy. Po 2 minutach program sam zamyka pozycje. | Zamknij programy, które otwierają `desk.db`. Gdy to nie one, uruchom serwer ponownie. |
 | `trader zatrzymany przez blad …` | Błąd w programie handlu. Pozycje zostały zamknięte, program startuje od nowa. | Prześlij treść razem z plikiem `trader.log` osobie, która poprawia program. |
-| `pozycje zostaly otwarte` albo `NIE UDALO SIE zamknac` | Program kończył pracę i nie zdołał czegoś zamknąć. | Zamknij tę pozycję ręcznie w MetaTraderze. |
+| `pozycje zostaly otwarte`, `sa otwarte pozycje` albo `NIE UDALO SIE zamknac` | Program kończył pracę i nie zdołał czegoś zamknąć. Pilnuje tego tylko stop loss u brokera. | Zamknij tę pozycję ręcznie w MetaTraderze. |
 | `broker zmienil warunki kontraktu` | Zmieniła się na przykład wielkość kontraktu albo minimalna pozycja. | Uruchom `desk doctor`. |
 | Alarm z nazwą strategii | Strategia miała błąd albo wynik wyraźnie gorszy niż w badaniu i została wstrzymana. | Nic nie musisz robić. Nie przywracaj jej bez zrozumienia powodu. |
 | `W kalendarzu programu brakuje` albo różnica w terminach | Nie wiadomo, kiedy jest ważna publikacja. Wejścia są wstrzymane albo termin się przesunął. | Zaktualizuj program. Terminy w programie sięgają listopada 2027. |
-| `kopia …` albo baza uszkodzona | Baza danych nie przeszła kontroli. | [Przywróć kopię](#kopie-i-przywracanie). |
+| `baza danych jest uszkodzona` albo `dziennik zmieniony poza programem` | Baza danych nie przeszła codziennej kontroli. | [Przywróć kopię](#kopie-i-przywracanie). |
 | `dysk jest prawie pelny` | Zostały mniej niż 2 GB. | Usuń zbędne pliki z serwera. |
 | Alarm z healthchecks.io | Milczy cały serwer, internet albo system jest zatrzymany. | Połącz się przez Tailscale. Gdy się nie da, użyj konsoli dostawcy serwera, a pozycje sprawdź w telefonie. |
 
-## Blokada po stratach
+## Blokady handlu
 
-- **Limit dnia (1%).** Wszystko jest zamykane, a nowe wejścia wracają same następnego dnia handlowego (od 23:00 czasu polskiego).
-- **Limit obsunięcia (5% od szczytu).** System stoi do Twojej decyzji. To moment, żeby się zatrzymać, a nie formalność. Przeczytaj `desk report` z ostatnich dni i sprawdź, czy strata wynika ze strategii, czy z błędu albo złych warunków brokera. Dopiero potem:
+**Limit dnia (1%)** mija sam. Wszystko jest zamykane, a nowe wejścia wracają następnego dnia handlowego, od 23:00 czasu polskiego.
+
+Pozostałe blokady trwają, dopóki ich nie zdejmiesz:
+
+| Powód | Co się stało | Co sprawdzić |
+|---|---|---|
+| `obsuniecie … od szczytu …` | Obsunięcie doszło do 5% od szczytu. | Czy strata wynika ze strategii, czy z błędu albo złych warunków brokera. Przeczytaj `desk report` z ostatnich dni. To moment, żeby się zatrzymać, a nie formalność. |
+| `nierozpoznana odpowiedz brokera` | Broker odpowiedział na zlecenie kodem, którego program nie zna. | Czy w MetaTraderze nie ma pozycji, której nie widać w `desk status`. |
+| `pozycja … nie ma stop lossa` | Stop loss zniknął u brokera, więc program zamknął pozycję. | Czy ktoś nie zmienił go ręcznie. |
+| `spozniona realizacja zlecenia` | Broker wykonał zlecenie, które program uznał już za przepadłe. | Łącze z brokerem w tym czasie. |
+| `pozycja … ma znak systemu, a nie ma jej w zapisach` | Coś poza tym programem handluje na tym rachunku. | Czy nie działa drugi komputer z tym samym rachunkiem. |
+
+Gdy znasz powód:
 
 ```powershell
 desk resume --reason "co ustalilem"
@@ -84,7 +99,7 @@ Limitów nie da się podnieść powyżej granic zapisanych w kodzie. Możesz je 
 | `desk report` | podsumowanie ostatniej sesji, z `--day 2027-01-15` wybranego dnia |
 | `desk doctor` | kontrola całości, do 2 minut |
 | `desk kill`, `desk unkill --reason "…"` | wyłącznik awaryjny i jego zwolnienie |
-| `desk resume --reason "…"` | zdjęcie blokady po obsunięciu |
+| `desk resume --reason "…"` | zdjęcie [blokady handlu](#blokady-handlu) |
 | `desk mode dry`, `desk mode demo` | symulacja albo zlecenia na demo; zmiana zamyka pozycje z poprzedniego trybu |
 | `desk experiments on`, `off` | czy strategie bez dowodu mogą handlować na demo |
 | `desk strategy list` | strategie i ich stan |
@@ -132,10 +147,10 @@ Kopia bazy powstaje po każdej sesji w `C:\desk\var\backup`, czternaście ostatn
 
 Przywracanie:
 
-1. Zatrzymaj system (`install.ps1 -Stop -Force`).
+1. Jeśli baza jeszcze odpowiada, wpisz `desk kill "przywracam kopie"` i poczekaj, aż `desk status` nie pokaże żadnej pozycji. Potem zatrzymaj system (`install.ps1 -Stop -Force`).
 2. W katalogu `C:\desk\var` zmień nazwę `desk.db` na `desk-stara.db`. Jeśli jest `desk.db-journal`, zmień nazwę też temu plikowi.
 3. Skopiuj najnowszą dobrą kopię z `backup` i nazwij ją `desk.db`.
-4. Uruchom `install.ps1`, potem `desk verify` i `desk status`.
+4. Uruchom `install.ps1`, potem `desk verify` i `desk status`. Na końcu zwolnij wyłącznik: `desk unkill --reason "baza przywrocona"`.
 
 Transakcji zawartych po zrobieniu kopii baza nie zna. Jeśli jakaś jest jeszcze otwarta, system wstrzyma wejścia i pokaże obcą pozycję. Zamknij ją ręcznie w MetaTraderze.
 

@@ -1037,6 +1037,20 @@ def test_a_replay_can_be_told_from_real_trading_and_leaves_nothing_open(recorded
         trader.replay(recorded, start=date(2026, 10, 13), days=1, speed=0)
 
 
+@pytest.mark.parametrize(
+    ("start", "days", "missing"),
+    [(date(2009, 6, 1), 2, "2009-06-01"), (date(2026, 10, 21), 5, "2026-10-26")],
+    ids=["none", "not all"],
+)
+def test_days_without_recorded_prices_are_no_result(recorded, monkeypatch, start, days, missing):
+    wish = trial(Wish())
+    monkeypatch.setattr(registry, "trials", lambda: (wish,))
+    published({wish: "APPROVED"}, recorded.settings.home)
+    with pytest.raises(ValueError, match=f"{missing}.* od 2026-08 do 2026-10"):
+        trader.replay(recorded, start=start, days=days, speed=0)
+    assert recorded.db.query("SELECT * FROM equity") == []
+
+
 def test_a_replay_without_a_study_or_without_prices_says_what_is_missing(recorded, monkeypatch):
     with pytest.raises(ValueError, match="brakuje wynikow badania"):
         trader.replay(recorded, start=date(2026, 10, 12), days=1, speed=0)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
 
@@ -79,7 +79,7 @@ def days(db: Database, mode: Mode, last: date, count: int) -> list[Day]:
     rows = db.query(
         "SELECT close_time, strategy_id, net, r_multiple FROM intents"
         " WHERE mode = ? AND state = 'CLOSED' AND close_time >= ? AND close_time < ? ORDER BY close_time",
-        (mode.value, iso(_begin(wanted[0])), iso(_begin(wanted[-1] + timedelta(days=1)))),
+        (mode.value, iso(opening(wanted[0])), iso(opening(wanted[-1] + timedelta(days=1)))),
     )
     for r in rows:
         day = trading_day(parse(r["close_time"]))
@@ -89,8 +89,9 @@ def days(db: Database, mode: Mode, last: date, count: int) -> list[Day]:
     return [Day(d, tuple(found[d])) for d in wanted]
 
 
-def _begin(day: date) -> datetime:
-    return datetime.combine(day - timedelta(days=1), ROLLOVER, NEW_YORK)
+def opening(day: date) -> datetime:
+    """A trading day begins on the evening before."""
+    return datetime.combine(day - timedelta(days=1), ROLLOVER, NEW_YORK).astimezone(UTC)
 
 
 def metrics(period: Sequence[Day]) -> Metrics:

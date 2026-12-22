@@ -84,7 +84,7 @@ def main(argv: Sequence[str], ctx: Context) -> int:
             holdout(ctx, plan, reason=args.reason, workers=args.workers, progress=print)
     except (LabError, FileNotFoundError) as exc:
         print(f"BLAD: {exc}", file=sys.stderr)
-        return 2
+        return 1  # argparse ends with 2 when the command itself is wrong
     return 0
 
 

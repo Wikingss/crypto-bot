@@ -114,18 +114,18 @@ def test_the_command_line_asks_for_a_reason(ctx, capsys):
     with pytest.raises(SystemExit):
         cli.main(["holdout"], ctx)
     assert "--reason" in capsys.readouterr().err
-    assert cli.main(["holdout", "--reason", " "], ctx) == 2
+    assert cli.main(["holdout", "--reason", " "], ctx) == 1
 
 
 def test_problems_are_explained_and_give_an_error_code(ctx, capsys):
-    assert cli.main(["holdout", "--reason", "koniec badania"], ctx) == 2
+    assert cli.main(["holdout", "--reason", "koniec badania"], ctx) == 1
     assert "desk lab research" in capsys.readouterr().err
 
 
 def test_archives_are_imported_with_the_published_spreads(ctx, tmp_path, capsys):
     folder = tmp_path / "pobrane"
     folder.mkdir()
-    assert cli.main(["import", str(folder)], ctx) == 2
+    assert cli.main(["import", str(folder)], ctx) == 1
     assert "nie ma" in capsys.readouterr().err
 
 

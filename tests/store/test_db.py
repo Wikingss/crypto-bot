@@ -179,3 +179,31 @@ def test_a_change_that_cannot_be_finished_leaves_the_way_free(tmp_path):
         assert db.control("mode") is None
         assert [e.ref for e in db.events()] == ["kill", "experiments"]
         assert db.verify_journal() == 2
+
+
+def test_a_file_that_is_no_database_is_let_go_at_once(tmp_path: Path, monkeypatch):
+    path, made, connect = tmp_path / "desk.db", [], sqlite3.connect
+    path.write_bytes(b"to nie jest baza" * 1000)
+
+    def remembering(*args, **kwargs):
+        made.append(connect(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(sqlite3, "connect", remembering)
+    with pytest.raises(sqlite3.DatabaseError, match="not a database"):
+        Database(path)
+    assert len(made) == 1
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):  # Windows would keep the file locked
+        made[0].execute("SELECT 1")
+
+
+def test_a_copy_of_a_locked_database_is_given_up(tmp_path: Path):
+    path = tmp_path / "desk.db"
+    with Database(path, patience=0.2) as db, closing(sqlite3.connect(path, isolation_level=None)) as other:
+        other.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            db.backup(tmp_path / "copy.db")
+        other.execute("ROLLBACK")
+        db.log("trader", "signal", {}, now=T0)
+        with Database(db.backup(tmp_path / "second.db")) as copy:
+            assert len(copy.events()) == 1

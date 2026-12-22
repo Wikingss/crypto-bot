@@ -23,13 +23,15 @@ from desk.broker.choose import choose
 from desk.broker.mt5 import Mt5Broker
 from desk.broker.paper import PaperBroker
 from desk.broker.replay import ReplayClock, ReplayMarket
-from desk.clock import NEW_YORK, ROLLOVER, flat_deadline, is_market_open, is_session, trading_day
+from desk.clock import flat_deadline, is_market_open, is_session, trading_day
 from desk.context import Context
+from desk.data.barstore import BarStore
 from desk.domain import Check, ExitReason, Mode, Quote, Terminal
 from desk.execution import Executor, Holding, flatten, intent_id
 from desk.history import Tape
 from desk.lab.report import load
 from desk.markets import MARKETS, Group
+from desk.performance import opening
 from desk.registry import Entry
 from desk.releases import Window, missing, official, windows
 from desk.riskbook import RiskBook
@@ -674,13 +676,13 @@ def replay(ctx: Context, *, start: date, days: int, speed: float) -> None:
         raise ValueError(f"w katalogu {ctx.state_dir} jest juz inne odtwarzanie, podaj inny --state")
     db.query("PRAGMA synchronous = OFF")  # what is lost in a power cut can be played again
     sessions = [d for i in range(days * 3 + 10) if is_session(d := start + timedelta(days=i))][:days]
-    begin = datetime.combine(sessions[0] - timedelta(days=1), ROLLOVER, NEW_YORK).astimezone(UTC)
-    end = datetime.combine(sessions[-1], ROLLOVER, NEW_YORK).astimezone(UTC)
+    begin, end = opening(sessions[0]), opening(sessions[-1] + timedelta(days=1))
     learn(db, ctx.settings.home, begin)
     wanted = dict.fromkeys(u.symbol for e in registry.entries(db) for u in e.trial.units)
     found = [m for m in wanted if ctx.store.months(MARKETS[m].feed, m)]
     if not found:
         raise ValueError("nie ma czego odtwarzac: brakuje wynikow badania albo danych rynkow w data/bars")
+    _demand_prices(ctx.store, found, sessions)
     clock = ReplayClock(begin + timedelta(seconds=1), speed)
     desk = Trader(replace(ctx, clock=clock), ReplayMarket(ctx.store, clock, found, sessions[-1]))
     while (now := clock.now()) < end:
@@ -688,6 +690,15 @@ def replay(ctx: Context, *, start: date, days: int, speed: float) -> None:
         pause = 60 if is_market_open(now) else 900
         clock.sleep(pause - (now.timestamp() - 1) % pause)
     desk.leave()
+
+
+def _demand_prices(store: BarStore, markets: Sequence[str], sessions: Sequence[date]) -> None:
+    """Days without recorded prices would look like days without a trade."""
+    for day in sessions:
+        hours = opening(day), opening(day + timedelta(days=1))
+        if all(store.load(MARKETS[m].feed, m, *hours).is_empty() for m in markets):
+            months = sorted(month for m in markets for month in store.months(MARKETS[m].feed, m))
+            raise ValueError(f"nie ma nagran z {day}, sa miesiace od {months[0]} do {months[-1]}")
 
 
 __all__ = ["Trader", "learn", "load", "replay", "run"]
