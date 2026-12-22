@@ -1017,6 +1017,19 @@ def test_half_a_request_is_not_waited_for(ctx: Context, monkeypatch: pytest.Monk
         assert all(hung_up(line) for line in (first, later, at_once))
 
 
+def test_whoever_asks_wrongly_writes_nothing_into_the_log(
+    ctx: Context, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+):
+    # he could fill the disk with it, and then the trader cannot write down its trades
+    encrypted = b"\x16\x03\x01\x02\x00"
+    websocket = ASK[:-2] + b"Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    with serving(ctx, monkeypatch) as (port, _), lines(port, 2) as visitors:
+        for line, words in zip(visitors, (encrypted, websocket), strict=True):
+            line.sendall(words)
+            answer(line)
+    assert "".join(capfd.readouterr()) == ""
+
+
 def test_a_request_that_trickles_in_does_not_keep_its_line(ctx: Context, monkeypatch: pytest.MonkeyPatch):
     with serving(ctx, monkeypatch) as (port, server), lines(port, 1) as (line,):
         assert until(lambda: server.server_state.connections)

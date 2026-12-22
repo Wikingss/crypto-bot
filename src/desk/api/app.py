@@ -373,7 +373,7 @@ def run(ctx: Context) -> None:
                 http=Line,
                 ws="none",
                 log_config=None,
-                log_level="warning",
+                log_level="error",  # its warnings are about the mistakes of visitors
                 access_log=False,
                 server_header=False,
                 proxy_headers=False,
