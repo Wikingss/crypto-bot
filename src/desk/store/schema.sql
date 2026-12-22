@@ -218,3 +218,10 @@ CREATE TABLE heartbeats (
     status  TEXT NOT NULL,
     detail  TEXT NOT NULL DEFAULT ''
 ) STRICT;
+
+-- What the trader last saw, one row per view; `ts` lets a reader show that a row is old.
+CREATE TABLE board (
+    name    TEXT PRIMARY KEY,
+    ts      TEXT NOT NULL,
+    payload TEXT NOT NULL
+) STRICT;

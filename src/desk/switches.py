@@ -1,0 +1,57 @@
+"""Operator switches: mode, kill switch, experiments. In doubt the answer is the safe one."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+from desk.domain import Mode
+from desk.store.db import Database
+
+KILL_FILE = "KILL"
+
+
+def mode(db: Database) -> Mode:
+    control = db.control("mode")
+    return Mode.DEMO if control is not None and control.value == Mode.DEMO else Mode.DRY_RUN
+
+
+def set_mode(db: Database, value: Mode, *, actor: str, now: datetime, reason: str) -> None:
+    """Only the command line calls this, after the checks of `desk mode demo`."""
+    db.set_control("mode", value.value, actor=actor, now=now, reason=reason)
+
+
+def killed(db: Database, state_dir: Path) -> str:
+    """Why nothing may be opened, or an empty text. The database or the file alone is enough."""
+    control = db.control("kill")
+    if control is not None and control.value != "off":
+        last = db.events(kind="control", ref="kill", limit=1)
+        reason = str(last[0].payload.get("reason", "")) if last else ""
+        return f"wylacznik awaryjny ({control.actor}): {reason or 'bez podanego powodu'}"
+    if (state_dir / KILL_FILE).exists():
+        return f"wylacznik awaryjny: istnieje plik {KILL_FILE}"
+    return ""
+
+
+def kill(db: Database, state_dir: Path, *, actor: str, now: datetime, reason: str) -> None:
+    """The file is written first: it works even when the database is locked or damaged."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / KILL_FILE).write_text(reason, encoding="utf-8")
+    db.set_control("kill", "on", actor=actor, now=now, reason=reason)
+
+
+def release(db: Database, state_dir: Path, *, actor: str, now: datetime, reason: str) -> None:
+    if not reason.strip():
+        raise ValueError("podaj powod wznowienia")
+    db.set_control("kill", "off", actor=actor, now=now, reason=reason)
+    (state_dir / KILL_FILE).unlink(missing_ok=True)
+
+
+def experiments(db: Database) -> bool:
+    """May strategies without proof trade on the demo account? In DRY_RUN they always may."""
+    control = db.control("experiments")
+    return control is not None and control.value == "on"
+
+
+def set_experiments(db: Database, value: bool, *, actor: str, now: datetime) -> None:
+    db.set_control("experiments", "on" if value else "off", actor=actor, now=now)

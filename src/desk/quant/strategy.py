@@ -58,11 +58,14 @@ class Plan:
 
 @lru_cache(maxsize=1)
 def code_fingerprint() -> str:
-    """Hash of the whole quant package. An approval is tied to it, so edited code must be re-approved."""
+    """Hash of all code that shapes a decision. An approval is tied to it: edited code is new code."""
     digest = hashlib.sha256()
-    root = Path(__file__).parent
-    for path in sorted(root.rglob("*.py"), key=lambda p: p.relative_to(root).as_posix()):
-        digest.update(path.relative_to(root).as_posix().encode())
+    quant = Path(__file__).parent
+    desk = quant.parent
+    # the calendar module decides when a plan is cut short, the clock when a day begins and ends
+    paths = [*quant.rglob("*.py"), desk / "clock.py", desk / "releases.py"]
+    for path in sorted(paths, key=lambda p: p.relative_to(desk).as_posix()):
+        digest.update(path.relative_to(desk).as_posix().encode())
         digest.update(path.read_bytes().replace(b"\r\n", b"\n"))  # git on Windows rewrites line ends
     return digest.hexdigest()[:16]
 

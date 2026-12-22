@@ -14,6 +14,7 @@ from desk.clock import (
     flat_deadline,
     flat_deadlines,
     is_market_open,
+    is_session,
     server_offset,
     trading_day,
 )
@@ -132,3 +133,10 @@ def test_deadlines_for_many_days_match_the_single_day_function():
     )
     expected = [round(flat_deadline(date.fromordinal(int(d))).timestamp() * 1e6) for d in days]
     assert flat_deadlines(days).tolist() == expected
+
+
+def test_sessions_leave_out_weekends_and_the_days_on_which_markets_stay_shut():
+    closed = {date(2026, 12, 25), date(2027, 1, 1), date(2027, 3, 26), date(2026, 12, 26), date(2026, 12, 27)}
+    assert not any(is_session(d) for d in closed)
+    assert is_session(date(2026, 12, 24))  # short, but it is a session
+    assert is_session(date(2027, 1, 18))

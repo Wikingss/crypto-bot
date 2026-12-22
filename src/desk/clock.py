@@ -110,6 +110,12 @@ def short_days(year: int) -> frozenset[date]:
     return frozenset(days)
 
 
+def is_session(day: date) -> bool:
+    """A weekday on which the markets open; on three holidays a year they stay shut."""
+    shut = (day.month, day.day) in ((1, 1), (12, 25)) or day == _good_friday(day.year)
+    return day.weekday() < 5 and not shut
+
+
 def flat_deadline(day: date) -> datetime:
     """Moment by which every position of that trading day must be closed."""
     limit = EARLY_FLAT_BY if day in short_days(day.year) else FLAT_BY
