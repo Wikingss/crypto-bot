@@ -612,6 +612,47 @@
         }
       }
     },
+    "/api/reports": {
+      "get": {
+        "summary": "Reports",
+        "description": "The last reports of one AI agent, newest first.",
+        "operationId": "reports",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Agent",
+              "description": "Raporty którego agenta"
+            },
+            "description": "Raporty którego agenta"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiReports"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Każda odmowa i każda awaria ma tę samą postać",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/alerts": {
       "get": {
         "summary": "Alerts",
@@ -908,6 +949,15 @@
         "title": "AccountCase",
         "description": "What the same trades would have done to an account of a given size, minimum lots included."
       },
+      "Agent": {
+        "type": "string",
+        "enum": [
+          "auditor",
+          "researcher",
+          "scientist"
+        ],
+        "description": "auditor: ocenia zakończoną sesję. researcher: czyta ogłoszenia. scientist: proponuje, co jeszcze zbadać."
+      },
       "Ai": {
         "properties": {
           "now": {
@@ -951,7 +1001,7 @@
             },
             "type": "array",
             "title": "Reports",
-            "description": "Ostatni raport każdego agenta; może być starszy niż runs"
+            "description": "Ostatni raport każdego agenta; może być starszy niż runs. Wcześniejsze są w /api/reports"
           },
           "proposals": {
             "items": {
@@ -1179,14 +1229,24 @@
             "title": "Time"
           },
           "role": {
-            "type": "string",
-            "title": "Role",
-            "description": "Agent, który napisał raport: researcher, scientist albo auditor"
+            "$ref": "#/components/schemas/Agent"
           },
           "model": {
             "type": "string",
             "title": "Model",
             "description": "Model, który odpowiedział"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost",
+            "description": "Koszt raportu w dolarach, tak jak liczy go limit wydatków; null, gdy nieznany"
           },
           "session": {
             "anyOf": [
@@ -1286,6 +1346,7 @@
           "time",
           "role",
           "model",
+          "cost",
           "session",
           "summary",
           "claims",
@@ -1298,7 +1359,32 @@
           "content"
         ],
         "title": "AiReport",
-        "description": "The last words of one agent. They are for a person; the program acts on none of them, except that\nthe pauses of the researcher hold."
+        "description": "What an agent wrote. It is for a person; the program acts on none of it, except that the pauses of\nthe researcher hold."
+      },
+      "AiReports": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now",
+            "description": "Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło."
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AiReport"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "Raporty jednego agenta od najnowszego, najwyżej 14"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "now",
+          "rows"
+        ],
+        "title": "AiReports"
       },
       "AiRun": {
         "properties": {

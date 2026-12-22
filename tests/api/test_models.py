@@ -51,7 +51,7 @@ def test_every_condition_of_the_gate_has_a_polish_name():
 def test_the_panel_knows_every_process_and_its_states():
     assert values(models.ProcessName) == set(board.SILENCE) == set(queries.LABELS)
     assert values(models.ProcessStatus) == set(board.STATUSES)
-    assert set(queries.AGENTS) == {role.name for role in runner.ROLES}
+    assert values(models.Agent) == set(queries.AGENTS) == {role.name for role in runner.ROLES}
     assert values(models.Source) == set(get_args(board.AccountView.model_fields["source"].annotation))
 
 

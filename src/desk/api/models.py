@@ -75,6 +75,13 @@ type Severity = Annotated[
     Literal["warning", "critical"],
     Field(description="warning: do wiadomości w panelu. critical: wymaga reakcji, idzie też na telefon."),
 ]
+type Agent = Annotated[
+    Literal["auditor", "researcher", "scientist"],
+    Field(
+        description="auditor: ocenia zakończoną sesję. researcher: czyta ogłoszenia. "
+        "scientist: proponuje, co jeszcze zbadać."
+    ),
+]
 type Weight = Annotated[
     Literal["low", "medium", "high"],
     Field(
@@ -729,13 +736,16 @@ class AiHypothesis(_Part):
 
 
 class AiReport(_Part):
-    """The last words of one agent. They are for a person; the program acts on none of them, except that
-    the pauses of the researcher hold."""
+    """What an agent wrote. It is for a person; the program acts on none of it, except that the pauses of
+    the researcher hold."""
 
     id: int
     time: datetime
-    role: str = Field(description="Agent, który napisał raport: researcher, scientist albo auditor")
+    role: Agent
     model: str = Field(description="Model, który odpowiedział")
+    cost: float | None = Field(
+        description="Koszt raportu w dolarach, tak jak liczy go limit wydatków; null, gdy nieznany"
+    )
     session: date | None = Field(description="Sesja, której dotyczy audyt; null w innych raportach")
     summary: str | None = Field(description="Podsumowanie po polsku; null, gdy raport go nie ma")
     claims: list[AiClaim] = Field(description="Fakty z ogłoszeń, które znalazł researcher")
@@ -779,8 +789,14 @@ class Ai(Answer):
     spending: AiSpending
     usage: list[AiUsage] = Field(description="Wywołania w tym miesiącu według agenta i modelu")
     runs: list[AiRun] = Field(description="Ostatnie uruchomienie każdego agenta, także takie bez raportu")
-    reports: list[AiReport] = Field(description="Ostatni raport każdego agenta; może być starszy niż runs")
+    reports: list[AiReport] = Field(
+        description="Ostatni raport każdego agenta; może być starszy niż runs. Wcześniejsze są w /api/reports"
+    )
     proposals: list[Proposal] = Field(description="Propozycje od najnowszej, najwyżej 50")
+
+
+class AiReports(Answer):
+    rows: list[AiReport] = Field(description="Raporty jednego agenta od najnowszego, najwyżej 14")
 
 
 # -- alerts --------------------------------------------------------------------------------------

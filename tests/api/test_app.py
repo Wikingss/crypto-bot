@@ -359,6 +359,8 @@ def test_an_unknown_address_gets_an_answer_in_the_same_form(client: TestClient):
         ("decisions?only=wszystkie", "only"),
         ("alerts?before=-1", "before"),
         ("alerts?limit=1.5", "limit"),
+        ("reports", "role"),
+        ("reports?role=wszyscy", "role"),
     ],
 )
 def test_every_parameter_is_checked(client: TestClient, query: str, name: str):
@@ -420,9 +422,9 @@ def test_nothing_secret_leaves_the_server_wherever_it_was_written_down(entrusted
     app = api.create_app(ctx)
     client = TestClient(app, base_url=HOME)
     pages = [path for path, methods in app.openapi()["paths"].items() if "get" in methods]
-    answers = [client.get(path) for path in pages]
+    answers = [client.get(path, params={"role": "auditor"}) for path in pages]
     answers.append(client.post("/api/kill", json={"reason": said}, headers=KILL))
-    assert len(answers) == 15
+    assert len(answers) == 16
     told = 0
     for answer in answers:
         assert answer.status_code == 200, answer.url
@@ -768,7 +770,7 @@ def test_nothing_but_the_kill_switch_can_be_changed_from_the_panel(ctx: Context)
     paths = api.create_app(ctx).openapi()["paths"]
     changing = {(p, m) for p, methods in paths.items() for m in methods if m != "get"}
     assert changing == {("/api/kill", "post")}
-    assert len(paths) == 15
+    assert len(paths) == 16
 
 
 # -- the process ---------------------------------------------------------------------------------

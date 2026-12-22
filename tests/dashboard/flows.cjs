@@ -96,6 +96,27 @@ async function before({ page, server: { url }, clean }) {
   clean();
 }
 
+/** What an agent wrote before its latest report is asked for only when somebody wants to read it. */
+async function earlier({ page, server: { url }, shot, clean }) {
+  const asked = [];
+  page.on("request", (r) => r.url().includes("/api/reports") && asked.push(new URL(r.url()).search));
+  await page.goto(`${url}#/ai`);
+  await settled(page);
+  const by = (name) => page.locator("section", { has: page.getByRole("heading", { name }) });
+  await by("Pomysły").getByText("Źródła i cały zapis").click();
+  assert.deepEqual(asked, []);
+  await by("Audyt").getByText("Poprzednie raporty").click();
+  const reports = by("Audyt").locator("summary", { hasText: "koszt" });
+  await reports.first().click();
+  assert.match(await reports.first().innerText(), /^Sesja czw\.\s31\sgru\s2026, koszt 0,\d{3}\sUSD$/);
+  await by("Audyt").getByText("Zwykła sesja, bez błędów w zleceniach.").nth(1).waitFor();
+  await shot("earlier", by("Audyt"));
+  await by("Wiadomości").getByText("Poprzednie raporty").click();
+  await by("Wiadomości").getByText("Ten agent nie napisał jeszcze innego raportu.").waitFor();
+  assert.deepEqual(asked, ["?role=auditor", "?role=researcher"]);
+  clean();
+}
+
 const REASON = "Sprawdzam, czy wyłącznik działa";
 const REFUSED = {
   status: 503,
@@ -337,6 +358,7 @@ const FLOWS = {
     details,
     // what the strategies in use would do to an account: in good years and in bad ones, never in one kind alone
     says("strategie", "Kwoty w USD", "Jak w 2010–2023", "Jak w 2024–2026"),
+    earlier,
     doubleClicks,
     keys,
     impatience,

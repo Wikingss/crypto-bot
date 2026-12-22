@@ -24,9 +24,17 @@ from desk.store.db import dumps, iso
 from tests.api.conftest import HOME, NOW, StoppedClock, lab_report, publish
 
 
-def written(ctx: Context, role: str, content: str, *, sources: str = "[]", moment: datetime = NOW) -> int:
+def written(
+    ctx: Context,
+    role: str,
+    content: str,
+    *,
+    sources: str = "[]",
+    moment: datetime = NOW,
+    call: int | None = None,
+) -> int:
     row = {"ts": iso(moment), "role": role, "model": OPUS, "content": content, "sources": sources}
-    return ctx.db.insert("ai_reports", row)
+    return ctx.db.insert("ai_reports", row | {"call_id": call})
 
 
 def test_a_desk_without_a_key_says_so(client: TestClient):
@@ -106,10 +114,39 @@ def test_only_the_latest_report_of_every_agent_is_shown(ctx: Context, client: Te
     reports = {r["role"]: r for r in client.get("/api/ai").json()["reports"]}
     assert set(reports) == {"auditor", "researcher"}
     assert reports["researcher"] == {
-        "id": number, "time": "2027-01-05T15:00:00Z", "role": "researcher", "model": OPUS, "session": None,
-        "summary": "nowe", "claims": [], "blackouts": [], "findings": [], "hypotheses": [], "caveat": None,
-        "discarded": 0, "items": [], "content": {"summary": "nowe"},
+        "id": number, "time": "2027-01-05T15:00:00Z", "role": "researcher", "model": OPUS, "cost": None,
+        "session": None, "summary": "nowe", "claims": [], "blackouts": [], "findings": [], "hypotheses": [],
+        "caveat": None, "discarded": 0, "items": [], "content": {"summary": "nowe"},
     }  # fmt: skip
+
+
+def test_the_older_reports_of_an_agent_can_be_read_too(ctx: Context, client: TestClient):
+    numbers = []
+    for days in range(queries.REPORTS + 5, 0, -1):
+        moment = NOW - timedelta(days=days)
+        numbers.append(written(ctx, "auditor", dumps({"summary": f"{days} dni temu"}), moment=moment))
+        written(ctx, "researcher", dumps({"summary": "inny agent"}), moment=moment)
+    data = client.get("/api/reports?role=auditor").json()
+    assert data["now"] == "2027-01-05T15:00:00Z"
+    assert [r["id"] for r in data["rows"]] == numbers[: -queries.REPORTS - 1 : -1]
+    assert {r["role"] for r in data["rows"]} == {"auditor"}
+    assert (data["rows"][1]["time"], data["rows"][1]["summary"]) == ("2027-01-03T15:00:00Z", "2 dni temu")
+    assert data["rows"][0] in client.get("/api/ai").json()["reports"]
+    assert client.get("/api/reports?role=scientist").json()["rows"] == []
+
+
+def test_a_report_comes_with_what_it_has_cost(ctx: Context, client: TestClient):
+    budget = Budget(ctx.db, ctx.settings.ai, ctx.clock)
+    paid = budget.reserve("auditor", OPUS, 0.2, "a")
+    cost = budget.settle(paid, [Usage(OPUS, input=1000, output=500)], "ok")
+    unknown = budget.reserve("auditor", OPUS, 0.1, "b")
+    budget.settle(unknown, None, "ok")  # nobody knows its price, so all that was reserved counts
+    for call in (None, paid, unknown):
+        written(ctx, "auditor", "{}", call=call)
+    rows = client.get("/api/reports?role=auditor").json()["rows"]
+    assert [r["cost"] for r in rows] == [0.1, pytest.approx(cost), None]
+    (latest,) = client.get("/api/ai").json()["reports"]
+    assert latest == rows[0]
 
 
 class Told:

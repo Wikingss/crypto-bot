@@ -439,6 +439,9 @@ def agents(ctx: Context, now: datetime = NOW - timedelta(minutes=70)) -> None:
                 ],
             }  # fmt: skip
 
+        for session in sessions(trading_day(now) - timedelta(days=8), trading_day(now))[:-2]:
+            then = auditor.due(session)
+            auditor.run(role, Told(replace(ctx, clock=StoppedClock(then)), audit), then)
         for work, answer, name in (
             (researcher.run, briefing, researcher.ROLE),
             (auditor.run, audit, auditor.ROLE),

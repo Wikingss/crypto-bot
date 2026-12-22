@@ -264,6 +264,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reports
+         * @description The last reports of one AI agent, newest first.
+         */
+        get: operations["reports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/alerts": {
         parameters: {
             query?: never;
@@ -441,6 +461,11 @@ export interface components {
              */
             period: string;
         };
+        /**
+         * @description auditor: ocenia zakończoną sesję. researcher: czyta ogłoszenia. scientist: proponuje, co jeszcze zbadać.
+         * @enum {string}
+         */
+        Agent: "auditor" | "researcher" | "scientist";
         /** Ai */
         Ai: {
             /**
@@ -472,7 +497,7 @@ export interface components {
             runs: components["schemas"]["AiRun"][];
             /**
              * Reports
-             * @description Ostatni raport każdego agenta; może być starszy niż runs
+             * @description Ostatni raport każdego agenta; może być starszy niż runs. Wcześniejsze są w /api/reports
              */
             reports: components["schemas"]["AiReport"][];
             /**
@@ -588,8 +613,8 @@ export interface components {
         };
         /**
          * AiReport
-         * @description The last words of one agent. They are for a person; the program acts on none of them, except that
-         *     the pauses of the researcher hold.
+         * @description What an agent wrote. It is for a person; the program acts on none of it, except that the pauses of
+         *     the researcher hold.
          */
         AiReport: {
             /** Id */
@@ -599,16 +624,17 @@ export interface components {
              * Format: date-time
              */
             time: string;
-            /**
-             * Role
-             * @description Agent, który napisał raport: researcher, scientist albo auditor
-             */
-            role: string;
+            role: components["schemas"]["Agent"];
             /**
              * Model
              * @description Model, który odpowiedział
              */
             model: string;
+            /**
+             * Cost
+             * @description Koszt raportu w dolarach, tak jak liczy go limit wydatków; null, gdy nieznany
+             */
+            cost: number | null;
             /**
              * Session
              * @description Sesja, której dotyczy audyt; null w innych raportach
@@ -661,6 +687,20 @@ export interface components {
             content: {
                 [key: string]: components["schemas"]["JsonValue"];
             };
+        };
+        /** AiReports */
+        AiReports: {
+            /**
+             * Now
+             * Format: date-time
+             * @description Czas serwera w chwili odpowiedzi (UTC). Wiek danych licz od niego, a nie od zegara telefonu. Przy odtwarzaniu historii strony z jego danymi podają tu chwilę, do której ono doszło.
+             */
+            now: string;
+            /**
+             * Rows
+             * @description Raporty jednego agenta od najnowszego, najwyżej 14
+             */
+            rows: components["schemas"]["AiReport"][];
         };
         /**
          * AiRun
@@ -3232,6 +3272,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Ai"];
+                };
+            };
+            /** @description Każda odmowa i każda awaria ma tę samą postać */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reports: {
+        parameters: {
+            query: {
+                /** @description Raporty którego agenta */
+                role: components["schemas"]["Agent"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiReports"];
                 };
             };
             /** @description Każda odmowa i każda awaria ma tę samą postać */

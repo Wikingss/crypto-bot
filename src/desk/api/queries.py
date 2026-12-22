@@ -42,12 +42,13 @@ POINTS = 1000
 #: How far ahead the calendar is shown (the Fed meets every six or seven weeks), and how far back.
 CALENDAR, YESTERDAY = timedelta(days=60), timedelta(days=1)
 PROPOSALS = 50
+REPORTS = 14
 #: Records of this program are three levels deep; what is nested far deeper would overwhelm the reader.
 DEPTH = 100
 #: What is shorter is a placeholder and no secret; taking it out would eat the letters of every text.
 SECRET = 5
 #: Their names in the journal, see `desk.ai.runner`, which would bring in the whole client of the models.
-AGENTS = ("auditor", "researcher", "scientist")
+AGENTS: tuple[models.Agent, ...] = ("auditor", "researcher", "scientist")
 _EVERYTHING = 1_000_000  # sessions
 
 LABELS: dict[models.ProcessName, str] = {
@@ -700,9 +701,6 @@ def ai(ctx: Context) -> models.Ai:
         " AND ref IN (SELECT value FROM json_each(?)) GROUP BY ref) ORDER BY ref",
         (dumps(AGENTS),),
     )
-    reports = ctx.db.query(
-        "SELECT * FROM ai_reports WHERE id IN (SELECT MAX(id) FROM ai_reports GROUP BY role) ORDER BY role"
-    )
     proposals = ctx.db.query("SELECT * FROM proposals ORDER BY id DESC LIMIT ?", (PROPOSALS,))
     return models.Ai(
         now=now,
@@ -724,7 +722,7 @@ def ai(ctx: Context) -> models.Ai:
             )
             for e in map(_event, runs)
         ],
-        reports=[_report(ctx, r) for r in reports],
+        reports=[r for role in AGENTS for r in _reports(ctx, role, 1)],
         proposals=[
             models.Proposal(
                 id=r["id"],
@@ -743,6 +741,19 @@ def ai(ctx: Context) -> models.Ai:
     )
 
 
+def reports(ctx: Context, role: models.Agent) -> models.AiReports:
+    return models.AiReports(now=ctx.clock.now(), rows=_reports(ctx, role, REPORTS))
+
+
+def _reports(ctx: Context, role: models.Agent, count: int) -> list[models.AiReport]:
+    rows = ctx.db.query(
+        "SELECT r.*, COALESCE(c.cost_usd, c.reserved_usd) AS cost FROM ai_reports AS r"
+        " LEFT JOIN ai_calls AS c ON c.id = r.call_id WHERE r.role = ? ORDER BY r.id DESC LIMIT ?",
+        (role, count),
+    )
+    return [_report(ctx, r) for r in rows]
+
+
 def _report(ctx: Context, row: sqlite3.Row) -> models.AiReport:
     content = _object(row["content"])
     items = {i.id: i for i in _all(models.AiItem, _records(_json(row["sources"])))}
@@ -758,6 +769,7 @@ def _report(ctx: Context, row: sqlite3.Row) -> models.AiReport:
         time=parse(row["ts"]),
         role=row["role"],
         model=row["model"],
+        cost=row["cost"],
         session=_day(content.get("session")),
         summary=_text(content.get("summary")),
         claims=_all(models.AiClaim, quoted("claims")),

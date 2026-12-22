@@ -55,12 +55,16 @@ function Everything({ ai }: { ai: Ai }) {
       </Section>
       {Object.entries(words.ROLE).map(([role, { name, job }]) => {
         const run = ai.runs.find((r) => r.role === role);
+        const report = ai.reports.find((r) => r.role === role);
         return (
           <Section key={role} title={name} aside={<LastRun run={run} now={now} />}>
             <p className="note">Ten agent {job}.</p>
             {/* the reason of a failure, or why there is no newer report */}
             {run && <Facts rows={[["Ostatnia praca", commas(run.text.replace(`${role}: `, ""))]]} />}
-            <Written report={ai.reports.find((r) => r.role === role)} now={now} />
+            <Written report={report} now={now} />
+            {report && (
+              <Fold title="Poprzednie raporty">{() => <Earlier than={report} now={now} />}</Fold>
+            )}
           </Section>
         );
       })}
@@ -251,6 +255,27 @@ function Written({ report, now }: { report: Report | undefined; now: number }) {
         )}
       </Fold>
     </article>
+  );
+}
+
+/** Long texts that few will read again, so they are loaded only when somebody unfolds them. */
+function Earlier({ than, now }: { than: Report; now: number }) {
+  const answer = useAnswer("/api/reports", { role: than.role });
+  return (
+    <Loaded answer={answer}>
+      {({ rows }) => {
+        const earlier = rows.filter((r) => r.id < than.id);
+        if (earlier.length === 0) return <Empty>Ten agent nie napisał jeszcze innego raportu.</Empty>;
+        return earlier.map((r) => {
+          const written = r.session ? `Sesja ${day(r.session, now)}` : moment(r.time, now);
+          return (
+            <Fold key={r.id} title={`${written}, koszt ${amount(r.cost, "USD", 3)}`}>
+              {() => <Written report={r} now={now} />}
+            </Fold>
+          );
+        });
+      }}
+    </Loaded>
   );
 }
 

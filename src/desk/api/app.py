@@ -345,6 +345,13 @@ def create_app(ctx: Context) -> FastAPI:
         """Spending, latest reports and proposals of the AI agents."""
         return await read(queries.ai)
 
+    @app.get("/api/reports")
+    async def reports(
+        role: Annotated[models.Agent, Query(description="Raporty którego agenta")],
+    ) -> models.AiReports:
+        """The last reports of one AI agent, newest first."""
+        return await read(queries.reports, role)
+
     @app.get("/api/alerts")
     async def alerts(limit: Limit = 50, before: BeforeId = None) -> models.Alerts:
         """Warnings and critical events, newest first."""
