@@ -223,8 +223,13 @@ def test_a_desk_that_did_not_work_on_these_days_cannot_be_compared(tmp_path, rep
     later = Books(tmp_path / "pozniej", GOLD)
     work(later.db, END, END + HOUR)
     assert look(replay, later) is None
-    assert "nie ma z czym porownac" in describe(None)
     later.db.close()
+
+
+def test_a_replay_that_is_stopped_before_the_desk_was_started_calls_no_day_missing(replay, desk):
+    """The desk has worked on this very day, only later."""
+    found = look(replay, desk, end=START + HOUR)
+    assert "nie ma z czym porownac: w odtworzonym czasie system nie pracowal" in describe(found)
 
 
 def test_the_books_of_the_desk_are_only_read(replay, desk):

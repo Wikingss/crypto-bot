@@ -71,7 +71,10 @@ def compare(replay: Path, desk: Path, start: datetime, end: datetime) -> Compari
 def describe(found: Comparison | None) -> str:
     """The result for the owner."""
     if found is None:
-        return "Sygnalow nie ma z czym porownac: w dzienniku pracujacego systemu nie ma tych dni."
+        return (
+            "Sygnalow nie ma z czym porownac: w odtworzonym czasie system nie pracowal"
+            " albo nie mial polaczenia z brokerem."
+        )
     lines, differences = [], [s for s in found.alone if not s.excuse]
     if differences:
         ours = sum(s.replayed for s in differences)
