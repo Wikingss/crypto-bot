@@ -475,21 +475,71 @@ def test_another_part_of_an_account_counts_from_its_own_money(db):
     assert again.state(()).halted == "nieznany blad brokera"
 
 
-def test_a_part_that_is_gone_stays_stopped(db):
-    """Somebody has taken more money from the account than the desk had: that is no reason to go on."""
+@pytest.mark.parametrize(("left", "anew"), [(10_000.0, 1000.0), (1000.0, 1000.0), (600.0, 600.0)])
+def test_a_part_that_is_gone_begins_anew_when_a_person_says_so(db, left, anew):
+    """The demo account has been set back, so more is missing than the desk had: no reason to go on."""
     b = part(db)
     b.update(50_000.0, 50_000.0, NOW)
-    b.update(1000.0, 1000.0, NOW + timedelta(minutes=1))
-    assert "obsuniecie 49000.00" in b.state(()).halted
-    riskbook.resume(db, Mode.DEMO, actor="wlasciciel", now=NOW, reason="wyplata")
-    b.update(1000.0, 1000.0, NOW + timedelta(minutes=2))
+    for minute in (1, 2):
+        b.update(left, left, NOW + timedelta(minutes=minute))
+        assert f"obsuniecie {50_000 - left:.2f}" in b.state(()).halted
+    riskbook.resume(db, Mode.DEMO, actor="wlasciciel", now=NOW, reason="nowe saldo demo")
+    tomorrow = NOW + timedelta(days=1)
+    for minute in (0, 1):
+        b.update(left, left, tomorrow + timedelta(minutes=minute))
+        state = b.state(())
+        assert (state.halted, state.over) == ("", "")
+        assert (state.equity, state.day_start, state.peak) == (anew,) * 3
+    assert [f"licza sie od {anew:.2f}" in text for text in said(db)].count(True) == 1
+
+
+def test_a_part_that_has_only_lost_is_not_filled_up_by_a_person_either(db):
+    b = part(db)
+    b.update(50_000.0, 50_000.0, NOW)
+    b.update(49_900.0, 49_900.0, NOW + timedelta(minutes=1))
     assert b.state(()).halted
-    # the way out is to say what the desk has now
-    anew = part(db, 900.0)
-    anew.update(1000.0, 1000.0, NOW + timedelta(minutes=3))
-    riskbook.resume(db, Mode.DEMO, actor="wlasciciel", now=NOW, reason="wyplata")
-    anew.update(1000.0, 1000.0, NOW + timedelta(minutes=4))
-    assert (anew.state(()).halted, anew.state(()).equity) == ("", 900.0)
+    riskbook.resume(db, Mode.DEMO, actor="wlasciciel", now=NOW, reason="gramy dalej")
+    b.update(49_900.0, 49_900.0, NOW + timedelta(minutes=2))
+    assert (b.state(()).halted, b.state(()).equity, b.state(()).peak) == ("", 900.0, 900.0)
+
+
+# -- half of the drawdown --------------------------------------------------------------------------
+
+
+def eased(db) -> list[str]:
+    return [e.payload["message"] for e in db.events(ref="phone:eased:DEMO")]
+
+
+def test_the_owner_hears_once_that_the_risk_has_been_halved(db):
+    """On a small account hardly anything fits then, and nothing else would tell why the desk is so quiet."""
+    b = book(db)
+    b.update(1000.0, 1000.0, NOW)
+    b.update(975.5, 975.5, NOW + timedelta(minutes=1))
+    assert eased(db) == []
+    for minute, equity in enumerate((975.0, 974.0, 976.0, 975.0, 980.0, 974.0), start=2):
+        b.update(equity, equity, NOW + timedelta(minutes=minute))
+    [text] = eased(db)
+    assert "obsuniecie 25.00" in text
+    assert "o polowe" in text
+    assert db.events(ref="phone:eased:DEMO")[0].severity == "warning"
+    again = book(db)
+    again.update(974.0, 974.0, NOW + timedelta(hours=1))
+    assert len(eased(db)) == 1
+
+
+def test_after_a_recovery_the_next_halving_is_told_again(db):
+    b = book(db)
+    for minute, equity in enumerate((1000.0, 974.0, 987.4, 974.0, 987.5, 974.0)):
+        b.update(equity, equity, NOW + timedelta(minutes=minute))
+    assert len(eased(db)) == 2
+
+
+def test_a_halt_says_enough(db):
+    b = book(db)
+    b.update(1000.0, 1000.0, NOW)
+    b.update(940.0, 940.0, NOW + timedelta(minutes=1))
+    assert b.state(()).halted
+    assert eased(db) == []
 
 
 def test_todays_trades_are_counted_from_the_journal(db):

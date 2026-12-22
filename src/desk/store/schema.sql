@@ -109,6 +109,7 @@ CREATE TABLE risk_state (
     paid_in    REAL NOT NULL,
     halted     TEXT NOT NULL DEFAULT '',
     fallen     INTEGER NOT NULL DEFAULT 0,
+    eased      INTEGER NOT NULL DEFAULT 0,
     updated    TEXT NOT NULL
 ) STRICT;
 

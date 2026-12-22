@@ -17,7 +17,7 @@ from typing import Any
 from desk.board import RiskView
 from desk.clock import trading_day
 from desk.domain import Mode
-from desk.risk import Exposure, RiskLimits, RiskState, allowance
+from desk.risk import EASE_FROM, Exposure, RiskLimits, RiskState, allowance
 from desk.store.db import Database, insert, iso, log, parse
 
 type _Ask = Callable[[str, Sequence[Any]], sqlite3.Row | None]
@@ -58,6 +58,8 @@ class _Memory:
     halted: str
     fallen: int
     """The halt is about the drawdown: whoever lifts it accepts the loss."""
+    eased: int = 0
+    """The owner has heard that a trade may risk only a part of the usual amount."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,14 +138,16 @@ class RiskBook:
         self, old: _Memory | None, known: sqlite3.Row | None, look: _Look
     ) -> tuple[_Memory, list[_News]]:
         """What to remember after this look, and what to tell. `known` is what was noted about its day."""
-        if old is not None and old.account == look.account:
+        # a part of which nothing is left can only begin anew, and somebody has just decided to go on
+        gone = old is not None and not old.high_water and look.equity <= old.beyond
+        if old is not None and old.account == look.account and not gone:
             beyond = old.beyond
         else:
             beyond = max(round(look.balance - (self._limits.capital or look.balance), 2), 0.0)
         equity, news = look.equity - beyond, list[_News]()
         if old is None:
             return _Memory(look.account, beyond, look.day, equity, "", equity, look.paid_in, "", 0), news
-        if old.account != look.account:  # its own money counts, but what has been stopped stays so
+        if old.account != look.account or gone:  # its own money counts, but what is stopped stays so
             old = replace(old, start=equity, high_water=equity, paid_in=look.paid_in)
             news.append(
                 _News(f"inny rachunek albo inna jego czesc niz dotad, limity licza sie od {equity:.2f}")
@@ -176,8 +180,15 @@ class RiskBook:
             reason = f"obsuniecie {fall:.2f} od szczytu {peak:.2f}, limit {self._limits.drawdown:.1%}"
             halted, fallen = f"{halted}; {reason}" if halted else reason, 1
             news.append(self._halting(reason))
+        half = EASE_FROM * self._limits.drawdown * peak
+        eased = old.eased if fall > half / 2 else 0  # it goes up and down around the border
+        if not eased and not halted and fall >= half:
+            text = f"obsuniecie {fall:.2f} od szczytu {peak:.2f}: transakcja ryzykuje teraz o polowe mniej"
+            text += ". Na malym rachunku miesci sie wtedy niewiele transakcji"
+            news.append(_News(text, f"phone:eased:{self._mode.value}", "warning"))
+            eased = 1
         paid_in = look.paid_in if clear else old.paid_in
-        return _Memory(look.account, beyond, day, start, over, peak, paid_in, halted, fallen), news
+        return _Memory(look.account, beyond, day, start, over, peak, paid_in, halted, fallen, eased), news
 
     def halt(self, reason: str, *, now: datetime, fallen: bool = False) -> None:
         """Stop all new trades until a person has looked at it. The first reason is kept.
@@ -244,7 +255,7 @@ class RiskBook:
     def _recall(self, ask: _Ask) -> _Memory | None:
         row = ask(
             "SELECT s.account, s.beyond, s.day, COALESCE(d.start, s.high_water) AS start,"
-            " COALESCE(d.over, '') AS over, s.high_water, s.paid_in, s.halted, s.fallen"
+            " COALESCE(d.over, '') AS over, s.high_water, s.paid_in, s.halted, s.fallen, s.eased"
             " FROM risk_state s LEFT JOIN risk_days d ON d.mode = s.mode AND d.day = s.day WHERE s.mode = ?",
             (self._mode.value,),
         )
