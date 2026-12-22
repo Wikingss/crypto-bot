@@ -1,9 +1,11 @@
-"""What a real MetaTrader 5 answers while a window waits for a person, and what it answers without an account.
+"""What a real MetaTrader 5 does: without an account, and with a demo account when the repository has one.
 
-It only looks: it opens no account and sends no order.
+Without an account it only looks. With one it starts the terminal as the owner of the desk would, sends the
+one small order of `desk try-order` and lets the whole desk work for a while in its simulation.
 """
 
 import ctypes
+import os
 import subprocess
 import sys
 import threading
@@ -14,9 +16,16 @@ from pathlib import Path
 import MetaTrader5 as mt5
 import psutil
 
+from desk import supervisor
+from desk.clock import SystemClock
+
 HERE = Path(__file__).parent
+ROOT = HERE.parent.parent
 TERMINAL = Path(r"C:\Program Files\MetaTrader 5\terminal64.exe")
-WM_CLOSE, WM_COMMAND = 0x0010, 0x0111
+WORK = Path(os.environ["RUNNER_TEMP"])
+WM_CLOSE = 0x0010
+DESK = [sys.executable, "-m", "desk"]
+SETTINGS = (ROOT / "config/desk.toml").read_text(encoding="utf-8")
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
 
@@ -60,14 +69,20 @@ def dialogs():
     return [w for w in windows() if w[1] == "#32770"]
 
 
-def timed(what, call, limit=30):
+def close(window):
+    user32.PostMessageW(wintypes.HWND(window), WM_CLOSE, 0, 0)
+    time.sleep(4)
+
+
+def timed(what, call, limit=30, show=lambda answer: answer):
     """The answer of a call that may never come back."""
     box = []
     begun = time.monotonic()
     thread = threading.Thread(target=lambda: box.append((call(), mt5.last_error())), daemon=True)
     thread.start()
     thread.join(limit)
-    say(what, "->", box[0] if box else "NO ANSWER", f"after {time.monotonic() - begun:.2f} s")
+    said = (show(box[0][0]), box[0][1]) if box else "NO ANSWER"
+    say(what, "->", said, f"after {time.monotonic() - begun:.2f} s")
     return box[0][0] if box else None
 
 
@@ -79,10 +94,79 @@ def attempt(name, seconds=25):
     return done
 
 
-def everything():
-    for name in ("version", "terminal_info", "account_info", "symbols_total", "positions_total"):
+def settings():
+    """The terminal's own settings about programs, to know how each switch is called there."""
+    for file in sorted((Path.home() / "AppData/Roaming/MetaQuotes/Terminal").glob("*/config/common.ini")):
+        text = file.read_bytes()
+        words = text.decode("utf-16" if text[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", "replace")
+        for part in ("[Charts]", "[Experts]"):
+            if part in words:
+                say(file.parent.parent.name[:6], part, words.split(part)[1].split("[")[0].split())
+
+
+def leave():
+    """End the terminal as the supervisor does when it does not let the desk in."""
+    say("--- closing, windows", [w[1:] for w in windows()])
+    begun = time.monotonic()
+    said = supervisor.close_terminal(TERMINAL, SystemClock())
+    say(f"--- closed: {said} after {time.monotonic() - begun:.1f} s, processes {pids()}")
+
+
+def desk(*words, limit=300):
+    say("--- desk", *words)
+    ended = subprocess.run([*DESK, *words], cwd=ROOT, check=False, timeout=limit)
+    say("--- exit code", ended.returncode)
+    return ended.returncode
+
+
+def configure(login=0, server=""):
+    """What the owner changes in the settings. Only a runner that is thrown away has its settings changed."""
+    text = SETTINGS
+    for old, new in (
+        ('"C:/MT5/terminal64.exe"', f'"{TERMINAL.as_posix()}"'),
+        ("login = 0 ", f"login = {int(login)} "),
+        ('server = "" ', f'server = "{server}" '),
+        ("enabled = true", "enabled = false"),
+    ):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    (ROOT / "config/desk.toml").write_text(text, encoding="utf-8")
+
+
+def without_account():
+    connected = attempt("as it starts")
+    picture("start")
+    for _ in range(24):  # the update is offered a minute or two after the start
+        if connected or any("LiveUpdate" in w[2] for w in dialogs()):
+            break
+        time.sleep(5)
+    if not connected:
+        connected = attempt("with everything open")
+    mt5.shutdown()
+    settings()
+    leave()  # with everything open: this is how the supervisor would find it
+    attempt("started again by the package")
+    while dialogs():
+        window, _, title, _ = dialogs()[0]
+        close(window)
+        attempt(f"after closing {title!r}")
+    mt5.shutdown()
+    configure()
+    desk("doctor")
+    desk("try-order")
+    leave()
+
+
+def private(row):
+    """An answer about the account without the name of its owner."""
+    return {k: v for k, v in row._asdict().items() if k not in ("name", "login")} if row else row
+
+
+def questions():
+    for name in ("version", "terminal_info", "symbols_total", "positions_total"):
         timed(name, getattr(mt5, name))
-    symbols = timed("symbols_get", lambda: [s.name for s in mt5.symbols_get() or ()]) or []
+    timed("account_info", mt5.account_info, show=private)
+    symbols = timed("symbols_get", lambda: [s.name for s in mt5.symbols_get() or ()], show=len) or []
     for name in [s for s in ("EURUSD", "XAUUSD") if s in symbols]:
         timed(f"select {name}", lambda name=name: mt5.symbol_select(name, True))
         info = timed(f"info {name}", lambda name=name: mt5.symbol_info(name))
@@ -97,45 +181,74 @@ def everything():
             timed(f"check {name}", lambda order=order: mt5.order_check(order))
 
 
+def log_in(login, password, server):
+    """Start the terminal with the account, as the owner does once by hand. The password does not stay."""
+    file = WORK / "login.ini"
+    file.write_text(
+        f"[Common]\nLogin={login}\nPassword={password}\nServer={server}\nKeepPrivate=1\n"
+        "[Experts]\nEnabled=1\nAllowLiveTrading=1\nAllowDllImport=0\nAccount=0\nProfile=0\nApi=0\n",
+        encoding="utf-8",
+    )
+    try:
+        subprocess.Popen([str(TERMINAL), f"/config:{file}"])
+        for _ in range(6):
+            if attempt("with the account") and mt5.account_info():
+                break
+            time.sleep(10)
+    finally:
+        file.unlink()
+    found = mt5.account_info()
+    say("logged in:", bool(found and found.login == int(login)))
+    return bool(found and found.login == int(login))
+
+
+def with_account(login, password, server):
+    if not log_in(login, password, server):
+        picture("login")
+        return 1
+    questions()
+    # an ordinary window of the terminal that waits for a person: Tools, Options
+    main_window = next((w[0] for w in windows() if "MetaTrader" in w[1]), 0)
+    user32.SetForegroundWindow(wintypes.HWND(main_window))
+    for key, up in ((0x11, 0), (0x4F, 0), (0x4F, 2), (0x11, 2)):  # Ctrl+O
+        user32.keybd_event(key, 0, up, 0)
+        time.sleep(0.1)
+    time.sleep(3)
+    say("windows", [w[1:] for w in windows()])
+    timed("terminal_info with a window open", mt5.terminal_info)
+    mt5.shutdown()
+    attempt("anew with a window open")
+    for window, *_ in dialogs():
+        close(window)
+    mt5.shutdown()
+    settings()
+
+    configure(login, server)
+    desk("doctor")
+    failed = desk("try-order")
+
+    leave()  # the desk has to find its way back by itself: the terminal remembers the account
+    log = WORK / "up.log"
+    working = supervisor.spawn([*DESK, "up"], log, ROOT)
+    for _ in range(3):
+        time.sleep(150)
+        desk("status")
+    say("the desk ends:", supervisor.end([working], SystemClock()) == [])
+    desk("report")
+    desk("verify")
+    for file in [log, *sorted((ROOT / "var/logs").glob("*.log"))]:
+        say(file.name, *file.read_text(encoding="utf-8", errors="replace").splitlines()[-40:], sep="\n    ")
+    leave()
+    return failed
+
+
 def main():
-    connected = attempt("as it starts")
-    picture("start")
-    for _ in range(24):  # the update is offered a minute or two after the start
-        if connected or any("LiveUpdate" in w[2] for w in dialogs()):
-            break
-        time.sleep(5)
-    if not connected:
-        connected = attempt("with everything open")
-    while not connected and dialogs():
-        window, _, title, _ = dialogs()[0]
-        user32.PostMessageW(wintypes.HWND(window), WM_CLOSE, 0, 0)
-        time.sleep(4)
-        connected = attempt(f"after closing {title!r}")
-    picture("closed")
-    if connected:
-        everything()
-        # an ordinary window of the terminal that waits for a person: Tools, Options
-        main_window = next((w[0] for w in windows() if "MetaTrader" in w[1]), 0)
-        user32.SetForegroundWindow(wintypes.HWND(main_window))
-        for key, up in ((0x11, 0), (0x4F, 0), (0x4F, 2), (0x11, 2)):  # Ctrl+O
-            user32.keybd_event(key, 0, up, 0)
-            time.sleep(0.1)
-        time.sleep(3)
-        say("windows", [w[1:] for w in windows()])
-        picture("options")
-        timed("terminal_info with a window open", mt5.terminal_info)
-        timed("symbols_total with a window open", mt5.symbols_total)
-        mt5.shutdown()
-        attempt("anew with a window open")
-        for window, *_ in dialogs():
-            user32.PostMessageW(wintypes.HWND(window), WM_CLOSE, 0, 0)
-        time.sleep(2)
-        mt5.shutdown()
-    say("logs of the terminal")
-    for log in sorted((Path.home() / "AppData/Roaming/MetaQuotes/Terminal").glob("*/logs/*.log")):
-        for line in log.read_text(encoding="utf-16", errors="replace").splitlines()[-60:]:
-            print("   ", line[:200], flush=True)
-    return 0 if connected else 1
+    without_account()
+    secrets = [os.environ.get(f"MT5_{name}", "") for name in ("LOGIN", "PASSWORD", "SERVER")]
+    if all(secrets):
+        return with_account(*secrets)
+    say("no account in the secrets of the repository, so this is all")
+    return 0
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ jobs:
   terminal:
     name: A real MetaTrader 5 terminal
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         shell: powershell
@@ -25,10 +25,11 @@ jobs:
           version: 0.13.17
       - run: uv sync --locked --no-dev
       - run: tests/terminal/install.ps1
+      # The account is optional. Its owner puts a DEMO account there: Settings, Secrets and variables, Actions.
       - run: uv run --no-sync python tests/terminal/look.py
-      # what the owner sees when nobody has logged in yet
-      - run: uv run --no-sync python -m desk --state "$env:RUNNER_TEMP/state" doctor
-        if: always()
-        continue-on-error: true
+        env:
+          MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
+          MT5_PASSWORD: ${{ secrets.MT5_PASSWORD }}
+          MT5_SERVER: ${{ secrets.MT5_SERVER }}
       - run: tests/terminal/picture.ps1
-        if: always()
+        if: failure()
