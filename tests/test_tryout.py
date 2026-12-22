@@ -491,6 +491,24 @@ def test_a_position_that_cannot_be_closed_is_shouted_about(trial):
     assert "XAUUSD 0.01" in alarm.payload["message"]
 
 
+def test_a_terminal_that_dies_after_the_order_leaves_a_warning(trial):
+    trial.broker.connect()
+    send, reason, asked = trial.api.order_send, trial.api.last_error, []
+
+    def last(request):
+        answer = send(request)
+        trial.api.kill()
+        return answer
+
+    trial.api.order_send = last
+    trial.api.last_error = lambda: asked.append(trial.clock.now()) or reason()
+    said = trial.failure()
+    assert "OTWARTA: nie wiadomo, bo " in said
+    assert 10 < len(asked) < 1000  # patiently
+    [alarm] = trial.ctx.db.events(min_severity="critical")
+    assert "OTWARTA" in alarm.payload["message"]
+
+
 def test_a_position_left_open_is_closed_by_the_next_trial(trial):
     trial.broker.connect()
     trial.api.script(retcode=10009)
@@ -579,10 +597,15 @@ def test_a_program_that_died_in_the_middle_is_made_up_for(trial, monkeypatch):
     assert "poprzedni" in trial.said
 
 
-def test_deals_at_a_strange_time_fail(trial):
+def strange_times(trial: Trial) -> None:
+    """The last step, about the result, will fail."""
     trial.broker.connect()
     book = trial.api._book
     trial.api._book = lambda moment, **deal: book(moment + timedelta(seconds=90), **deal)
+
+
+def test_deals_at_a_strange_time_fail(trial):
+    strange_times(trial)
     said = trial.failure()
     assert said.startswith("result: ")
     assert "+90 s" in said
@@ -598,6 +621,24 @@ def test_money_that_does_not_add_up_fails(trial):
     assert said.startswith("result: ")
     assert "-1.80" in said
     assert "-0.18" in said
+    assert "OTWARTA" not in said
+
+
+def test_a_position_that_a_person_opens_meanwhile_is_not_ours(trial):
+    def tell(check: Check) -> None:
+        trial.told.append(check)
+        if check.name == "close":
+            trial.api.order_send(
+                {
+                    "action": 1, "symbol": "XAUUSD", "volume": 0.03, "type": 0, "price": 3600.18, "sl": 0.0,
+                    "magic": 0, "type_filling": 1,
+                }
+            )  # fmt: skip
+
+    strange_times(trial)
+    assert not tryout.attempt(trial.ctx, trial.broker, tell)
+    assert "OTWARTA" not in trial.told[-1].detail
+    assert len(trial.positions) == 1
 
 
 def test_books_of_a_trial_live_beside_the_database(trial):

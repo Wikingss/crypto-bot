@@ -303,6 +303,7 @@ class _Trial:
                 ]
             except BrokerError as exc:
                 left = [f"nie wiadomo, bo {exc}"]
+                self._clock.sleep(_BEFORE_AGAIN)
         if not left:
             return ""
         text = f"POZYCJA PROBY MOZE BYC OTWARTA: {', '.join(left)}; {_BY_HAND}"
