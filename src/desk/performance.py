@@ -6,6 +6,7 @@ without a trade count as zero: a desk that rarely trades must not look better th
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -14,11 +15,15 @@ import numpy as np
 
 from desk.clock import NEW_YORK, ROLLOVER, is_session, trading_day
 from desk.domain import Mode
+from desk.lab.simulate import FillModel
 from desk.lab.stats import max_drawdown, profit_factor
+from desk.markets import MARKETS
 from desk.store.db import Database, iso, parse
 
 #: Sessions of the two yardsticks.
 WINDOWS = (20, 60)
+#: What the study pays on top of the spread.
+_STUDY = FillModel()
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,4 +119,62 @@ def metrics(period: Sequence[Day]) -> Metrics:
         max_drawdown=max_drawdown(daily) if period else 0.0,
         best_day=float(daily.max()) if period else None,
         worst_day=float(daily.min()) if period else None,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Costs:
+    """What an average trade has cost in money, and what the study reckons with for the same trades."""
+
+    trades: int
+    spread: float
+    rest: float
+    """Slippage at the entry and at the stop, and commission. Demo accounts usually fill without slippage."""
+    studied_spread: float
+    studied_rest: float
+
+    @property
+    def times(self) -> float:
+        """How many times dearer than the study: in the spread alone, or in everything if that is worse.
+
+        On a demo account without slippage the sum makes a broker with a wide spread look cheap.
+        """
+        everything = (self.spread + self.rest) / (self.studied_spread + self.studied_rest)
+        return max(self.spread / self.studied_spread, everything)
+
+
+def costs(db: Database, mode: Mode, last: date, count: int) -> Costs | None:
+    """Costs of the trades closed in the last `count` sessions; None when there is nothing to compare.
+
+    The trader leaves two numbers with every trade: the spread of the broker at the decision, and the one
+    that the study paid in this market at this hour. An exit in time at a worse price is not seen here.
+    """
+    first = sessions(last - timedelta(days=2 * count + 10), last)[-count:][0]
+    rows = db.query(
+        "SELECT *, json_extract(context, '$.quote_spread') AS paid,"
+        " json_extract(context, '$.study_spread') AS studied FROM intents"
+        " WHERE mode = ? AND state = 'CLOSED' AND close_time >= ? AND close_time < ?"
+        " AND studied > 0",
+        (mode.value, iso(opening(first)), iso(opening(last + timedelta(days=1)))),
+    )
+    if not rows:
+        return None
+    paid, rest, studied, studied_rest = np.mean([_costs(r) for r in rows], axis=0).tolist()
+    return Costs(len(rows), paid, rest, studied, studied_rest)
+
+
+def _costs(trade: sqlite3.Row) -> tuple[float, float, float, float]:
+    # so much money when the price moves by one
+    value, side = trade["risk_money"] / trade["stop_distance"], trade["side"]
+    slipped = side * (trade["fill_price"] - trade["requested_price"])
+    expected = _STUDY.entry_slippage * trade["studied"]
+    if trade["exit_reason"] == "STOP":
+        slipped += side * (trade["sl"] - trade["close_price"])
+        expected += _STUDY.stop_slippage * trade["studied"]
+    expected += MARKETS[trade["market"]].commission_bp / 1e4 * trade["requested_price"]
+    return (
+        trade["paid"] * value,
+        slipped * value - trade["costs"],
+        trade["studied"] * value,
+        expected * value,
     )

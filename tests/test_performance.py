@@ -5,8 +5,8 @@ from datetime import UTC, date, datetime
 import pytest
 
 from desk.domain import Mode
-from desk.performance import days, metrics, sessions
-from desk.store.db import Database
+from desk.performance import Costs, costs, days, metrics, sessions
+from desk.store.db import Database, dumps
 from tests.factories import equity, intent
 
 
@@ -92,3 +92,79 @@ def test_profit_factor_is_undefined_without_losses(db):
     intent(db, at(4), net=5.0, r=2.0)
     m = metrics(days(db, Mode.DRY_RUN, date(2027, 1, 4), 20))
     assert m.profit_factor is None
+
+
+# -- what the broker takes, beside what the study reckoned with ------------------------------------
+
+
+def traded(db, closed, *, spread=0.30, studied=0.20, **more):
+    """A trade in gold that loses 0.25 USD when the price moves by 1."""
+    context = {"quote_spread": spread, "study_spread": studied}
+    intent(db, closed, **{"fill_price": 3600.0, "context": dumps(context)} | more)
+
+
+FRIDAY = date(2027, 1, 8)
+
+
+def test_the_costs_of_a_trade_stand_beside_those_of_the_study(db):
+    traded(db, at(5), fill_price=3600.1, costs=-0.02)
+    found = costs(db, Mode.DRY_RUN, FRIDAY, 20)
+    assert found == Costs(
+        trades=1,
+        spread=pytest.approx(0.30 * 0.25),
+        rest=pytest.approx(0.1 * 0.25 + 0.02),
+        studied_spread=pytest.approx(0.20 * 0.25),
+        studied_rest=pytest.approx(0.25 * 0.20 * 0.25),  # the study pays a quarter of the spread on top
+    )
+
+
+def test_a_price_beyond_the_stop_is_a_cost_and_the_study_expects_half_a_spread_there(db):
+    traded(db, at(5), close_price=3588.8, exit_reason="STOP")  # the stop was at 3590
+    traded(db, at(5), side=-1, sl=3610.0, close_price=3611.2, exit_reason="STOP")
+    found = costs(db, Mode.DRY_RUN, FRIDAY, 20)
+    assert found.rest == pytest.approx(1.2 * 0.25)
+    assert found.studied_rest == pytest.approx(0.75 * 0.20 * 0.25)
+
+
+def test_a_better_price_than_the_one_asked_for_saves_costs(db):
+    traded(db, at(5), side=-1, fill_price=3600.2)
+    assert costs(db, Mode.DRY_RUN, FRIDAY, 20).rest == pytest.approx(-0.2 * 0.25)
+
+
+def test_the_study_pays_a_commission_where_the_market_has_one(db):
+    more = {"requested_price": 1.1, "fill_price": 1.1, "stop_distance": 0.001, "risk_money": 2.0}
+    traded(db, at(5), spread=0.0001, studied=0.0001, market="EURUSD", symbol="EURUSD", **more)
+    found = costs(db, Mode.DRY_RUN, FRIDAY, 20)
+    assert found.studied_rest == pytest.approx((0.25 * 0.0001 + 0.6e-4 * 1.1) * 2000)
+
+
+def test_costs_are_the_mean_of_the_trades_of_the_last_sessions_in_this_mode(db):
+    traded(db, at(4), spread=9.0)
+    traded(db, at(5), spread=0.1)
+    traded(db, at(6), spread=0.3)
+    traded(db, at(7), spread=9.0, mode="DEMO")
+    traded(db, at(8, 23), spread=9.0)  # belongs to Monday
+    found = costs(db, Mode.DRY_RUN, FRIDAY, 4)
+    assert (found.trades, found.spread) == (2, pytest.approx(0.2 * 0.25))
+
+
+def test_nothing_is_said_about_costs_without_the_numbers_of_the_study(db):
+    intent(db, at(5))
+    traded(db, at(5), studied=0.0)
+    traded(db, None)  # still open
+    assert costs(db, Mode.DRY_RUN, FRIDAY, 20) is None
+
+
+@pytest.mark.parametrize(
+    ("paid", "times"),
+    [
+        ({"spread": 0.40}, 2.0),  # a demo account that fills without slippage hides nothing of the spread
+        ({"spread": 0.20, "fill_price": 3600.3}, 2.0),  # 0.50 in all instead of 0.25
+        ({"spread": 0.0, "costs": -0.125}, 2.0),  # a broker that takes a commission instead of the spread
+        ({"spread": 0.20}, 1.0),
+        ({"spread": 0.10}, 0.5),
+    ],
+)
+def test_how_many_times_dearer_than_the_study(db, paid, times):
+    traded(db, at(5), **paid)
+    assert costs(db, Mode.DRY_RUN, FRIDAY, 20).times == pytest.approx(times)
