@@ -68,8 +68,9 @@ class _View(BaseModel):
 
 
 class AccountView(_View):
-    source: Literal["paper", "mt5"]
-    """`paper` is the simulated account of DRY_RUN; it must never be shown as the broker's."""
+    source: Literal["mt5", "paper", "replay"]
+    """`paper` is the simulated account of DRY_RUN on live quotes, `replay` runs on old quotes. Neither
+    may ever be shown as the broker's account."""
     server: str
     login: str
     """Masked, last digits only."""

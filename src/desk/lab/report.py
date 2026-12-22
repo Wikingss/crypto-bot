@@ -1,0 +1,116 @@
+"""The published result of the lab: `research/results.json`, read by the panel and by the documents.
+
+Numbers are in R, the money risked on one trade, after all costs unless a name says otherwise.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+Verdict = Literal["REJECTED", "EXPERIMENT", "APPROVED"]
+
+
+class _Part(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class Score(_Part):
+    """Results of one period."""
+
+    start: date
+    end: date
+    trades: int
+    mean_r: float
+    """Net result of an average trade."""
+    cost_r: float
+    """Spread, slippage and commission of an average trade."""
+    sharpe: float
+    """Yearly Sharpe ratio of the daily results, days without trades included."""
+    t: float
+    profit_factor: float | None
+    win_rate: float
+    max_drawdown_r: float
+    positive_years: float
+    """Share of calendar years with a positive result."""
+
+
+class Trial(_Part):
+    """One configuration on one group of markets: the unit that counts in the correction for luck."""
+
+    id: str
+    family: str
+    params: dict[str, float | int | str]
+    group: str
+    symbols: list[str]
+    research: Score
+    stressed_mean_r: float
+    """The same with spread and slippage multiplied by 1.5."""
+    deflated: float
+    """Probability that the true Sharpe ratio is above zero after correcting for all trials."""
+    holdout: Score | None
+    verdict: Verdict
+    reasons: list[str]
+
+
+class Portfolio(_Part):
+    """A combination of trials, chosen by a rule fixed in advance."""
+
+    name: str
+    description: str
+    research: Score
+    holdout: Score | None
+    probability: float
+    """Probability that the true Sharpe ratio is above zero (research period)."""
+    low: float
+    high: float
+    """95% confidence interval of the average daily result, in R."""
+
+
+class Curve(_Part):
+    """Running sum of daily results at month ends."""
+
+    name: str
+    months: list[str]
+    total_r: list[float]
+    holdout_from: str | None
+
+
+class AccountCase(_Part):
+    """What the same trades would have done to an account of a given size, minimum lots included."""
+
+    balance: float
+    contract: str
+    risk_per_trade: float
+    months: int
+    traded: float
+    """Share of signals that the account could afford."""
+    month_p05: float
+    month_median: float
+    month_p95: float
+    losing_months: float
+    max_drawdown: float
+    """Shares of the starting balance."""
+
+
+class LabReport(_Part):
+    created: datetime
+    code: str
+    data: dict[str, str]
+    """Fingerprint of the prices of every symbol."""
+    trials_counted: int
+    pbo: float | None
+    """Probability that the best trial of the research period is below the median afterwards."""
+    trials: list[Trial]
+    portfolios: list[Portfolio]
+    curves: list[Curve]
+    accounts: list[AccountCase]
+    notes: list[str]
+
+
+def load(path: Path) -> LabReport | None:
+    """The report, or None when the lab has not published one yet."""
+    return LabReport.model_validate_json(path.read_text("utf-8")) if path.exists() else None
