@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="us-ascii"?>
+<rss version="2.0">
+  <channel>
+    <title>U.S. Bureau of Economic Analysis</title>
+    <link>https://www.bea.gov</link>
+    <description>U.S. Bureau of Economic Analysis</description>
+    <pubDate>Fri, 18 Dec 2026 08:30:00 EST</pubDate>
+    <lastBuildDate>Fri, 18 Dec 2026 08:30:00 EST</lastBuildDate>
+    <image>
+      <url>https://www.bea.gov/favicon.ico</url>
+      <title>BEA - Bureau of Economic Analysis</title>
+      <link>https://www.bea.gov</link>
+      <width>88</width>
+      <height>31</height>
+    </image>
+    <language>en-us</language>
+    <ttl>17</ttl>
+    <item name="U.S. International Transactions and Investment Position">
+      <dbId>105</dbId>
+      <title>U.S. International Transactions and Investment Position, 3rd Quarter 2026</title>
+      <link>https://www.bea.gov/news/2026/us-international-transactions-and-investment-position-3rd-quarter-2026</link>
+      <guid isPermaLink="true">https://www.bea.gov/news/2026/us-international-transactions-and-investment-position-3rd-quarter-2026</guid>
+      <description><![CDATA[<p>The U.S. current-account deficit resulting from international economic transactions widened by $101.5 billion, or 39.0 percent, to $361.4 billion in the third quarter of 2026, according to statistics released today by the U.S. Bureau of Economic Analysis. The revised second-quarter deficit was $260.0 billion. The third-quarter deficit was 4.4 percent of current-dollar gross domestic product, up from 3.2 percent in the second quarter.</p><p>The U.S. net international investment position, the difference between U.S. residents' foreign financial assets and liabilities, was -$23.18 trillion at the end of the third quarter of 2026. Assets totaled $47.27 trillion, and liabilities totaled $70.45 trillion. At the end of the second quarter of 2026, the net investment position was -$22.43 trillion (revised).</p>]]></description>
+      <data>
+        <main>
+          <current>
+            <infoDate>Q3 2026</infoDate>
+            <percentChange>-$361.4 B</percentChange>
+            <rateChange>
+            </rateChange>
+          </current>
+          <previous>
+            <infoDate>Q2 2026</infoDate>
+            <percentChange>-$260.0 B</percentChange>
+          </previous>
+        </main>
+        <supplemental name="International Investment Position">
+          <current>
+            <position>End of Q3 2026: -$23.18 T</position>
+          </current>
+          <previous>
+            <position>End of Q2 2026: -$22.43 T</position>
+          </previous>
+        </supplemental>
+      </data>
+      <NextReleaseDate>March 24, 2027</NextReleaseDate>
+      <unitsOfMeasure>BLN$</unitsOfMeasure>
+      <changeUnit>PCT</changeUnit>
+      <linkHistoric>https://apps.bea.gov/histdata/</linkHistoric>
+      <linkArchive>https://www.bea.gov/news/archive</linkArchive>
+      <pdf>https://www.bea.gov/sites/default/files/2026-12/ita-iip326.pdf</pdf>
+      <pubDate>Fri, 18 Dec 2026 08:30:00 EST</pubDate>
+    </item>
+    <item name="Real Personal Consumption Expenditures by State and Real Personal Income by State">
+      <dbId>
+      </dbId>
+      <title>Real Personal Consumption Expenditures by State and Real Personal Income by State, 2025</title>
+      <link>https://www.bea.gov/news/2026/real-personal-consumption-expenditures-state-and-real-personal-income-state-2025</link>
+      <guid isPermaLink="true">https://www.bea.gov/news/2026/real-personal-consumption-expenditures-state-and-real-personal-income-state-2025</guid>
+      <description><![CDATA[<p>Real personal consumption expenditures (PCE) by state increased in 47 states and the District of Columbia in 2025, with the percent change ranging from 5.6 percent in Florida to &ndash;0.1 percent in Nebraska and Utah and remained unchanged in South Dakota. Real PCE for the nation increased 2.6 percent in 2025.</p>
+<p>Real personal income increased in 47 states and the District of Columbia in 2025, with the percent change in real personal income ranging from 5.7 percent in West Virginia to &ndash;0.6 percent in Iowa. Real personal income for the nation increased 2.5 percent in 2025.</p>]]></description>
+      <data>
+        <main>
+          <current>
+            <infoDate>2025</infoDate>
+            <percentChange>
+            </percentChange>
+            <rateChange>
+            </rateChange>
+          </current>
+          <previous>
+            <infoDate>2024</infoDate>
+            <percentChange>
+            </percentChange>
+          </previous>
+        </main>
+      </data>
+      <NextReleaseDate>December 15, 2027</NextReleaseDate>
+      <unitsOfMeasure>BLN$</unitsOfMeasure>
+      <changeUnit>PCT</changeUnit>
+      <linkHistoric>https://apps.bea.gov/histdata/</linkHistoric>
+      <linkArchive>https://www.bea.gov/news/archive</linkArchive>
+      <pdf>https://www.bea.gov/sites/default/files/2026-12/rpp1226.pdf</pdf>
+      <pubDate>Thu, 10 Dec 2026 08:30:00 EST</pubDate>
+    </item>
+  </channel>
+</rss>
