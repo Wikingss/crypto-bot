@@ -26,6 +26,41 @@ def with_trial(found: report.LabReport, name: str, **changes: object) -> report.
     return found.model_copy(update={"trials": changed})
 
 
+SINGLE = "osobno nie do odróżnienia od szczęścia"
+
+
+@pytest.mark.parametrize(
+    ("change", "verdict", "reasons"),
+    [
+        ({}, "APPROVED", []),
+        ({"trades": 299}, "EXPERIMENT", ["za mało transakcji: 299 z 300"]),
+        ({"past": 0.0, "stressed": -0.01}, "EXPERIMENT", ["traci po kosztach"]),
+        ({"stressed": 0.0}, "EXPERIMENT", ["traci, gdy koszty są o połowę wyższe"]),
+        ({"sealed": 0.0}, "EXPERIMENT", ["traci na danych odłożonych na koniec"]),
+        ({"adjusted_p": 0.051}, "APPROVED", [SINGLE]),
+        ({"adjusted_p": None}, "APPROVED", [SINGLE]),
+        ({"proven": False}, "EXPERIMENT", ["sama metoda wyboru nie przeszła wszystkich bramek"]),
+        ({"chosen": False}, "EXPERIMENT", ["wynik z przeszłości poniżej progu wyboru"]),
+        (
+            {"proven": False, "chosen": False},
+            "EXPERIMENT",
+            ["sama metoda wyboru nie przeszła wszystkich bramek"],
+        ),
+        ({"candidate": False}, "REJECTED", ["inny wariant albo inny pomysł ma lepszy wynik"]),
+        ({"candidate": False, "trades": 299}, "REJECTED", ["za mało transakcji: 299 z 300"]),
+    ],
+    ids=str,
+)
+def test_a_strategy_that_is_just_good_enough_fails_by_a_single_step(change, verdict, reasons):
+    """The thresholds of research/PREREJESTRACJA.md. They were registered before the study was run."""
+    [row] = study({TRIAL: "APPROVED"}).trials
+    facts = {"trades": 300, "past": 0.001, "sealed": 0.001} | change
+    research = row.research.model_copy(update={"trades": facts.pop("trades"), "mean_r": facts.pop("past")})
+    holdout = row.research.model_copy(update={"mean_r": facts.pop("sealed")})
+    just = {"stressed": 0.001, "adjusted_p": 0.05, "candidate": True, "chosen": True, "proven": True}
+    assert judge(research, holdout, **just | facts) == (verdict, reasons)
+
+
 def test_the_rule_gives_every_published_verdict_again(published):
     """The rejected ones too, reasons included, so the rule is still the one of the published study."""
     drawn, proven = {c.name for c in published.curves}, all(g.ok for g in published.gates)

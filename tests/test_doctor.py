@@ -827,6 +827,19 @@ def test_a_risk_that_is_halved_after_losses_is_told(trading):
     assert "limit na transakcje 1.21 USD, polowa zwyklego, bo system stracil juz polowe" in symbols
 
 
+def test_the_risk_is_halved_too_when_the_whole_account_is_the_desks(tmp_path, monkeypatch):
+    rig = Rig(tmp_path, monkeypatch)
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    rig.start()
+    owes(rig, 970.0, 1000.0)
+    account, symbols = money(rig)
+    assert account.endswith("saldo 970.00 USD, hedging")
+    assert symbols.startswith("uwaga")
+    assert "limit na transakcje 1.21 USD, polowa zwyklego, bo system stracil juz polowe" in symbols
+    rig.db.close()
+
+
 def test_a_loss_that_is_still_open_counts_and_does_not_halve_the_risk(trading):
     trading.api.account["balance"] = 50_000.0
     trading.start()

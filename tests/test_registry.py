@@ -10,7 +10,7 @@ from desk.alerts import PHONE
 from desk.lab.report import LabReport
 from desk.lab.universe import Unit, trials
 from desk.store.db import Database
-from tests.wishes import study
+from tests.wishes import Wish, study, trial
 
 NOW = datetime(2027, 1, 4, 12, tzinfo=UTC)
 GOLD, INDEX = (next(t for t in trials() if t.cell == cell) for cell in ("trend-gold", "noise-indices"))
@@ -179,11 +179,11 @@ def test_results_of_other_code_do_not_count(db):
 
 
 def test_a_strategy_outside_the_closed_list_is_refused(db):
-    strange = report(gold="APPROVED")
-    odd = strange.trials[0].model_copy(update={"id": "magia-0000-gold"})
-    with pytest.raises(registry.RegistryError, match="magia"):
-        registry.sync(db, strange.model_copy(update={"trials": [odd]}), now=NOW)
-    assert registry.entries(db) == []
+    odd = trial(Wish(), name="magia")
+    for verdict in ("APPROVED", "REJECTED"):
+        with pytest.raises(registry.RegistryError, match=f"spoza listy: {odd.id}$"):
+            registry.sync(db, study({odd: verdict}), now=NOW)
+    assert everything(db) == [[], [], []]
 
 
 def test_an_unknown_strategy_cannot_be_suspended(db):
