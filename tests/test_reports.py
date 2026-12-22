@@ -61,7 +61,7 @@ def problem(
 
 
 def halt(db: Database, reason: str, mode: str = "DRY_RUN") -> None:
-    row = {"mode": mode, "day": "2027-01-05", "day_start_equity": 1000.0, "high_water": 1000.0}
+    row = {"mode": mode, "account": "", "day": "2027-01-05", "high_water": 1000.0, "paid_in": 1000.0}
     with db.write() as con:
         insert(con, "risk_state", {**row, "halted": reason, "updated": iso(NOW)})
 

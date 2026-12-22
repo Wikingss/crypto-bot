@@ -69,13 +69,13 @@ Wiersze zaczynające się od `!` wymagają uwagi. Dzień bez transakcji jest nor
 
 ## Blokady handlu
 
-**Limit dnia (1%)** mija sam. Wszystko jest zamykane, a nowe wejścia wracają następnego dnia handlowego, od 23:00 czasu polskiego.
+**Limit dnia (1%)** mija sam. Wszystko jest zamykane, a nowe wejścia wracają następnego dnia handlowego, od 23:00 czasu polskiego. Wcześniej nie wrócą, nawet gdy kurs zawróci albo coś wpłacisz.
 
 Pozostałe blokady trwają, dopóki ich nie zdejmiesz:
 
 | Powód | Co się stało | Co sprawdzić |
 |---|---|---|
-| `obsuniecie … od szczytu …` | Obsunięcie doszło do 5% od szczytu. | Czy strata wynika ze strategii, czy z błędu albo złych warunków brokera. Przeczytaj `desk report` z ostatnich dni. To moment, żeby się zatrzymać, a nie formalność. |
+| `obsuniecie … od szczytu …` | Obsunięcie doszło do 5% od szczytu albo brakuje do niego mniej, niż może stracić jedna transakcja. | Czy strata wynika ze strategii, czy z błędu albo złych warunków brokera. Przeczytaj `desk report` z ostatnich dni. To moment, żeby się zatrzymać, a nie formalność. |
 | `nierozpoznana odpowiedz brokera` | Broker odpowiedział na zlecenie kodem, którego program nie zna. | Czy w MetaTraderze nie ma pozycji, której nie widać w `desk status`. |
 | `pozycja … nie ma stop lossa` | Stop loss zniknął u brokera, więc program zamknął pozycję. | Czy ktoś nie zmienił go ręcznie. |
 | `spozniona realizacja zlecenia` | Broker wykonał zlecenie, które program uznał już za przepadłe. | Łącze z brokerem w tym czasie. |
@@ -87,7 +87,9 @@ Gdy znasz powód:
 desk resume --reason "co ustalilem"
 ```
 
-Od tej chwili obsunięcie liczy się od nowa, od obecnego kapitału. Po kilku takich wznowieniach łączna strata może więc być dużo większa niż 5%.
+Po blokadzie za obsunięcie liczy się ono od tej chwili od nowa, od obecnego kapitału. Po kilku takich wznowieniach łączna strata może więc być dużo większa niż 5%. Po każdej innej blokadzie szczyt zostaje ten sam.
+
+Wpłata na rachunek nie jest zyskiem: program zapisze w dzienniku `na rachunku przybylo …` i o tyle samo podniesie początek dnia i szczyt. Wypłata liczy się jak strata, więc może zatrzymać handel.
 
 Limitów nie da się podnieść powyżej granic zapisanych w kodzie. Możesz je obniżyć w `config\desk.toml`.
 

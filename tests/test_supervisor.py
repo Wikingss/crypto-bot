@@ -458,7 +458,7 @@ def test_no_ping_while_the_kill_switch_is_on(desk, tmp_path):
 
 def test_no_ping_while_the_risk_manager_has_stopped_trading(desk):
     quiet_desk(desk)
-    row = {"mode": "DRY_RUN", "day": "2027-01-05", "day_start_equity": 1.0, "high_water": 1.0}
+    row = {"mode": "DRY_RUN", "account": "", "day": "2027-01-05", "high_water": 1.0, "paid_in": 1.0}
     with desk.db.write() as con:
         insert(con, "risk_state", {**row, "halted": "obsuniecie", "updated": iso(NOW)})
     desk.run(300)

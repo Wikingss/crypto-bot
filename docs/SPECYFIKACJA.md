@@ -81,6 +81,7 @@ Każdy musi być spełniony. Nazwy są takie jak w dzienniku i w panelu.
 | `books` | zapisy zgadzają się z pozycjami u brokera, nie ma zlecenia w niewiadomym stanie |
 | `calendar` | znane są najbliższe publikacje |
 | `halt` | nie ma [blokady handlu](OBSLUGA.md#blokady-handlu) |
+| `day` | strata tego dnia nie doszła do limitu |
 | `strategy` | strategia dopuszczona, a jej kod taki sam jak w badaniu |
 | `signal` | sygnał ma najwyżej 60 sekund |
 | `quote` | notowanie ma najwyżej 10 sekund |
@@ -113,6 +114,9 @@ Każdy musi być spełniony. Nazwy są takie jak w dzienniku i w panelu.
 - Straty liczone są tak, jakby wszystkie otwarte stopy zadziałały jednocześnie.
 - Na ten sam ruch (metale, indeksy, dolar, jen) otwarta jest najwyżej jedna pozycja w danym kierunku.
 - Limity są w ustawieniach, a górne granice w kodzie. Plik ustawień z większą wartością nie uruchomi programu.
+- Dzień, w którym strata doszła do limitu, jest skończony. Nie otworzy go z powrotem ani powrót kursu, ani restart, ani wpłata, ani zmiana rachunku, ani przestawiony zegar.
+- Wpłata nie jest zyskiem: o tyle samo rosną początek dnia i szczyt. Pieniądze, które znikły poza transakcjami, liczą się jako strata.
+- Inny rachunek liczy limity od swojego kapitału. Trwająca blokada zostaje.
 
 ## 8. Kiedy system zamyka i blokuje
 
@@ -120,7 +124,7 @@ Każdy musi być spełniony. Nazwy są takie jak w dzienniku i w panelu.
 |---|---|---|---|
 | Wyłącznik awaryjny (panel, polecenie, plik `KILL`) | zamykane od razu | zablokowane | człowiek: `desk unkill` |
 | Limit straty dnia | zamykane | do następnego dnia handlowego | samo |
-| Limit obsunięcia | zamykane | zablokowane | człowiek: `desk resume` |
+| Limit obsunięcia albo brak miejsca na następną transakcję przed nim | zamykane | zablokowane | człowiek: `desk resume` |
 | Godzina zamknięcia dnia | zamykane | do następnego dnia | samo |
 | 10 minut przed NFP, CPI, FOMC | zamykane | 30 minut po publikacji (90 po FOMC) | samo |
 | Zmiana trybu | zamykane | do zamknięcia ostatniej | samo |

@@ -61,6 +61,8 @@ class RiskState:
     """Reason of a stop that only a person can lift; empty when there is none."""
     exposures: tuple[Exposure, ...]
     trades_today: int
+    over: str = ""
+    """Why nothing more may be opened on this day; empty while it goes on."""
 
 
 @dataclass(frozen=True, slots=True)

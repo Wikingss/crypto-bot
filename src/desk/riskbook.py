@@ -1,15 +1,18 @@
 """The memory of the risk manager: start of the day, highest equity, and halts that stay.
 
-`desk.risk` decides on numbers; this module makes sure that the numbers survive a restart. A halt can
-be lifted only by a person, with a reason, through `desk resume`.
+`desk.risk` decides on numbers; this module makes sure that the numbers survive a restart, a clock that
+jumps and money that comes from outside. A day that was lost stays lost until the next one. A halt can be
+lifted only by a person, with a reason, through `desk resume`.
 """
 
 from __future__ import annotations
 
 import math
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
+from typing import Any
 
 from desk.board import RiskView
 from desk.clock import trading_day
@@ -17,85 +20,167 @@ from desk.domain import Mode
 from desk.risk import Exposure, RiskLimits, RiskState, allowance
 from desk.store.db import Database, insert, iso, log, parse
 
+#: Smaller differences between amounts of money are rounding.
+_CENT = 0.01
+
+type _Ask = Callable[[str, Sequence[Any]], sqlite3.Row | None]
+
+
+@dataclass(frozen=True, slots=True)
+class _Look:
+    """The account at one moment."""
+
+    account: str
+    day: str
+    equity: float
+    paid_in: float
+    """The balance without the results of the desk's own trades."""
+    certain: bool
+    """`paid_in` is not off by a trade that has just ended and is not in the books yet."""
+    flat: bool
+    """Nothing is open, so `paid_in` does not lack costs that the broker has taken at an entry."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Memory:
+    """The row of `risk_state`, with the one of `risk_days` for its day."""
+
+    account: str
+    day: str
+    start: float
+    over: str
+    high_water: float
+    paid_in: float
+    halted: str
+    fallen: int
+    """The halt is about the drawdown: whoever lifts it accepts the loss."""
+
+
+@dataclass(frozen=True, slots=True)
+class _News:
+    message: str
+    ref: str = ""
+    severity: str = "info"
+    halted: str = ""
+
 
 class RiskBook:
     def __init__(self, db: Database, limits: RiskLimits, mode: Mode) -> None:
         self._db, self._limits, self._mode = db, limits, mode
         self._balance = self._equity = 0.0
+        self._paid_in: float | None = None
+        """As it was at the last look."""
         self._written: datetime | None = None
         """Minute of the last write."""
 
     def update(
-        self, balance: float, equity: float, now: datetime, *, exposures: Sequence[Exposure] = ()
+        self,
+        balance: float,
+        equity: float,
+        now: datetime,
+        *,
+        account: str = "",
+        exposures: Sequence[Exposure] = (),
+        settled: bool = False,
     ) -> None:
-        """Take in the account as it is now. Call often: the peak and the halts depend on it."""
+        """Take in the account as it is now. Call often: the peak and the halts depend on it.
+
+        `settled` says that after the look before the books agreed with the broker. Money that no trade has
+        earned counts as paid in when both looks have seen it, and the limits then start from the larger
+        account. Until then it is no profit either. Money that is missing counts as lost.
+        """
         if not all(math.isfinite(x) and x > 0 for x in (balance, equity)):
             raise ValueError(f"niepoprawne saldo rachunku: {balance}, kapital {equity}")
         self._balance, self._equity = balance, equity
-        day, minute = trading_day(now), now.replace(second=0, microsecond=0)
-        if minute == self._written and not self._news(equity, day):
-            return
+        [trades] = self._db.query("SELECT TOTAL(net) AS net FROM intents WHERE mode = ?", (self._mode.value,))
+        paid_in = balance - trades["net"]
+        certain = settled and self._paid_in is not None and abs(paid_in - self._paid_in) < _CENT / 2
+        self._paid_in = paid_in
+        look = _Look(account, trading_day(now).isoformat(), equity, paid_in, certain, not exposures)
+        minute, old = now.replace(second=0, microsecond=0), self._recall(self._db.one)
+        if minute == self._written and old == self._next(old, None, look)[0]:
+            return  # every write waits for the disk
         with self._db.write() as con:
-            row = _row(con, self._mode)
-            if row is None:
-                first = {"mode": self._mode.value, "day": day.isoformat(), "day_start_equity": equity}
-                insert(con, "risk_state", {**first, "high_water": equity, "updated": iso(now)})
-            else:
-                start = row["day_start_equity"]
-                if day > date.fromisoformat(row["day"]):
-                    start = equity
-                else:
-                    day = date.fromisoformat(row["day"])
-                peak = max(row["high_water"], equity)
-                con.execute(
-                    "UPDATE risk_state SET day = ?, day_start_equity = ?, high_water = ?, updated = ?"
-                    " WHERE mode = ?",
-                    (day.isoformat(), start, peak, iso(now), self._mode.value),
-                )
-                fall = peak - equity
-                if not row["halted"] and fall >= self._limits.drawdown * peak:
-                    reason = f"obsuniecie {fall:.2f} od szczytu {peak:.2f}, limit {self._limits.drawdown:.1%}"
-                    _halt(con, self._mode, reason, now)
+            old = self._recall(lambda sql, args: con.execute(sql, args).fetchone())
+            known = con.execute(
+                "SELECT * FROM risk_days WHERE mode = ? AND day = ?", (self._mode.value, look.day)
+            ).fetchone()
+            memory, news = self._next(old, known, look)
+            self._keep(con, memory, now)
+            for item in news:
+                _tell(con, item, now)
             self._snapshot(con, minute, sum(max(e.risk, 0.0) for e in exposures))
         self._written = minute
 
-    def _news(self, equity: float, day: date) -> bool:
-        """Is there anything that cannot wait for the next minute? Every write waits for the disk."""
-        row = self._db.one("SELECT * FROM risk_state WHERE mode = ?", (self._mode.value,))
-        if row is None or day > date.fromisoformat(row["day"]) or equity > row["high_water"]:
-            return True
-        fall: float = row["high_water"] - equity
-        return not row["halted"] and fall >= self._limits.drawdown * row["high_water"]
+    def _next(
+        self, old: _Memory | None, known: sqlite3.Row | None, look: _Look
+    ) -> tuple[_Memory, list[_News]]:
+        """What to remember after this look, and what to tell. `known` is what was noted about its day."""
+        equity, news = look.equity, list[_News]()
+        if old is None:
+            return _Memory(look.account, look.day, equity, "", equity, look.paid_in, "", 0), news
+        if old.account != look.account:  # its own money counts, but what has been stopped stays so
+            old = replace(old, start=equity, high_water=equity, paid_in=look.paid_in)
+            news.append(_News(f"inny rachunek niz dotad, limity licza sie od jego kapitalu {equity:.2f}"))
 
-    def halt(self, reason: str, *, now: datetime) -> None:
-        """Stop all new trades until a person has looked at it. The first reason is kept."""
+        extra = look.paid_in - old.paid_in
+        paid = extra if look.certain and (extra >= _CENT or (look.flat and extra <= -_CENT)) else 0.0
+        gift, own = max(paid, 0.0), equity - max(extra - paid, 0.0)
+        if gift:
+            news.append(
+                _News(f"na rachunku przybylo {gift:.2f} spoza transakcji, limity licza sie z ta kwota")
+            )
+
+        if old.day == look.day:
+            start, over = old.start + gift, old.over
+        elif known is None:
+            start, over = own, ""
+        else:  # the clock was wrong for a while, and this day had begun before
+            start, over = max(known["start"], own), known["over"]
+        loss, limit = start - equity, self._limits.daily_loss * start
+        if not over and loss >= limit:
+            over = f"strata dnia {loss:.2f} przekroczyla dzienny limit {limit:.2f}"
+            ref = f"phone:day:{self._mode.value}:{look.day}"
+            news.append(_News(f"{over}, dzis nic juz nie otworze", ref, "warning"))
+
+        peak, halted, fallen = max(old.high_water + gift, own), old.halted, old.fallen
+        fall = peak - equity
+        if not fallen and fall >= self._limits.drawdown * peak:
+            reason = f"obsuniecie {fall:.2f} od szczytu {peak:.2f}, limit {self._limits.drawdown:.1%}"
+            halted, fallen = f"{halted}; {reason}" if halted else reason, 1
+            news.append(self._halting(reason))
+        return _Memory(look.account, look.day, start, over, peak, old.paid_in + paid, halted, fallen), news
+
+    def halt(self, reason: str, *, now: datetime, fallen: bool = False) -> None:
+        """Stop all new trades until a person has looked at it. The first reason is kept.
+
+        `fallen` marks a halt because of the drawdown.
+        """
         with self._db.write() as con:
-            row = _row(con, self._mode)
-            if row is not None and not row["halted"]:
-                _halt(con, self._mode, reason, now)
+            changed = con.execute(
+                "UPDATE risk_state SET halted = ?, fallen = ?, updated = ? WHERE mode = ? AND halted = ''",
+                (reason, int(fallen), iso(now), self._mode.value),
+            )
+            if changed.rowcount:
+                _tell(con, self._halting(reason), now)
+
+    def _halting(self, reason: str) -> _News:
+        return _News(f"handel zatrzymany: {reason}", self._mode.value, "critical", reason)
 
     def state(self, exposures: Sequence[Exposure]) -> RiskState:
-        row = self._db.one("SELECT * FROM risk_state WHERE mode = ?", (self._mode.value,))
-        if row is None:
+        memory = self._recall(self._db.one)
+        if memory is None:
             raise ValueError("stan rachunku nie byl jeszcze odczytany")
         return RiskState(
             balance=self._balance,
             equity=self._equity,
-            day_start=row["day_start_equity"],
-            peak=row["high_water"],
-            halted=row["halted"],
+            day_start=memory.start,
+            peak=memory.high_water,
+            halted=memory.halted,
+            over=memory.over,
             exposures=tuple(exposures),
-            trades_today=self._trades(date.fromisoformat(row["day"])),
+            trades_today=self._trades(date.fromisoformat(memory.day)),
         )
-
-    def day_is_over(self, now: datetime) -> str:
-        """Why everything must be closed for today, or an empty text."""
-        row = self._db.one("SELECT * FROM risk_state WHERE mode = ?", (self._mode.value,))
-        if row is None or date.fromisoformat(row["day"]) != trading_day(now):
-            return ""
-        loss = row["day_start_equity"] - self._equity
-        limit = self._limits.daily_loss * row["day_start_equity"]
-        return f"strata dnia {loss:.2f} przekroczyla dzienny limit {limit:.2f}" if loss >= limit else ""
 
     def view(self, exposures: Sequence[Exposure]) -> RiskView:
         s, limits = self.state(exposures), self._limits
@@ -127,6 +212,23 @@ class RiskBook:
         )
         return sum(trading_day(parse(r["signal_time"])) == day for r in rows)
 
+    def _recall(self, ask: _Ask) -> _Memory | None:
+        row = ask(
+            "SELECT s.account, s.day, COALESCE(d.start, s.high_water) AS start, COALESCE(d.over, '') AS over,"
+            " s.high_water, s.paid_in, s.halted, s.fallen"
+            " FROM risk_state s LEFT JOIN risk_days d ON d.mode = s.mode AND d.day = s.day WHERE s.mode = ?",
+            (self._mode.value,),
+        )
+        return _Memory(*row) if row else None
+
+    def _keep(self, con: sqlite3.Connection, memory: _Memory, now: datetime) -> None:
+        state = asdict(memory) | {"mode": self._mode.value, "updated": iso(now)}
+        day = {name: state[name] for name in ("mode", "day")} | {k: state.pop(k) for k in ("start", "over")}
+        con.execute("DELETE FROM risk_state WHERE mode = ?", (self._mode.value,))
+        insert(con, "risk_state", state)
+        con.execute("DELETE FROM risk_days WHERE mode = ? AND day = ?", (self._mode.value, memory.day))
+        insert(con, "risk_days", day)
+
     def _snapshot(self, con: sqlite3.Connection, minute: datetime, open_risk: float) -> None:
         con.execute(
             "INSERT OR IGNORE INTO equity(mode, ts, balance, equity, open_risk) VALUES (?, ?, ?, ?, ?)",
@@ -141,30 +243,23 @@ class RiskBook:
 
 
 def resume(db: Database, mode: Mode, *, actor: str, now: datetime, reason: str) -> None:
-    """Lift a halt. The drawdown is then counted anew from the present equity."""
+    """Lift a halt. After one for the drawdown this is counted anew from the present equity."""
     if not reason.strip():
         raise ValueError("podaj powod wznowienia")
     with db.write() as con:
-        row = _row(con, mode)
+        row = con.execute("SELECT * FROM risk_state WHERE mode = ?", (mode.value,)).fetchone()
         if row is None or not row["halted"]:
             raise ValueError("nie ma blokady do zdjecia")
         # zero is below any equity, so the next look at the account sets the new peak
+        peak = 0.0 if row["fallen"] else row["high_water"]
         con.execute(
-            "UPDATE risk_state SET halted = '', high_water = 0, updated = ? WHERE mode = ?",
-            (iso(now), mode.value),
+            "UPDATE risk_state SET halted = '', fallen = 0, high_water = ?, updated = ? WHERE mode = ?",
+            (peak, iso(now), mode.value),
         )
         payload = {"halted": "", "was": row["halted"], "reason": reason}
         log(con, actor, "risk", payload, now=now, ref=mode.value, severity="warning")
 
 
-def _row(con: sqlite3.Connection, mode: Mode) -> sqlite3.Row | None:
-    row: sqlite3.Row | None = con.execute("SELECT * FROM risk_state WHERE mode = ?", (mode.value,)).fetchone()
-    return row
-
-
-def _halt(con: sqlite3.Connection, mode: Mode, reason: str, now: datetime) -> None:
-    con.execute(
-        "UPDATE risk_state SET halted = ?, updated = ? WHERE mode = ?", (reason, iso(now), mode.value)
-    )
-    payload = {"halted": reason, "message": f"handel zatrzymany: {reason}"}
-    log(con, "ryzyko", "risk", payload, now=now, ref=mode.value, severity="critical")
+def _tell(con: sqlite3.Connection, news: _News, now: datetime) -> None:
+    payload = {"message": news.message} | ({"halted": news.halted} if news.halted else {})
+    log(con, "ryzyko", "risk", payload, now=now, ref=news.ref, severity=news.severity)

@@ -134,6 +134,7 @@ def standing(desk: Desk) -> list[Check]:
             f"brak w kalendarzu: {', '.join(desk.calendar)}" if desk.calendar else "kalendarz jest pelny",
         ),
         Check("halt", not desk.risk.halted, desk.risk.halted or "brak blokady"),
+        Check("day", not desk.risk.over, desk.risk.over or "dzienny limit straty nie zostal przekroczony"),
     ]
 
 

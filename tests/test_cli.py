@@ -403,8 +403,8 @@ def test_unkill_without_a_kill_changes_nothing(desk, db):
 
 
 def halt(db: Database, mode: Mode = Mode.DRY_RUN) -> None:
-    row = {"mode": mode.value, "day": "2027-01-05", "day_start_equity": 1000.0, "high_water": 1050.0}
-    db.insert("risk_state", row | {"halted": "obsuniecie 5%", "updated": iso(NOW)})
+    row = {"mode": mode.value, "account": "1@A", "day": "2027-01-05", "high_water": 1050.0, "paid_in": 1000.0}
+    db.insert("risk_state", row | {"halted": "obsuniecie 5%", "fallen": 1, "updated": iso(NOW)})
 
 
 def halts(db: Database) -> dict[str, str]:

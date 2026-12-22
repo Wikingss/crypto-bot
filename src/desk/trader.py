@@ -105,6 +105,8 @@ class Trader:
         """What the calendar lacks, looked up once an hour."""
         self._commission: dict[str, float] = {}
         self._books: _Books | None = None
+        self._settled = False
+        """The last comparison of the books with the broker has left nothing open to doubt."""
         self._day: _Day | None = None
         self._day_trouble, self._day_again = "", datetime.min.replace(tzinfo=UTC)
         self._reached = False
@@ -150,8 +152,11 @@ class Trader:
         books = self._account_side()
         if not self._market.terminal().connected:
             return "terminal nie ma polaczenia z serwerem brokera"
-        self._read(books)  # the risk book has to know the account before anything can halt it
+        # the risk book has to know the account before anything can halt it
+        self._read(books, settled=self._settled)
+        self._settled = False
         books.executor.reconcile()
+        self._settled = not books.executor.doubts
         leaving = books.mode is not self._mode()
         self._close_what_must_go(books, leaving=leaving)
         entries = registry.entries(self._db)
@@ -255,12 +260,9 @@ class Trader:
     # -- closing ---------------------------------------------------------------------------------
 
     def _close_what_must_go(self, books: _Books, *, leaving: bool) -> None:
-        now, executor = self._clock.now(), books.executor
-        lost = books.book.day_is_over(now)
-        if lost:
-            self._tell_of_lost_day(lost, now)
+        now, executor, risk = self._clock.now(), books.executor, books.book.state(())
         killed = switches.killed(self._db, self._ctx.state_dir)
-        why = (_MODE_CHANGE if leaving else "") or killed or books.book.state(()).halted or lost
+        why = (_MODE_CHANGE if leaving else "") or killed or risk.halted or risk.over
         held = [h for h in executor.holdings if h.state == "OPEN"]
         if held and why:
             names = ", ".join(h.symbol for h in held)
@@ -285,11 +287,6 @@ class Trader:
         side = self._day
         tape = side and (side.tapes.get(market) or side.unread.get(market))
         return tape.closes(day) if tape else flat_deadline(day)
-
-    def _tell_of_lost_day(self, text: str, now: datetime) -> None:
-        ref = f"phone:day:{trading_day(now)}"
-        if not self._db.events(kind="risk", ref=ref, limit=1):
-            self._say("risk", f"{text}, dzis nic juz nie otworze", ref=ref, severity="warning")
 
     # -- opening ---------------------------------------------------------------------------------
 
@@ -324,7 +321,8 @@ class Trader:
             return wish.entry.status != "APPROVED", not gold, -scores.get(wish.market, 0.0), wish.entry.id
 
         for wish in sorted(day.wishes, key=rank):
-            if self._answer(books, day, wish, known.get(wish.entry.id, wish.entry)):
+            gone = replace(wish.entry, status="RETIRED", reason="nie ma jej juz w badaniu")
+            if self._answer(books, day, wish, known.get(wish.entry.id, gone)):
                 day.wishes.remove(wish)
 
     def _answer(self, books: _Books, day: _Day, wish: Opinion, entry: Entry) -> bool:
@@ -371,6 +369,9 @@ class Trader:
             "checks": [{"name": c.name, "ok": c.ok, "detail": c.detail} for c in verdict.checks],
         }
         self._db.log("bramka", "gate", payload, now=self._clock.now(), ref=name)
+        deep = [c.detail for c in verdict.checks if c.name == "drawdown" and not c.ok]
+        if deep and not desk.risk.exposures:  # as in the lab: nothing is open that could win it back
+            books.book.halt(f"{deep[0]}, nastepna transakcja juz sie nie miesci", now=now, fallen=True)
         if verdict.ok:
             executor.open(signal, wish.market, verdict)
         return True
@@ -391,12 +392,14 @@ class Trader:
 
     # -- looking ---------------------------------------------------------------------------------
 
-    def _read(self, books: _Books) -> gate.Desk:
+    def _read(self, books: _Books, *, settled: bool = False) -> gate.Desk:
         """The account as it is now, for the risk manager and for the gate."""
         terminal, account, now = self._market.terminal(), books.broker.account(), self._clock.now()
-        exposures = books.executor.exposures()
+        exposures, name = books.executor.exposures(), f"{account.login}@{account.server}"
         try:
-            books.book.update(account.balance, account.equity, now, exposures=exposures)
+            books.book.update(
+                account.balance, account.equity, now, account=name, exposures=exposures, settled=settled
+            )
         except ValueError as exc:
             raise BrokerError(str(exc)) from exc
         settings = self._settings.broker
@@ -584,8 +587,6 @@ class Trader:
     def _blocked(self, books: _Books, desk: gate.Desk, entries: Sequence[Entry]) -> Iterator[str]:
         """Everything that keeps every order from being sent now."""
         yield from (c.detail for c in gate.standing(desk) if not c.ok)
-        if lost := books.book.day_is_over(desk.now):
-            yield lost
         admitted = [gate.admitted(desk, e) for e in entries]
         if not any(c.ok for c in admitted):
             yield from dict.fromkeys(c.detail for c in admitted)

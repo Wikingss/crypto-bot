@@ -32,6 +32,21 @@ def open_risk(risk=2.5) -> Exposure:
     return Exposure("XAUUSD", Side.LONG, risk, "s", "metale w gore")
 
 
+def settled(b: RiskBook, balance: float, now=NOW, **more) -> None:
+    """Two looks one second apart, as the trader takes them while its books agree with the broker."""
+    for second in range(2):
+        b.update(balance, balance, now + timedelta(seconds=second), settled=True, **more)
+
+
+def ended(db, net: float) -> None:
+    """A trade of the desk that has been closed and settled."""
+    factories.intent(db, NOW, net=net, mode="DEMO")
+
+
+def said(db, severity="debug") -> list[str]:
+    return [str(e.payload.get("message")) for e in reversed(db.events(min_severity=severity))]
+
+
 def test_the_first_look_sets_the_day_and_the_peak(db):
     b = book(db)
     b.update(1000.0, 1000.0, NOW)
@@ -51,14 +66,14 @@ def test_the_day_starts_again_at_the_rollover_and_not_before(db):
 def test_the_peak_only_rises(db):
     b = book(db)
     for equity in (1000.0, 1012.0, 1003.0):
-        b.update(equity, equity, NOW)
+        b.update(1000.0, equity, NOW)
     assert b.state(()).peak == 1012.0
 
 
 def test_a_restart_remembers_everything(db):
     b = book(db)
     b.update(1000.0, 1000.0, NOW)
-    b.update(1010.0, 1010.0, NOW)
+    b.update(1000.0, 1010.0, NOW)
     b.halt("nieznany blad brokera", now=NOW)
     again = book(db)
     again.update(990.0, 990.0, NOW + timedelta(minutes=1))
@@ -75,8 +90,7 @@ def test_the_drawdown_limit_latches_a_halt(db):
     # a recovery on paper does not lift it, nor does the next day
     b.update(1005.0, 1005.0, NOW + timedelta(days=2))
     assert b.state(()).halted
-    [event] = db.events(kind="risk")
-    assert event.severity == "critical"
+    assert ["obsuniecie" in text for text in said(db, "critical")] == [True]
 
 
 def test_only_a_person_with_a_reason_lifts_a_halt(db):
@@ -92,6 +106,79 @@ def test_only_a_person_with_a_reason_lifts_a_halt(db):
     assert (state.halted, state.peak) == ("", 949.0)
 
 
+def test_a_technical_halt_does_not_forget_the_peak(db):
+    """Otherwise every halt of this kind would allow another five percent of losses, at full risk."""
+    b = book(db)
+    b.update(1000.0, 1000.0, NOW)
+    b.update(955.0, 955.0, NOW + timedelta(days=1))
+    b.halt("nieznana odpowiedz brokera", now=NOW)
+    riskbook.resume(db, Mode.DEMO, actor="wlasciciel", now=NOW, reason="wyjasnione")
+    b.update(955.0, 955.0, NOW + timedelta(days=1))
+    assert (b.state(()).halted, b.state(()).peak) == ("", 1000.0)
+
+
+def test_the_drawdown_limit_is_heard_during_another_halt(db):
+    b = book(db)
+    b.update(1000.0, 1000.0, NOW)
+    b.halt("nieznana odpowiedz brokera", now=NOW)
+    b.update(949.0, 949.0, NOW + timedelta(days=1))
+    b.update(948.0, 948.0, NOW + timedelta(days=1, minutes=1))
+    assert b.state(()).halted == "nieznana odpowiedz brokera; obsuniecie 51.00 od szczytu 1000.00, limit 5.0%"
+    first, second = said(db, "critical")
+    assert "nieznana odpowiedz" in first
+    assert "obsuniecie 51.00" in second
+    riskbook.resume(db, Mode.DEMO, actor="wlasciciel", now=NOW, reason="wyjasnione")
+    b.update(948.0, 948.0, NOW + timedelta(days=1, minutes=2))
+    assert (b.state(()).halted, b.state(()).peak) == ("", 948.0)
+
+
+def test_who_decides_about_a_drawdown_can_also_be_the_trader(db):
+    b = book(db)
+    b.update(1000.0, 1000.0, NOW)
+    b.update(950.5, 950.5, NOW + timedelta(days=1))
+    b.halt("nastepna transakcja juz sie nie miesci", now=NOW, fallen=True)
+    riskbook.resume(db, Mode.DEMO, actor="wlasciciel", now=NOW, reason="wyjasnione")
+    b.update(950.5, 950.5, NOW + timedelta(days=1))
+    assert (b.state(()).halted, b.state(()).peak) == ("", 950.5)
+
+
+def test_after_a_lifted_halt_the_drawdown_limit_works_again(db):
+    b = book(db)
+    b.update(1000.0, 1000.0, NOW)
+    b.update(950.0, 950.0, NOW + timedelta(days=1))  # exactly the limit
+    riskbook.resume(db, Mode.DEMO, actor="wlasciciel", now=NOW, reason="gram dalej")
+    b.update(950.0, 950.0, NOW + timedelta(days=1))
+    assert (b.state(()).halted, b.state(()).peak) == ("", 950.0)
+    b.update(902.0, 902.0, NOW + timedelta(days=2))
+    assert "obsuniecie 48.00" in b.state(()).halted
+
+
+def test_the_first_reason_of_a_halt_is_kept(db):
+    b = book(db)
+    b.update(1000.0, 1000.0, NOW)
+    b.halt("pozycja bez stop lossa", now=NOW)
+    b.halt("nieznana odpowiedz brokera", now=NOW)
+    assert b.state(()).halted == "pozycja bez stop lossa"
+    assert len(said(db, "critical")) == 1
+
+
+def test_a_halt_that_is_lifted_at_the_same_moment_stays_lifted(db, monkeypatch):
+    """`desk resume` writes from another process, between the look of the trader and its own writing."""
+    b = book(db)
+    b.update(1000.0, 1000.0, NOW)
+    b.halt("nieznany blad brokera", now=NOW)
+    write = Database.write
+
+    def late(self):
+        monkeypatch.undo()
+        riskbook.resume(db, Mode.DEMO, actor="wlasciciel", now=NOW, reason="wyjasnione")
+        return write(self)
+
+    monkeypatch.setattr(Database, "write", late)
+    b.update(1001.0, 1001.0, NOW + timedelta(minutes=1))
+    assert b.state(()).halted == ""
+
+
 def test_nothing_to_lift_is_said(db):
     book(db).update(1000.0, 1000.0, NOW)
     with pytest.raises(ValueError, match="nie ma blokady"):
@@ -102,17 +189,158 @@ def test_modes_do_not_share_their_memory(db):
     book(db, Mode.DEMO).update(10_000.0, 10_000.0, NOW)
     paper = book(db, Mode.DRY_RUN)
     paper.update(1000.0, 1000.0, NOW)
-    assert paper.state(()).peak == 1000.0
+    assert (paper.state(()).day_start, paper.state(()).peak) == (1000.0, 1000.0)
+    ended(db, -20.0)  # with the other mode
+    settled(paper, 1000.0, NOW + timedelta(minutes=1))
+    assert paper.state(()).day_start == 1000.0
 
 
-def test_a_day_past_its_limit_says_so(db):
+def test_a_day_past_its_limit_says_so_once(db):
     b = book(db)
     b.update(1000.0, 1000.0, NOW)
-    assert b.day_is_over(NOW) == ""
-    b.update(1000.0, 989.9, NOW)
-    assert "dzienny limit" in b.day_is_over(NOW)
-    b.update(989.9, 989.9, NOW + timedelta(hours=7))
-    assert b.day_is_over(NOW + timedelta(hours=7)) == ""
+    assert b.state(()).over == ""
+    b.update(1000.0, 990.1, NOW)
+    assert b.state(()).over == ""
+    b.update(1000.0, 990.0, NOW)
+    b.update(990.0, 989.0, NOW + timedelta(minutes=1))
+    assert b.state(()).over == "strata dnia 10.00 przekroczyla dzienny limit 10.00"
+    [event] = db.events()
+    assert event.payload["message"] == f"{b.state(()).over}, dzis nic juz nie otworze"
+    assert (event.severity, event.ref) == ("warning", "phone:day:DEMO:2027-01-04")
+    b.update(989.0, 989.0, NOW + timedelta(hours=7))  # 17:00 New York
+    assert b.state(()).over == ""
+
+
+@pytest.mark.parametrize("later", ["a rebound", "a restart", "a payment"])
+def test_a_lost_day_stays_lost(db, later):
+    b = book(db)
+    settled(b, 1000.0)
+    b.update(990.0, 989.0, NOW)
+    if later == "a rebound":
+        b.update(990.0, 1010.0, NOW + timedelta(minutes=1))
+    if later == "a restart":
+        b = book(db)
+        b.update(999.0, 999.0, NOW + timedelta(minutes=1))
+    if later == "a payment":
+        settled(b, 5000.0, NOW + timedelta(minutes=1))
+    assert "dzienny limit" in b.state(()).over
+
+
+def test_a_clock_that_was_wrong_for_a_while_gives_no_second_chance(db):
+    b = book(db)
+    b.update(1000.0, 1000.0, NOW)
+    b.update(989.0, 989.0, NOW)
+    b.update(989.0, 989.0, NOW + timedelta(hours=7))  # seen as the next day
+    assert b.state(()).over == ""
+    b.update(989.0, 995.0, NOW + timedelta(minutes=1))  # it is still Monday
+    assert (b.state(()).over != "", b.state(()).day_start) == (True, 1000.0)
+    b.update(996.0, 996.0, NOW + timedelta(hours=8))  # and now it is really Tuesday
+    assert (b.state(()).over, b.state(()).day_start) == ("", 996.0)
+
+
+# -- money that comes from outside -----------------------------------------------------------------
+
+
+def test_money_paid_in_is_no_profit(db):
+    """A deposit that counts as the profit of the day would let the desk lose all of it on the same day."""
+    b = book(db)
+    settled(b, 1000.0)
+    ended(db, -5.0)
+    settled(b, 995.0, NOW + timedelta(minutes=1))
+    settled(b, 1995.0, NOW + timedelta(minutes=2))
+    state = b.state(())
+    assert (state.day_start, state.peak) == (2000.0, 2000.0)
+    assert ["1000.00" in text and "limity" in text for text in said(db)] == [True]
+    settled(b, 1995.0, NOW + timedelta(minutes=3))  # it is counted once
+    settled(book(db), 1995.0, NOW + timedelta(minutes=4))
+    assert b.state(()).day_start == 2000.0
+    b.update(1995.0, 1980.0, NOW + timedelta(minutes=5))
+    assert b.state(()).over == "strata dnia 20.00 przekroczyla dzienny limit 20.00"
+
+
+def test_a_payment_that_came_while_the_desk_was_off_is_noticed(db):
+    settled(book(db), 1000.0)
+    b = book(db)
+    settled(b, 1500.0, NOW + timedelta(hours=1))
+    assert (b.state(()).day_start, b.state(()).peak) == (1500.0, 1500.0)
+
+
+def test_a_payment_at_the_turn_of_the_day_is_counted_once(db):
+    b = book(db)
+    settled(b, 1000.0)
+    settled(b, 1500.0, NOW + timedelta(hours=7))
+    assert (b.state(()).day_start, b.state(()).peak) == (1500.0, 1500.0)
+
+
+def test_the_result_of_a_trade_is_not_taken_for_a_payment(db):
+    b = book(db)
+    settled(b, 1000.0)
+    b.update(1005.0, 1005.0, NOW, settled=True)  # the target is hit, and the books hear of it a moment later
+    assert b.state(()).peak == 1000.0  # nobody knows yet what it is
+    ended(db, 5.0)
+    settled(b, 1005.0, NOW + timedelta(seconds=1))
+    state = b.state(())
+    assert (state.day_start, state.peak) == (1000.0, 1005.0)
+    assert said(db) == []
+
+
+def test_costs_that_are_taken_at_the_entry_are_no_payment_later(db):
+    """Many brokers take half of the commission at once, and the books hear of it when the trade ends."""
+    b = book(db)
+    settled(b, 1000.0)
+    settled(b, 999.88, NOW + timedelta(minutes=1), exposures=(open_risk(),))
+    ended(db, -0.24)
+    settled(b, 999.76, NOW + timedelta(minutes=2))
+    assert (b.state(()).day_start, said(db)) == (1000.0, [])
+
+
+def test_a_payment_during_a_trade_is_counted_in_full(db):
+    b = book(db)
+    settled(b, 1000.0)
+    settled(b, 1499.88, NOW + timedelta(minutes=1), exposures=(open_risk(),))
+    assert b.state(()).day_start == pytest.approx(1499.88)
+    ended(db, -0.24)
+    settled(b, 1499.76, NOW + timedelta(minutes=2))
+    assert (b.state(()).day_start, b.state(()).peak) == (pytest.approx(1500.0), pytest.approx(1500.0))
+
+
+def test_while_the_books_are_in_doubt_nothing_is_a_payment(db):
+    b = book(db)
+    settled(b, 1000.0)
+    b.update(1005.0, 1005.0, NOW, settled=True)
+    for second in range(5):
+        b.update(1005.0, 1005.0, NOW + timedelta(seconds=second))
+    assert b.state(()).day_start == 1000.0
+    ended(db, 5.0)
+    settled(b, 1005.0, NOW + timedelta(minutes=1))
+    assert (b.state(()).day_start, b.state(()).peak) == (1000.0, 1005.0)
+
+
+def test_money_that_is_gone_is_a_loss_and_hides_no_payment(db):
+    b = book(db)
+    settled(b, 1000.0)
+    settled(b, 994.0, NOW + timedelta(minutes=1))  # a fee, or a trade that somebody made by hand
+    assert (b.state(()).day_start, b.state(()).peak) == (1000.0, 1000.0)
+    settled(b, 1994.0, NOW + timedelta(minutes=2))
+    assert (b.state(()).day_start, b.state(()).peak) == (2000.0, 2000.0)
+
+
+def test_another_account_counts_from_its_own_money(db):
+    b = book(db)
+    settled(b, 1000.0, account="1@A")
+    b.update(985.0, 985.0, NOW, account="1@A")
+    assert b.state(()).over
+    b.halt("nieznany blad brokera", now=NOW)
+    settled(b, 900.0, NOW + timedelta(minutes=1), account="2@B")
+    state = b.state(())
+    assert (state.day_start, state.peak) == (900.0, 900.0)
+    assert "dzienny limit" in state.over  # changing the account is no way to go on after a lost day
+    assert state.halted == "nieznany blad brokera"  # whatever it was, a person has to look at it
+    settled(b, 9000.0, NOW + timedelta(hours=7), account="3@C")
+    state = b.state(())
+    assert (state.day_start, state.peak, state.over) == (9000.0, 9000.0, "")
+    assert not any("przybylo" in text for text in said(db))
+    assert said(db)[-1] == "inny rachunek niz dotad, limity licza sie od jego kapitalu 9000.00"
 
 
 def test_todays_trades_are_counted_from_the_journal(db):
@@ -158,10 +386,10 @@ def test_the_disk_is_left_alone_while_nothing_new_happens(db):
             b.update(1000.0, 999.0, NOW + timedelta(seconds=second))
         assert writes() == before
         assert b.state(()).equity == 999.0
-        b.update(1001.0, 1001.0, NOW + timedelta(seconds=50))  # a new peak cannot wait
+        b.update(1000.0, 1001.0, NOW + timedelta(seconds=50))  # a new peak cannot wait
         assert writes() != before
         before = writes()
-        b.update(1001.0, 950.0, NOW + timedelta(seconds=51))  # and neither can a halt
+        b.update(1000.0, 950.0, NOW + timedelta(seconds=51))  # and neither can a halt
         assert writes() != before
     assert b.state(()).peak == 1001.0
     assert b.state(()).halted

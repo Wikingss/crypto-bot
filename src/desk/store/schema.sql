@@ -97,14 +97,27 @@ CREATE TABLE equity (
     PRIMARY KEY (mode, ts)
 ) STRICT, WITHOUT ROWID;
 
+-- The memory of the risk manager. `paid_in` is the balance without the results of the desk's own trades:
+-- when it rises, money has come from outside. `fallen` marks a halt because of the drawdown.
 CREATE TABLE risk_state (
-    mode             TEXT PRIMARY KEY,
-    day              TEXT NOT NULL,
-    day_start_equity REAL NOT NULL,
-    high_water       REAL NOT NULL,
-    halted           TEXT NOT NULL DEFAULT '',
-    updated          TEXT NOT NULL
+    mode       TEXT PRIMARY KEY,
+    account    TEXT NOT NULL,
+    day        TEXT NOT NULL,
+    high_water REAL NOT NULL,
+    paid_in    REAL NOT NULL,
+    halted     TEXT NOT NULL DEFAULT '',
+    fallen     INTEGER NOT NULL DEFAULT 0,
+    updated    TEXT NOT NULL
 ) STRICT;
+
+-- Every trading day: the equity it began with, and why it ended early.
+CREATE TABLE risk_days (
+    mode  TEXT NOT NULL,
+    day   TEXT NOT NULL,
+    start REAL NOT NULL,
+    over  TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (mode, day)
+) STRICT, WITHOUT ROWID;
 
 CREATE TABLE strategies (
     id          TEXT PRIMARY KEY,

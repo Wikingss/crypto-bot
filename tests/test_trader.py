@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 import polars as pl
 import pytest
 
-from desk import board, calendar_feed, registry, switches, trader
+from desk import board, calendar_feed, registry, riskbook, switches, trader
 from desk.broker import paper
 from desk.broker.base import BrokerError
 from desk.broker.mt5 import Mt5Broker
@@ -35,6 +35,8 @@ from tests.wishes import Coin, Wish, published, trial
 #: Wednesday 11 November 2026, 10:00 New York. No release this day.
 T = datetime(2026, 11, 11, 15, tzinfo=UTC)
 LOGIN, SERVER = 5_012_345, "Broker-Demo"
+#: Every quarter of an hour from ten to three in New York.
+OFTEN = " ".join(f"{hour}:{minute:02d}" for hour in range(10, 15) for minute in (0, 15, 30, 45))
 
 
 def at(hour: str, day: int = 11) -> datetime:
@@ -165,6 +167,28 @@ def reasons(decision: dict) -> list[str]:
     return [c["name"] for c in decision["checks"] if not c["ok"]]
 
 
+def lose(rig: Rig, hours: list[str]) -> None:
+    """The signals of these hours, and after each of them a price that falls through the stop."""
+    for hour in hours:
+        rig.until(at(hour), every=120)
+        rig.wait(4)
+        for position in list(rig.api._open):
+            rig.api.price("XAUUSD", position.sl - 0.05)
+            rig.wait(3)
+            rig.api.price("XAUUSD", 3600.0)
+            rig.wait(2)
+
+
+def owes(rig: Rig, balance: float, peak: float) -> None:
+    """The account after losses of the days before."""
+    rig.api.account["balance"] = balance
+    rig.wait(3)
+    with rig.db.write() as con:
+        con.execute("UPDATE risk_state SET high_water = ?", (peak,))
+        con.execute("UPDATE risk_days SET start = ?, over = ''", (balance,))
+    rig.wait(3)
+
+
 # -- from a signal to a trade ----------------------------------------------------------------------
 
 
@@ -279,6 +303,20 @@ def test_after_a_restart_a_used_signal_is_not_used_again(rig):
     rig.wait(30)
     assert len(rig.api.sent) == 1
     assert len(rig.decisions()) == 1
+
+
+def test_a_strategy_that_left_the_study_while_its_signal_waited_does_not_trade(rig):
+    rig.until(T)
+    rig.api.price("XAUUSD", 3600.0, 3605.0)
+    rig.wait(5)
+    report = trader.load(rig.home / "research" / "results.json")
+    gone = report.trials[0].model_copy(update={"verdict": "REJECTED"})
+    registry.sync(rig.db, report.model_copy(update={"trials": [gone]}), now=rig.clock.now())
+    rig.api.price("XAUUSD", 3600.0, 3600.18)
+    rig.wait(5)
+    assert rig.trades() == []
+    [decision] = rig.decisions()
+    assert reasons(decision) == ["strategy"]
 
 
 # -- several strategies ----------------------------------------------------------------------------
@@ -486,6 +524,95 @@ def test_a_day_that_has_lost_too_much_is_over_until_the_next(make):
     rig.until(at("03:16", day=12))
     assert rig.held() == ["XAUUSD"]
     assert rig.view(board.GateView).blocked_by == []
+
+
+def test_a_lost_day_does_not_open_again_when_the_price_comes_back(make):
+    """The limit is touched by an open loss, the closing gets a requote, and the market turns."""
+    rig = make()
+    rig.study(trial(Wish(at=OFTEN, stop=20.0)))
+    rig.demo()
+    rig.start()
+    rig.api.account["balance"] -= 7.5
+    rig.api.commission = 1.0  # with it the loss gets past the limit, which is counted without costs
+    rig.until(T + timedelta(minutes=2), every=1)
+    [position] = rig.api._open
+    rig.api.script(retcode=10004)
+    rig.api.price("XAUUSD", round(position.sl + 0.01, 2))
+    rig.wait(1)
+    rig.api.price("XAUUSD", 3609.0)
+    rig.wait(20)
+    assert rig.held() == []
+    assert rig.api.account["balance"] > 992.5  # so the next trade would fit the limit of the day
+    rig.until(at("14:50"))
+    assert len(rig.trades()) == 1
+    assert "strata dnia" in " ".join(rig.view(board.GateView).blocked_by)
+    assert {tuple(reasons(d)) for d in rig.decisions()[1:]} == {("day",)}
+
+
+def test_a_deposit_is_not_there_to_be_lost_on_the_same_day(make):
+    rig = make()
+    rig.study(trial(Wish(at=OFTEN)))
+    rig.demo()
+    rig.start()
+    lose(rig, OFTEN.split()[:2])
+    rig.api.account["balance"] += 1000
+    lose(rig, OFTEN.split()[2:])
+    lost = -sum(t["net"] for t in rig.trades())
+    assert 15 < lost <= 20  # one percent of 2000
+    assert "daily_loss" in reasons(rig.decisions()[-1])
+    assert any("przybylo 1000.00" in text for text in rig.said("info"))
+
+
+@pytest.mark.parametrize("balance", [900.0, 985.0, 10_000.0])
+def test_a_new_demo_account_starts_with_its_own_limits(make, balance):
+    """The old one has expired, and its number in desk.toml has been replaced."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    rig.start()
+    rig.api.account.update(login=7_000_001, balance=balance)
+    chosen = rig.ctx.settings.model_copy(update={"broker": BrokerSettings(login=7_000_001, server=SERVER)})
+    rig.ctx = replace(rig.ctx, settings=chosen)
+    rig.start()
+    risk = rig.view(board.RiskView)
+    assert (risk.day_start, risk.peak) == (balance, balance)
+    rig.until(T + timedelta(minutes=2), every=5)
+    assert len(rig.held()) == 1
+    [message] = rig.said("info", kind="risk")
+    assert "inny rachunek" in message
+
+
+def test_the_last_step_before_the_drawdown_limit_asks_a_person(make):
+    """A trade more could cross the limit, so none is made. Without a halt nobody would ever hear of it."""
+    rig = make()
+    rig.api.symbols["XAUUSD"]["trade_contract_size"] = 0.1
+    rig.study(trial(Wish(at="10:00 11:00")))
+    rig.demo()
+    rig.start()
+    owes(rig, 950.4, peak=1000.0)
+    rig.until(T + timedelta(minutes=2), every=1)
+    assert rig.trades() == []
+    [alarm] = rig.alarms()
+    assert "obsuniecie" in alarm
+    assert "nie miesci" in alarm
+    assert not rig.view(board.GateView).open
+    riskbook.resume(rig.db, Mode.DEMO, actor="wlasciciel", now=rig.clock.now(), reason="gram dalej")
+    rig.until(at("11:02"), every=5)
+    assert len(rig.held()) == 1
+
+
+def test_an_open_trade_may_still_win_it_back(make):
+    rig = make()
+    rig.api.symbols["XAUUSD"]["trade_contract_size"] = 0.1
+    euro = trial(Wish(at="10:00", stop=0.0011), name="z", market="EURUSD")
+    rig.study(trial(Wish(at="10:00"), name="a"), euro)
+    rig.demo()
+    rig.start()
+    owes(rig, 951.5, peak=1000.0)
+    rig.until(T + timedelta(minutes=2), every=1)
+    assert rig.held() == ["XAUUSD"]
+    assert reasons(rig.decisions()[-1]) == ["drawdown"]
+    assert rig.alarms() == []
 
 
 def test_going_back_to_a_dry_run_closes_what_is_open_at_the_broker(make):

@@ -109,7 +109,8 @@ Niektórzy brokerzy zastępują komentarz własnym, dlatego uzgadnianie zna też
 | `controls` | przełączniki właściciela |
 | `intents` | jeden wiersz to całe życie jednej transakcji |
 | `paper` | pozycje rachunku symulowanego |
-| `equity`, `risk_state` | kapitał co minutę, początek dnia, szczyt, blokada |
+| `equity` | kapitał co minutę |
+| `risk_state`, `risk_days` | szczyt i blokada, początek każdego dnia i powód jego wcześniejszego końca |
 | `strategies`, `trials`, `lab_runs`, `holdout_access` | strategie, każda próba, przebiegi badania, otwarcia danych odłożonych |
 | `ai_calls`, `ai_reports`, `proposals`, `blackouts` | wywołania i koszty modelu, raporty, propozycje, przerwy w handlu |
 | `calendar`, `instruments`, `scans` | publikacje, warunki kontraktów w czasie, wyniki skanera |
