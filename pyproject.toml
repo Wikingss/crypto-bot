@@ -14,13 +14,21 @@ dependencies = [
     "anthropic>=0.60",
     "MetaTrader5>=5.0.6231; sys_platform == 'win32'",
     "tzdata>=2025.1; sys_platform == 'win32'",
+    "psutil>=6.1",
 ]
 
 [project.scripts]
 desk = "desk.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8.3", "pytest-xdist>=3.6", "hypothesis>=6.115", "ruff>=0.8", "mypy>=1.13"]
+dev = [
+    "pytest>=8.3",
+    "pytest-xdist>=3.6",
+    "hypothesis>=6.115",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "types-psutil>=6.1",
+]
 
 [build-system]
 requires = ["hatchling>=1.27"]
