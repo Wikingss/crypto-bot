@@ -16,7 +16,6 @@ from datetime import datetime
 
 from desk.lab.report import LabReport
 from desk.lab.universe import Trial, trials
-from desk.quant.strategy import code_fingerprint
 from desk.store.db import Database, dumps, insert, iso, log
 
 _WORDS = {
@@ -49,8 +48,7 @@ class Entry:
     @property
     def current(self) -> bool:
         """Are this still the code and the markets that were tested?"""
-        same_markets = set(self.studied) == {u.symbol for u in self.trial.units}
-        return same_markets and self.fingerprint == code_fingerprint()
+        return self.trial.unchanged(self.fingerprint, self.studied)
 
 
 def entries(db: Database) -> list[Entry]:
@@ -108,7 +106,7 @@ def sync(db: Database, report: LabReport, *, now: datetime) -> None:
                 continue
             if row["status"] == "SUSPENDED":  # else a later study could bring it back without a person
                 con.execute(
-                    "UPDATE strategies SET evidence = json_set(evidence, '$.verdict', 'RETIRED')"
+                    "UPDATE strategies SET evidence = json_set(evidence, '$.verdict', 'REJECTED')"
                     " WHERE id = ?",
                     (name,),
                 )
@@ -155,7 +153,7 @@ def resume(db: Database, strategy_id: str, *, actor: str, now: datetime, reason:
         verdict = con.execute(
             "SELECT json_extract(evidence, '$.verdict') FROM strategies WHERE id = ?", (strategy_id,)
         ).fetchone()[0]
-        if verdict == "RETIRED":
+        if verdict == "REJECTED":
             raise RegistryError(f"{strategy_id} nie wroci, bo ostatnie badanie jej nie wybralo")
         _set(con, strategy_id, verdict, reason, actor, now, severity="warning")
 

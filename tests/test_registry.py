@@ -8,6 +8,7 @@ import pytest
 from desk import registry
 from desk.lab.report import LabReport, Score, Trial
 from desk.lab.universe import Unit, trials
+from desk.quant.strategy import code_fingerprint
 from desk.store.db import Database
 
 NOW = datetime(2027, 1, 4, 12, tzinfo=UTC)
@@ -43,7 +44,7 @@ def report(created: datetime = NOW, code: str | None = None, **verdicts: str) ->
         for name, verdict in verdicts.items()
     ]
     return LabReport(
-        created=created, code=code or registry.code_fingerprint(), data={"XAUUSD": "a" * 16},
+        created=created, code=code or code_fingerprint(), data={"XAUUSD": "a" * 16},
         trials_counted=len(listed), pbo=0.2, trials=listed, portfolios=[], curves=[], accounts=[], notes=[],
     )  # fmt: skip
 

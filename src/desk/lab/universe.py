@@ -17,7 +17,7 @@ from typing import Any
 
 from desk.markets import MARKETS, Group, Market
 from desk.quant.strategies import build
-from desk.quant.strategy import Strategy
+from desk.quant.strategy import Strategy, code_fingerprint
 
 GROUPS = (Group.GOLD, Group.INDICES, Group.FX)
 #: Silver moves with gold, so it is no independent evidence; it only checks what gold has shown.
@@ -47,6 +47,10 @@ class Trial:
     def cell(self) -> str:
         """Family and group. The configurations in one cell are variants of the same idea."""
         return f"{self.family}-{self.group.value.lower()}"
+
+    def unchanged(self, fingerprint: str, markets: Iterable[str]) -> bool:
+        """Are this still the code and the markets with which the lab got its results?"""
+        return fingerprint == code_fingerprint() and set(markets) == {u.symbol for u in self.units}
 
 
 def _grid(**choices: Iterable[Any]) -> list[dict[str, Any]]:

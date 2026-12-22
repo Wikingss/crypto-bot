@@ -20,16 +20,16 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
-from desk import board, calendar_feed, performance, registry, releases, scanner, switches
+from desk import board, calendar_feed, performance, releases, scanner, switches
 from desk.ai.budget import RESERVED, Budget
 from desk.api import models
 from desk.clock import flat_deadline, is_market_open, is_session, trading_day
 from desk.context import Context
 from desk.domain import Mode
 from desk.lab import report
+from desk.lab.universe import trials
 from desk.markets import MARKETS
 from desk.quant.regime import Regime
-from desk.quant.strategy import code_fingerprint
 from desk.reports import AHEAD, alive, describe, discreet, private
 from desk.store.db import Database, Event, dumps, iso, parse
 
@@ -421,7 +421,7 @@ def strategies(ctx: Context, mode: models.Mode | None) -> models.Strategies:
 
     listed = ctx.db.query("SELECT * FROM strategies ORDER BY id")
     known = {r["id"] for r in listed}
-    current = {e.id: e.current for e in registry.entries(ctx.db)}
+    tested = {t.id: t for t in trials()}
     return models.Strategies(
         now=now,
         origin=origin,
@@ -433,7 +433,8 @@ def strategies(ctx: Context, mode: models.Mode | None) -> models.Strategies:
                 version=r["version"],
                 params=_object(r["params"]),
                 fingerprint=r["fingerprint"],
-                current=current.get(r["id"], r["fingerprint"] == code_fingerprint()),
+                current=r["id"] in tested
+                and tested[r["id"]].unchanged(r["fingerprint"], _names(r["symbols"])),
                 symbols=_names(r["symbols"]),
                 status=r["status"],
                 reason=r["reason"],

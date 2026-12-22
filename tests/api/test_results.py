@@ -391,6 +391,16 @@ def test_the_register_is_read_as_the_registry_writes_it(ctx: Context, client: Te
     assert rows[first.id]["current"] is True
 
 
+def test_a_suspended_strategy_that_a_new_study_rejects_is_shown_so(ctx: Context, client: TestClient):
+    first, second = trials()[:2]
+    code = code_fingerprint()
+    registry.sync(ctx.db, lab_report(first.id, second.id, verdict="EXPERIMENT", code=code), now=NOW)
+    registry.suspend(ctx.db, second.id, actor="cli", now=NOW, reason="slabe wyniki")
+    registry.sync(ctx.db, lab_report(first.id, verdict="EXPERIMENT", code=code), now=NOW)
+    rows = {r["id"]: r for r in client.get("/api/strategies").json()["rows"]}
+    assert (rows[second.id]["status"], rows[second.id]["verdict"]) == ("SUSPENDED", "REJECTED")
+
+
 def test_a_strategy_whose_code_changed_after_the_research_is_marked(ctx: Context, client: TestClient):
     register(ctx, "noise-abc123", fingerprint="stary kod")
     assert client.get("/api/strategies").json()["rows"][0]["current"] is False
