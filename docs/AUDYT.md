@@ -67,7 +67,7 @@ Do zmiany:
 | W7 | **Terminal ma własne wejście dla AI.** Od lipca 2026 MT5 zawiera serwer MCP, który pozwala modelowi składać zlecenia. | **Fakt:** [dokumentacja MetaTradera](https://www.metatrader5.com/en/terminal/help/mcp_and_ai/capabilities.md). | Serwer MCP ma być wyłączony. `desk doctor` sprawdza porty i nie pozwala włączyć trybu DEMO, gdy są otwarte. |
 | W8 | **Zawieszony terminal zatrzymuje cały program.** | **Fakt:** wątki [nie przyspieszają `order_send`](https://www.mql5.com/en/forum/454563), bo pakiet blokuje Pythona. Limitu czasu takie wywołanie nie ma (analiza pliku binarnego 5.0.6231, bez testu na Windows). | Handel, zbieranie danych, AI i panel to osobne procesy. Nadzorca restartuje proces bez oznak życia, a gdy to się powtórzy, także terminal. Stop loss leży zawsze na serwerze brokera. |
 | W9 | **Publikacje danych.** Spread rośnie, a cena przeskakuje stop. | **Pomiar:** w pierwszych 10 sekundach spread 3,7–7,5 razy większy; po NFP 4.09.2026 cena minęła stop nawet o 43,6 USD. Oficjalny plik kalendarza BLS kończył się na grudniu 2026, choć **fakt:** [strona BLS](https://www.bls.gov/schedule/news_release/empsit.htm) podaje już terminy na styczeń. | Godzinę przed NFP, CPI i FOMC nie ma wejść, 10 minut przed wszystko jest zamknięte. Brak kalendarza na najbliższe dni blokuje wejścia. |
-| W10 | **Demo wypada lepiej niż rzeczywistość.** | **Fakt:** IG pisze, że transakcje demo [nie mają poślizgu i nie są odrzucane](https://www.ig.com/sg/help-and-support/accounts-and-statements/my-accounts/how-does-a-demo-account-differ-from-a-live-account), a u Saxo w lutym 2026 [85% stopów na złocie miało poślizg](https://www.home.saxo/en-gb/rates-and-conditions/forex/orders-and-execution). | Symulator zawsze dolicza poślizg. Audytor porównuje poślizg na rachunku z założonym w badaniu i ostrzega, gdy jest większy. |
+| W10 | **Demo wypada lepiej niż rzeczywistość.** | **Fakt:** IG pisze, że transakcje demo [nie mają poślizgu i nie są odrzucane](https://www.ig.com/sg/help-and-support/accounts-and-statements/my-accounts/how-does-a-demo-account-differ-from-a-live-account), a u Saxo w lutym 2026 [85% stopów na złocie miało poślizg](https://www.home.saxo/en-gb/rates-and-conditions/forex/orders-and-execution). | Symulator zawsze dolicza poślizg. Panel stawia koszty z rachunku obok kosztów z badania, a audytor ostrzega, gdy są o ponad połowę większe. Na demo patrzy się przede wszystkim na spread. |
 
 ### Średnie
 
@@ -276,7 +276,7 @@ Plan zaczynał od konektora MT5. Zamieniłem kolejność: najpierw badanie, bo b
 | 6. AI, panel, alarmy, nadzorca | awaria każdej części nie zatrzymuje zamykania pozycji | zrobione na atrapach |
 | 7. Instalacja na Windows VPS | `desk doctor` bez błędów na prawdziwym terminalu demo | **do zrobienia przez właściciela** |
 | 8. Tydzień bez zleceń (DRY_RUN) | bez nieplanowanych restartów, notowania i sygnały kompletne | **do zrobienia** |
-| 9. Miesiąc demo z eksperymentami | zero pozycji na noc, zero nieuzgodnionych zleceń, poślizg zgodny z badaniem | **do zrobienia, od 4 stycznia 2027** |
+| 9. Miesiąc demo z eksperymentami | zero pozycji na noc, zero nieuzgodnionych zleceń, spread zgodny z badaniem | **do zrobienia, od 4 stycznia 2027** |
 | 10. Ocena wyniku | co najmniej 120 dni i 200 transakcji, data wyznaczona z góry | **do zrobienia** |
 
 Dlaczego od 4 stycznia: **fakt:** 24 grudnia metale [kończą handel wcześniej](https://www.marketframework.com/tools/futures-holiday-hours), a 25 grudnia i 1 stycznia rynek jest zamknięty. Święta nie są typowym okresem.

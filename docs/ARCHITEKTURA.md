@@ -22,7 +22,7 @@ flowchart LR
 | Proces | Moduł | Robi | Nie może |
 |---|---|---|---|
 | `trader` | `desk/trader.py` | co sekundę: rachunek, pozycje, sygnały, bramka, zlecenia | – |
-| `collector` | `desk/collector.py` | świece minutowe, warunki kontraktów, skaner, kalendarz | wysyłać zleceń |
+| `collector` | `desk/collector.py` | świece minutowe i ocena, czy sesja jest w komplecie, warunki kontraktów, skaner, kalendarz | wysyłać zleceń |
 | `agents` | `desk/ai/runner.py` | przegląd rano, opis dnia, pomysły w sobotę | wysyłać zleceń, zmieniać limitów, trybu, strategii |
 | `api` | `desk/api/` | dane dla panelu, wyłącznik awaryjny | nic poza wciśnięciem wyłącznika |
 | nadzorca | `desk/supervisor.py` | uruchamia procesy, zastępuje martwe i zawieszone, wysyła alarmy, robi kopię bazy | handlować |
@@ -77,11 +77,11 @@ Niektórzy brokerzy zastępują komentarz własnym, dlatego uzgadnianie zna też
 
 | Zasada | Gdzie |
 |---|---|
-| Tylko `execution.py` wysyła zlecenia, a część z AI i panel nie mają dostępu do niczego, co handluje | `tests/test_boundaries.py` przegląda cały kod |
-| Rachunek jest sprawdzany tuż przed każdym zleceniem | `execution.py`, adapter MT5 |
+| Tylko `execution.py` wysyła zlecenia. Część z AI i panel nie mają dostępu do niczego, co handluje, i nie zmieniają limitów, przełączników, strategii ani zleceń. Panel może tylko wcisnąć wyłącznik | `tests/test_boundaries.py` przegląda cały kod: importy, polecenia do bazy, przełączniki, wywołania po nazwie |
+| Rachunek jest sprawdzany tuż przed każdym zleceniem | `execution.py`, adapter MT5; ten sam test pilnuje, że w adapterze przed wysłaniem stoi odmowa dla rachunku, który nie jest demo |
 | Adapter pracuje na jednym rachunku z ustawień | `broker/mt5.py` |
 | Limity mają górne granice w kodzie | `risk.py`, typy pydantic |
-| Handlować może tylko próba z zamkniętej listy, zbadana tym samym kodem | `lab/universe.py`, `registry.py` |
+| Handlować może tylko próba z zamkniętej listy, zbadana tym samym kodem, a jej ocena musi wynikać z liczb, które stoją obok niej | `lab/universe.py`, `lab/verdict.py`, `registry.py` |
 | Dziennik jest tylko do dopisywania, a wpisy łączy skrót | `store/schema.sql`, `store/db.py` |
 | Godzina pochodzi z wstrzykniętego zegara | `clock.py` |
 | Bez odpowiedzi na pytanie „czy wolno” odpowiedź brzmi „nie” | `gate.py`, `switches.py` |
@@ -94,6 +94,8 @@ Niektórzy brokerzy zastępują komentarz własnym, dlatego uzgadnianie zna też
 | Terminal działa, ale nikogo nie wpuszcza | po 10 minutach (po 3, gdy coś jest otwarte) trader prosi o nowy start, nadzorca zamyka terminal, a trader otwiera go od nowa; najwyżej raz na godzinę |
 | Terminal wisi | nadzorca po minucie ciszy (po 5 minutach, gdy trader zapowiedział długą rozmowę) uruchamia tradera od nowa, a za drugim razem w ciągu godziny także terminal |
 | Ceny jednego rynku stoją albo przychodzą stare | `pulse.py` porównuje je ze zwykłymi godzinami tego rynku; wejścia na nim stoją, a po 15 minutach idzie wiadomość na telefon |
+| W notowaniach z sesji brakuje godzin albo jest błędna cena | collector ocenia każdą sesję 6–12 godzin po jej końcu (`quality.py`) i zapisuje jedno ostrzeżenie |
+| Broker jest dużo droższy niż badanie | `desk doctor` mówi to przed startem, a po pięciu transakcjach ostrzega audytor (`audit.py`) |
 | Baza zablokowana, także od samego startu | trader próbuje dalej; po 2 minutach zamyka pozycje bezpośrednio u brokera i kończy pracę |
 | Baza zablokowana, wciśnięty wyłącznik w pliku | to samo od razu |
 | Błąd w strategii | ta strategia zostaje wstrzymana, reszta działa |
@@ -135,8 +137,10 @@ src/desk/
   gate, risk, riskbook               warunki, wielkość, limity
   execution                          jedyne miejsce, które wysyła zlecenia
   broker/                            MT5, rachunek papierowy, odtwarzanie
+  recordings, comparison             czyje notowania odtwarzamy, sygnały obok dziennika
   trader, collector, supervisor      procesy
   scanner, calendar_feed             porównanie rynków, terminy publikacji z sieci
+  quality                            czy notowania z sesji są w komplecie
   registry, audit, performance       stan strategii, ocena, wyniki
   ai/                                role modelu, budżet, źródła
   api/                               serwer panelu
@@ -144,7 +148,7 @@ src/desk/
   doctor, tryout                     kontrola całości, zlecenie próbne
 dashboard/                           źródła panelu (React, TypeScript)
 deploy/windows/                      instalacja, aktualizacja, ustawienia Windows
-research/                            zasady badania i opublikowany wynik
+research/                            zasady badania, opublikowany wynik, stopy i spready dla `desk doctor`
 tests/                               testy
 ```
 

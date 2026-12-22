@@ -165,7 +165,7 @@ Wady, które znalazłem, i co z nimi zrobiłem:
 
 ## Czego to badanie nie mówi
 
-- Spread twojego brokera może być inny. U różnych dostawców różni się na złocie około 3,5 raza. Collector zapisuje go od pierwszego dnia, więc następne badanie można oprzeć na jego danych.
+- Spread twojego brokera może być inny. U różnych dostawców różni się na złocie około 3,5 raza. `desk doctor` porównuje go z badaniem przed startem, a panel potem na prawdziwych transakcjach. Collector zapisuje notowania brokera od pierwszego dnia, więc następne badanie będzie można oprzeć na nich. Dziś `desk lab` czyta tylko pliki HistData.
 - Ceny na indeksach i walutach są od jednego dostawcy.
 - Nie ma odrzuconych zleceń ani awarii brokera.
 - Gdy limit ryzyka odrzuci sygnał, program dostaje następny, a badanie już go nie liczy. Na 1000 USD zmienia to wynik miesiąca o mniej niż dolara.
@@ -190,3 +190,5 @@ desk lab holdout --reason "wybor na nowy kwartal"
 ```
 
 Pierwsze polecenie liczy lata badania, drugie otwiera dane odłożone. Program zapisuje każde otwarcie i pokazuje ich liczbę obok wyników. Do tej pory było jedno. Dopóki nie skończy się drugie, handlują strategie z poprzedniego badania. Dane odłożone sięgają do ostatniego dnia, który mają wszystkie rynki, więc po dograniu nowych notowań reguła wybiera strategie na następny kwartał.
+
+Drugie polecenie zapisuje też `research/stops.json`: jak daleko stały stopy tych strategii i jaki spread płaciły. Na tej podstawie `desk doctor` ocenia brokera. Samo `desk lab stops` liczy ten plik jeszcze raz z zapisanych transakcji. Niczego przy tym nie wybiera, więc nie liczy się jako otwarcie danych.

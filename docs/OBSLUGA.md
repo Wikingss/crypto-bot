@@ -35,7 +35,7 @@ Po wciśnięciu wyłącznika healthchecks.io też przyśle alarm. To normalne, b
 
 ### Wznowienie
 
-Najpierw ustal, co się stało (`desk status`, zakładka z alarmami w panelu). Potem:
+Najpierw ustal, co się stało (`desk status`, strona **Alerty** w panelu). Potem:
 
 ```powershell
 desk unkill --reason "co bylo przyczyna"
@@ -88,7 +88,8 @@ Alarmy mają tytuł `Trading desk: ALARM`, pozostałe wiadomości `Trading desk`
 | `zlecenie … bez odpowiedzi brokera od … s` albo `pozycja … zniknela, a broker nie pokazuje jej zamkniecia` | Broker długo nie odpowiada. Program pyta dalej i sam to wyjaśnia. | Jeśli wiadomość się powtarza, porównaj pozycje w telefonie z `desk status`. |
 | `nie ma u brokera czynnego instrumentu dla rynku …` | Strategie na tym rynku nie handlują. | Jeśli broker nazywa go inaczej, wpisz tę nazwę w `desk.toml`, część `[symbols]`. |
 | `broker zmienil warunki kontraktu` | Zmieniła się na przykład wielkość kontraktu albo najmniejsza pozycja. | Uruchom `desk doctor`. |
-| `poslizgi w … kosztuja srednio …` | Zlecenia tej strategii realizują się gorzej, niż zakładało badanie. | Zapisz to do oceny miesiąca. Prawdziwy wynik byłby gorszy od badania. |
+| `koszty sa … raza wieksze niz w badaniu …` | Ostatnie transakcje kosztowały o ponad połowę więcej, niż zakładało badanie. Z takimi kosztami strategie głównie tracą. Wiadomość przychodzi najwyżej raz w miesiącu. | Otwórz w panelu stronę Wyniki, część Koszty. Jeśli winny jest spread, poszukaj tańszego brokera. |
+| `nowe badanie potwierdzilo strategie: …` | Nowe wyniki badania dopuściły te strategie. Handlują na demo także przy wyłączonych eksperymentach. | Jeśli to nie Ty powtórzyłeś badanie ani nie zaktualizowałeś programu, naciśnij wyłącznik i sprawdź, kto ma dostęp do serwera. |
 | `W kalendarzu programu brakuje` albo `Rozne terminy` | Nie wiadomo, kiedy jest ważna publikacja. W tym czasie system nie otwiera pozycji. | Zaktualizuj program. Terminy sięgają listopada 2027. |
 | `dysk jest prawie pelny` | Zostało mniej niż 2 GB. | Usuń zbędne pliki z serwera. |
 | `trader zatrzymany przez blad …` albo `nadzorca, …` | Błąd w programie. Przy pierwszym pozycje zostały zamknięte, a handel startuje od nowa. | Prześlij treść razem z plikami z `C:\desk\var\logs` osobie, która poprawia program. |
@@ -108,10 +109,11 @@ Alarmy mają tytuł `Trading desk: ALARM`, pozostałe wiadomości `Trading desk`
 | `przerwa w handlu … wedlug AI, powod w panelu` (w podsumowaniu dnia) | Agent znalazł zapowiedź ważnego wydarzenia. Przez najwyżej 4 godziny nie będzie nowych pozycji, otwarte zostają. Godziny są w UTC: w Polsce zimą jest godzinę później, latem dwie. Powód i cytat są w panelu, na stronie AI. |
 | `researcher: …`, `auditor: …` albo `scientist: …` z końcówką `sprobuje ponownie o …` (w podsumowaniu dnia) | Agent AI nie dostał odpowiedzi i spróbuje jeszcze najwyżej trzy razy. Drugi wpis, już bez tej końcówki, znaczy, że tego przeglądu najpewniej nie będzie. Handel działa bez zmian. |
 
-Niektóre rzeczy są tylko w panelu, na stronie Alerty. Najważniejsze dwie:
+Niektóre ostrzeżenia nie przychodzą osobno na telefon. Są w panelu, na stronie Alerty, a część z nich w podsumowaniu dnia. Najważniejsze trzy:
 
 - `terminal nie odpowiada, zostanie uruchomiony od nowa`: gdy MetaTrader przez kilka minut nie wpuszcza programu, system sam go zamyka i otwiera. Jeśli chcesz dłużej pracować w terminalu, zatrzymaj najpierw system.
 - `w kalendarzu programu zabraknie …`: kończą się zapisane terminy publikacji. Zaktualizuj program.
+- `notowania z sesji … niepelne`: w zapisanych cenach z tego dnia brakuje około trzech godzin albo więcej. Przychodzi raz, 6–12 godzin po końcu sesji. W lokalne święto to normalne. W zwykły dzień sprawdź, czy serwer i terminal działały. Dopisek `podejrzane, skok ceny na jedna minute` znaczy, że cena na minutę uciekła daleko i wróciła. Porównaj ją z wykresem w terminalu.
 
 ## Blokady handlu
 
@@ -138,9 +140,9 @@ Po blokadzie za obsunięcie liczy się ono od tej chwili od nowa, od obecnego ka
 
 Wpłata na rachunek nie jest zyskiem: program zapisze w dzienniku `na rachunku przybylo …` i o tyle samo podniesie początek dnia i szczyt. Wypłata liczy się jak strata, więc może zatrzymać handel. Bonusu od brokera program nie liczy, dlatego panel pokazuje mniejszy kapitał niż terminal.
 
-Gdy w `desk.toml` jest `capital`, system gra tylko tą częścią rachunku. Zyski, straty, wpłaty i wypłaty idą na jej konto, a reszta jest nietykana i panel pokazuje ją osobno. Po zmianie `capital` limity liczą się od nowa, od nowej kwoty.
+Gdy w `desk.toml` jest `capital`, system gra tylko tą częścią rachunku. Zyski, straty, wpłaty i wypłaty idą na jej konto, a reszta jest nietykana i panel pokazuje ją osobno. Ile jest w tej części teraz, mówi linia `account` w `desk doctor`. Po zmianie `capital` limity liczą się od nowa, od nowej kwoty.
 
-Gdy broker ustawi demo od nowa z mniejszą kwotą, z części systemu może nic nie zostać. System stoi wtedy na blokadzie `obsuniecie …`, a `desk resume` odlicza tę część jeszcze raz, od kwoty `capital`.
+Gdy broker ustawi demo od nowa z mniejszą kwotą, z części systemu może nic nie zostać. System stoi wtedy na blokadzie `obsuniecie …`, a `desk doctor` pisze `dla systemu nic nie zostalo`. Polecenie `desk resume` odlicza tę część jeszcze raz, od kwoty `capital`.
 
 Symulacja ma tyle pieniędzy, ile demo miało pierwszego dnia, i żyje dalej własnym życiem. Późniejsza wpłata na demo albo większy `capital` jej nie zmienia.
 
@@ -151,7 +153,7 @@ Limitów nie da się podnieść powyżej granic zapisanych w kodzie. Możesz je 
 | Polecenie | Co robi |
 |---|---|
 | `desk status` | stan systemu na jednym ekranie |
-| `desk report` | podsumowanie ostatniej sesji, z `--day 2027-01-15` wybranego dnia |
+| `desk report` | podsumowanie ostatniej sesji, z `--day 2027-01-15` wybranego dnia; na końcu, czy notowania z tej sesji są w komplecie |
 | `desk doctor` | kontrola całości, do 2 minut |
 | `desk try-order` | kupuje i od razu zamyka najmniejszą pozycję na demo; potrzebne raz na każdym rachunku, przed włączeniem zleceń |
 | `desk kill`, `desk unkill --reason "…"` | wyłącznik awaryjny i jego zwolnienie |
@@ -163,7 +165,7 @@ Limitów nie da się podnieść powyżej granic zapisanych w kodzie. Możesz je 
 | `desk strategy resume NAZWA --reason "…"` | przywrócenie |
 | `desk proposals` | propozycje agenta AI do następnego badania; przyjęcie niczego nie uruchamia |
 | `desk backup`, `desk verify` | kopia bazy, kontrola bazy i dziennika |
-| `desk replay --start 2026-10-05 --days 2` | praca systemu na nagranych dniach, w osobnym katalogu |
+| `desk replay --start 2027-01-11 --days 5` | odtwarza zakończone dni na zapisanych notowaniach, w osobnym katalogu; na końcu mówi, czy sygnały były takie same jak naprawdę |
 
 ## Co tydzień, w sobotę
 
@@ -171,6 +173,14 @@ Limitów nie da się podnieść powyżej granic zapisanych w kodzie. Możesz je 
 2. Zdecyduj o pomysłach agenta AI. `desk proposals` pokazuje listę z numerami, potem `desk proposals accept 3` albo `desk proposals reject 3 --note "dlaczego"`. Przyjęcie niczego nie uruchamia. Gdy trzy pomysły czekają na decyzję, agent nie szuka następnych.
 3. Zainstaluj aktualizacje Windows i uruchom serwer ponownie. Same się nie instalują, wyłączył to `harden.ps1`.
 4. Po restarcie sprawdź `desk status`, a w poniedziałek rano `desk doctor`. Terminal mógł się w międzyczasie sam zaktualizować.
+
+Po pierwszym tygodniu symulacji zrób jeszcze jeden sprawdzian, z datą poniedziałku tego tygodnia:
+
+```powershell
+desk replay --start 2027-01-11 --days 5
+```
+
+System przeżywa wtedy te same dni jeszcze raz, na zapisanych cenach. Ostatni akapit powinien zaczynać się od `Sygnaly zgodne`. Gdy zaczyna się od `Sygnaly ROZNE`, prześlij go osobie, która poprawia program.
 
 Zdalny pulpit zamykaj krzyżykiem, nigdy przez „Wyloguj”.
 
@@ -260,7 +270,7 @@ Jeden miesiąc odpowiada na pytanie, czy system działa. Na pytanie, czy zarabia
 |---|---|---|
 | Czy działał bez przerwy? | alarmy, `desk report` | żadnego restartu, którego nie rozumiesz |
 | Czy trzymał zasady? | panel, ryzyko i transakcje | zero pozycji na noc, limity nieprzekroczone |
-| Czy koszty są takie jak w badaniu? | wiadomości `poslizgi w …`, panel, szczegóły transakcji | żadnej takiej wiadomości |
+| Czy koszty są takie jak w badaniu? | panel, strona Wyniki, część Koszty; wiersz `Koszty transakcji` w `desk report` | spread zbliżony do tego z badania; poślizgu demo zwykle nie ma, więc suma wychodzi mniejsza i niczego nie dowodzi |
 | Czy wynik pasuje do badania? | panel, strategie | żadna nie została wstrzymana za wynik |
 | Czy to się opłaca? | wynik minus serwer i API | patrz [liczby z badania](BADANIE.md) |
 

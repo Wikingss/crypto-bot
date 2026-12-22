@@ -156,6 +156,7 @@ Gdy warunki wspólne dla wszystkich sygnałów nie pozwalają niczego otworzyć 
 - Strategia to osobna klasa z numerem wersji i parametrami. Zmiana kodu unieważnia dopuszczenie do czasu nowego badania.
 - Badanie ma zasady spisane przed wynikami, rejestr wszystkich prób i dane odłożone, których otwarcie zapisuje program.
 - Stany: `APPROVED` (spełnia wszystkie warunki), `EXPERIMENT` (najlepsze z niesprawdzonych), `REJECTED`, `SUSPENDED`.
+- Program przyjmuje wyniki badania tylko wtedy, gdy ocena każdej strategii wynika z liczb zapisanych obok niej. Dopisanie `APPROVED` w pliku niczego nie dopuści: zostają poprzednie wyniki i ostrzeżenie w dzienniku. O nowo dopuszczonej strategii program pisze na telefon.
 - Co kwartał ta sama reguła wybiera najwyżej cztery próby z wyników badania.
 - Zawieszenie: po co najmniej 20 transakcjach, gdy suma wyników jest niższa od obietnicy badania o więcej niż 2,5 odchylenia. Wraca tylko ręcznie.
 - Słowa „potwierdzona” wolno użyć dopiero po co najmniej 120 dniach i 200 transakcjach na demo, ocenionych w terminie wyznaczonym z góry.
@@ -187,14 +188,14 @@ Zasady: [PREREJESTRACJA.md](../research/PREREJESTRACJA.md). Wyniki: [BADANIE.md]
 
 ## 12. Panel
 
-Pokazuje: stan procesów i terminala, saldo i kapitał, pozycje, transakcje, wynik dnia i miesiąca, obsunięcie, profit factor, skuteczność, średni wynik transakcji, strategie i wyniki badania, historię decyzji, koszty AI i 14 ostatnich raportów każdego agenta, alarmy, stan ryzyka i bramki.
+Pokazuje: stan procesów i terminala, saldo i kapitał, pozycje, transakcje, wynik dnia i miesiąca, obsunięcie, profit factor, skuteczność, średni wynik transakcji, strategie i wyniki badania, koszty transakcji obok kosztów z badania, historię decyzji, koszty AI i 14 ostatnich raportów każdego agenta, alarmy, stan ryzyka i bramki.
 
 - Przy każdej liczbie widać, skąd pochodzi: rachunek demo, papier albo odtworzone dane.
 - Stare dane są oznaczone jako stare.
 - Czego nie ma, to jest puste, a nie zerowe.
 - Jedyna rzecz, którą panel może zrobić, to wcisnąć wyłącznik awaryjny.
 - Panel słucha tylko na serwerze, a z zewnątrz działa przez prywatną sieć Tailscale. Nie ma własnego hasła.
-- Przyjmuje najwyżej 200 połączeń naraz. Zamyka takie, na którym zapytanie nie przyszło w całości w 10 sekund albo odpowiedzi nikt nie odbiera przez 75 sekund, więc setki otwartych połączeń nie wyłączą ani panelu, ani przycisku zatrzymania.
+- Przyjmuje najwyżej 200 połączeń naraz, a każde ponad to od razu zamyka. Zamyka też takie, na którym zapytanie nie przyszło w całości w 10 sekund albo odpowiedzi nikt nie odbiera przez 75 sekund. Setki milczących połączeń nie wyłączą więc panelu: strona już otwarta działa dalej, a nowa może poczekać około 10 sekund. `desk kill` i plik `KILL` w ogóle nie zależą od panelu.
 
 ## 13. Bezpieczeństwo
 
@@ -221,7 +222,7 @@ Pokazuje: stan procesów i terminala, saldo i kapitał, pozycje, transakcje, wyn
 | Instalacja | `desk doctor` bez błędów na serwerze z prawdziwym terminalem |
 | Tydzień `DRY_RUN` | żadnego nieplanowanego restartu, komplet notowań (żadnego ostrzeżenia `notowania z sesji … niepelne`), sygnały zgodne z odtworzeniem tych samych dni (ostatni akapit `desk replay`) |
 | Pierwszy tydzień `DEMO` | każde zlecenie ma stop, zero pozycji na noc, zero niewyjaśnionych zleceń |
-| Miesiąc `DEMO` | poślizg i spread zgodne z założeniami badania, limity nieprzekroczone |
+| Miesiąc `DEMO` | spread zgodny z badaniem (panel, strona Wyniki, część Koszty), limity nieprzekroczone |
 | Ocena wyniku | co najmniej 120 dni i 200 transakcji |
 
 Co z tego jest już zrobione, mówi [STAN.md](STAN.md).

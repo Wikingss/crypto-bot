@@ -50,7 +50,7 @@ Zdalny pulpit wystawiony do internetu to najczęstsza droga włamania. Tailscale
 
 ### Wybór brokera
 
-Przy 1000 USD i ryzyku 0,25% jedna transakcja może stracić 2,50 USD. Najmniejsza zwykła pozycja złota (0,01 lota, czyli 1 uncja) ryzykuje przy typowym stopie kilka razy więcej, więc system odrzuci większość sygnałów. Pomaga broker z mniejszym kontraktem:
+Przy 1000 USD i ryzyku 0,25% jedna transakcja może stracić 2,50 USD. Najmniejsza zwykła pozycja złota (0,01 lota, czyli 1 uncja) ryzykuje kilka razy więcej, więc system odrzuci wszystkie albo prawie wszystkie sygnały na złocie. Pomaga broker z mniejszym kontraktem:
 
 | Broker | Najmniejsza pozycja złota | Demo |
 |---|---|---|
@@ -68,6 +68,8 @@ Sprawdź też indeksy, bo z nich korzystają trzy z czterech strategii. Ile powi
 | Nasdaq 100 i DAX | 0,02 USD na punkt |
 
 Przy 0,10 USD na punkt mieści się połowa sygnałów na S&P 500, a na Nasdaq i DAX prawie żaden. W terminalu policzysz to tak: prawy przycisk na instrumencie, **Specification**, potem **Contract size** razy **Minimal volume**. Gdy wychodzi 1 USD na punkt, a złoto jest od 1 uncji, konto 1000 USD nie zawrze ani jednej transakcji.
+
+Liczy się też spread, czyli różnica między ceną kupna i sprzedaży. Badanie zakładało na złocie około 0,60 USD, na S&P 500 0,8 punktu, na Nasdaq 1,3, a na DAX 3 punkty (przy cenach z listopada 2026). Przy kosztach dwa razy wyższych na indeksach prawie nic nie zostaje: [tabela w wynikach badania](BADANIE.md#cztery-eksperymenty). Po zalogowaniu porówna to za Ciebie `desk doctor`.
 
 Otwórz rachunek **demo** z saldem 1000 USD, bez bonusu. Gdy broker pyta o rodzaj rachunku, wybierz **hedging**. Zapisz numer, hasło i dokładną nazwę serwera.
 
@@ -135,7 +137,7 @@ capital = 1000.0
 - Rachunek w złotych: przelicz 1000 USD po dzisiejszym kursie.
 - Rachunek centowy: wpisz centy, czyli `100000.0`.
 
-Reszty pieniędzy system nie rusza. Limity, wielkość pozycji i wyniki liczy tylko od swojej części, a panel pokazuje resztę osobno.
+Reszty pieniędzy system nie rusza. Limity, wielkość pozycji i wyniki liczy tylko od swojej części, a panel pokazuje resztę osobno. Późniejsze zyski, straty i wpłaty idą na konto tej części. Ile w niej teraz jest, mówi linia `account` w `desk doctor`.
 
 Otwórz w Notatniku plik `C:\desk\.env`:
 
@@ -165,17 +167,27 @@ Zrób ją, gdy złoto jest w obrocie: od poniedziałku 0:00 do piątku 23:00, po
 desk doctor
 ```
 
-Program sprawdza 21 rzeczy: rachunek, zegar serwera brokera, kwoty, historię, klucz API (bez kosztów), wyłączone serwery AI i całą resztę. Trwa to do 2 minut. Przy każdej pisze `ok` albo `BLAD` z podpowiedzią.
+Program sprawdza 22 rzeczy: rachunek, zegar serwera brokera, kwoty, spread, historię, klucz API (bez kosztów), wyłączone serwery AI i całą resztę. Trwa to do 2 minut. Przy każdej pisze `ok` albo `BLAD` z podpowiedzią.
 
-Przeczytaj też linie z `uwaga`. Najważniejsza jest `symbols`. Mówi, ile ryzykuje najmniejsza pozycja złota i pozostałych rynków, którymi handlują strategie:
+Przeczytaj też linie z `uwaga`. Najważniejsza jest `symbols`. Mówi, jaka część sygnałów z badania mieści się na Twoim koncie u tego brokera, osobno dla każdego rynku:
 
 | W linii `symbols` | Co znaczy |
 |---|---|
-| `mieszcza sie tez` | system może tym handlować |
-| `za duzo na limit` | sygnały na tym rynku będą odrzucane, bo najmniejsza pozycja ryzykuje za dużo |
-| `broker nie ma` | system nie znalazł tego rynku; jeśli broker nazywa go inaczej, wpisz tę nazwę w `desk.toml`, część `[symbols]` |
+| `zloto 50% sygnalow` | przy połowie sygnałów na złocie najmniejsza pozycja mieści się w limicie, resztę system odrzuci |
+| `razem okolo 14 transakcji miesiecznie` | mniej więcej tylu transakcji się spodziewaj, jeśli sygnałów będzie tyle co w latach 2024–2026 |
+| `wiec system nie zawrze zadnej transakcji` | najmniejsza pozycja jest wszędzie za duża |
+| `broker nie ma: …` | system nie znalazł tego rynku; jeśli broker nazywa go inaczej, wpisz tę nazwę w `desk.toml` |
+| `nie wiadomo: …` | broker nie podał warunków albo historii tego rynku, powód stoi w nawiasie; otwórz wykres M1 tego rynku, odczekaj kilka minut i powtórz `desk doctor` |
 
-Gdy złoto i wszystkie pozostałe rynki są za duże na limit, system nie zawrze żadnej transakcji. Zmień wtedy brokera albo typ konta teraz, nie po miesiącu.
+Program używa własnych nazw: `XAUUSD` to złoto, `SPXUSD` to S&P 500, `NSXUSD` to Nasdaq 100, a `GRXEUR` to DAX. Gdy system nie znalazł na przykład DAX-a, a Twój broker ma go pod nazwą DE30, dopisz na końcu pliku `desk.toml`, pod wierszem `[symbols]`:
+
+```toml
+GRXEUR = "DE30"
+```
+
+Gdy system nie zawrze żadnej transakcji albo na każdym rynku wychodzi po kilka procent, zmień brokera albo typ konta teraz, nie po miesiącu.
+
+Linia `spreads` porównuje zwykły spread tego brokera z ostatnich czterech tygodni z tym z badania, który stoi w nawiasie. Gdy pisze `ponad dwa razy wiekszy niz w badaniu`, koszty mogą zjeść cały wynik. Poszukaj wtedy tańszego brokera.
 
 Linia `try_order` ma na razie `uwaga`. To normalne, zlecenie próbne jest w punkcie 10.
 
