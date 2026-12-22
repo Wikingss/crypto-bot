@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import contextlib
-import gc
 import inspect
 import io
+import logging
 import signal
 import sqlite3
 import subprocess
@@ -20,6 +20,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import httpx
 import psutil
 import pytest
 
@@ -88,18 +89,11 @@ def db(home: Path) -> Iterator[Database]:
 
 
 @pytest.fixture
-def damaged(home: Path) -> Iterator[Path]:
+def damaged(home: Path) -> Path:
     """A state directory whose database is rubbish."""
     (home / "var").mkdir()
     (home / "var" / "desk.db").write_bytes(b"to nie jest baza danych" * 100)
-    yield home / "var"
-    gc.collect()
-
-
-#: `Database` leaves its connection to a rubbish file to the garbage collector, which complains about it.
-RUBBISH = pytest.mark.filterwarnings(
-    "ignore:Exception ignored in. <sqlite3:pytest.PytestUnraisableExceptionWarning"
-)
+    return home / "var"
 
 
 def module(monkeypatch: pytest.MonkeyPatch, name: str, **members: Any) -> None:
@@ -112,7 +106,7 @@ def module(monkeypatch: pytest.MonkeyPatch, name: str, **members: Any) -> None:
 # -- help and wrong usage --------------------------------------------------------------------------
 
 
-def test_help_needs_no_library_and_lists_every_command():
+def test_help_needs_no_library_and_no_settings_and_lists_every_command(tmp_path):
     heavy = ("polars", "numpy", "pydantic", "httpx", "psutil", "fastapi", "anthropic", "MetaTrader5")
     script = (
         "import sys\n"
@@ -121,7 +115,8 @@ def test_help_needs_no_library_and_lists_every_command():
         "except SystemExit as exc:\n    assert exc.code == 0\n"
         f"print('ZALADOWANE', [m for m in {heavy} if m in sys.modules])"
     )
-    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
+    command = [sys.executable, "-c", script]
+    done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert done.stderr == ""
     assert "ZALADOWANE []" in done.stdout
     for command in [*OWNER_COMMANDS, *PROCESSES]:
@@ -165,10 +160,15 @@ def test_every_command_explains_itself_in_polish(desk, words):
         (["resume"], "--reason"),
         (["proposals", "accept"], "NUMER"),
         (["proposals", "accept", "pierwsza"], "pierwsza"),
+        (["strategy"], "list|suspend|resume"),
         (["strategy", "suspend", "noise"], "--reason"),
         (["replay"], "--start"),
         (["replay", "--start", "2026-06-01", "--days", "0"], "'0'"),
         (["replay", "--start", "2026-06-01", "--speed", "-1"], "'-1'"),
+        (["serve", "--port", "80"], "'80'"),
+        (["serve", "--port", "65536"], "'65536'"),
+        (["kill", "--state", "inny"], "--state"),  # after the command it would stop the wrong desk
+        (["kill", "strata", "--config=inny.toml"], "--config"),
     ],
 )
 def test_wrong_usage_is_explained_in_polish_with_code_two(desk, home, words, said):
@@ -221,13 +221,32 @@ def test_secrets_saved_in_another_encoding_are_named_without_showing_them(desk, 
     assert ALERTS not in answer.text
 
 
-@RUBBISH
+def test_no_log_gets_the_addresses_that_are_called(desk, db, caplog):
+    caplog.set_level(logging.INFO)
+    desk("status")
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200))) as http:
+        http.post(ALERTS)
+    assert ALERTS not in caplog.text
+
+
 def test_a_file_that_is_no_database_is_named_and_the_copies_are_shown(desk, damaged):
     answer = desk("status")
     assert answer.code == 1
     assert "Traceback" not in answer.err
     assert "baza danych" in answer.err
     assert str(damaged / "backup") in answer.err
+
+
+def test_a_database_that_is_only_busy_is_not_called_broken(desk, monkeypatch):
+    def locked(*_: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(Database, "__init__", locked)
+    answer = desk("status")
+    assert answer.code == 1
+    assert "database is locked" in answer.err
+    assert "sprobuj" in answer.err
+    assert "kopi" not in answer.err  # nobody shall replace a healthy database with an old copy
 
 
 def test_a_database_that_fails_later_is_named_too(desk, monkeypatch):
@@ -250,6 +269,8 @@ def test_a_database_that_fails_later_is_named_too(desk, monkeypatch):
         (["--reason", "dziwne zlecenia"], "dziwne zlecenia"),
         (["--reason", "dziwne", "zlecenia"], "dziwne zlecenia"),  # quotes forgotten
         (["dziwne", "zlecenia"], "dziwne zlecenia"),
+        (["strata", "-5%", "dzisiaj"], "strata -5% dzisiaj"),  # which looks like an option
+        (["--reason", "strata", "-5%"], "strata -5%"),
         ([], ""),  # nobody has to think of a reason first
     ],
 )
@@ -257,13 +278,13 @@ def test_kill_stops_the_desk_however_it_is_typed(desk, home, db, words, reason):
     answer = desk("kill", *words)
     assert answer.code == 0
     assert "wcisniety" in answer.out
+    assert "sprawdz to: desk status" in answer.out  # what becomes of the open positions
     assert reason in switches.killed(db, home / "var")
     assert (home / "var" / "KILL").read_text(encoding="utf-8") == reason
     (entry,) = db.events(kind="control", ref="kill")
     assert (entry.actor, entry.payload["value"], entry.payload["reason"]) == ("cli", "on", reason)
 
 
-@RUBBISH
 def test_kill_works_with_a_damaged_database(desk, damaged):
     answer = desk("kill", "--reason", "awaria")
     assert answer.code == 0
@@ -285,6 +306,18 @@ def test_kill_does_not_wait_for_a_locked_database(desk, home, db, monkeypatch):
     assert seen == [True]
 
 
+def test_kill_counts_as_pressed_when_only_the_reason_did_not_fit(desk, home, damaged, monkeypatch):
+    def full(self: Path, *_: object, **__: object) -> None:
+        self.touch()  # the name still finds a place on a full disk
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", full)
+    answer = desk("kill", "awaria")
+    assert (damaged / "KILL").exists()
+    assert answer.code == 0
+    assert "jest wcisniety" in answer.out
+
+
 def test_kill_works_when_its_file_cannot_be_written(desk, home, db):
     (home / "var" / "KILL").mkdir()
     answer = desk("kill", "--reason", "awaria")
@@ -292,7 +325,6 @@ def test_kill_works_when_its_file_cannot_be_written(desk, home, db):
     assert "awaria" in switches.killed(db, home / "var")
 
 
-@RUBBISH
 def test_when_nothing_takes_the_kill_the_owner_learns_how_to_stop_by_hand(desk, damaged):
     (damaged / "KILL").mkdir()
     answer = desk("kill")
@@ -343,11 +375,15 @@ def test_kill_needs_no_library(home):
 
 def test_unkill_releases_with_a_reason_and_names_what_still_blocks(desk, home, db):
     desk("kill")
-    assert desk("unkill", "--reason", " ").code == 1
+    answer = desk("unkill", "--reason", " ")
+    assert answer.code == 1
+    assert "podaj powod" in answer.err
+    assert "Traceback" not in answer.err
     assert switches.killed(db, home / "var")
     halt(db)
     answer = desk("unkill", "--reason", "sprawdzone")
     assert answer.code == 0
+    assert "Wylacznik awaryjny zwolniony" in answer.out
     assert switches.killed(db, home / "var") == ""
     assert "obsuniecie 5%" in answer.out
     entry = db.events(kind="control", ref="kill")[0]
@@ -376,8 +412,12 @@ def halts(db: Database) -> dict[str, str]:
 def test_resume_lifts_the_halt_of_the_present_mode_only(desk, db):
     halt(db)
     halt(db, Mode.DEMO)
-    assert desk("resume", "--reason", "").code == 1
-    assert desk("resume", "--reason", "zmniejszone", "ryzyko").code == 0
+    refused = desk("resume", "--reason", "")
+    assert refused.code == 1
+    assert "Traceback" not in refused.err
+    answer = desk("resume", "--reason", "zmniejszone", "ryzyko")
+    assert answer.code == 0
+    assert "Blokada ryzyka zdjeta" in answer.out
     assert halts(db) == {"DRY_RUN": "", "DEMO": "obsuniecie 5%"}
     (entry,) = db.events(kind="risk")
     assert (entry.actor, entry.payload["reason"]) == ("cli", "zmniejszone ryzyko")
@@ -436,11 +476,24 @@ def test_the_demo_mode_is_switched_on_after_all_checks_and_the_typed_number(desk
         assert check.name in answer.out
         assert check.detail in answer.out
     assert LOGIN not in answer.text
-    assert "***67" in answer.out
-    assert "ponownym uruchomieniu" in answer.out  # a trader that already runs has read older settings
+    question, result = answer.out.split("Przepisz")
+    assert "zlecenia na rachunku demo ***67" in question
+    assert "Tryb: RACHUNEK DEMO (DEMO)" in result
+    assert "zatrzymany" not in result
+    assert "ponownym uruchomieniu" in result  # a trader that already runs has read older settings
     (entry,) = db.events(kind="control", ref="mode")
     assert (entry.actor, entry.payload["value"]) == ("cli", "DEMO")
     assert LOGIN not in entry.payload["reason"]
+
+
+def test_the_demo_mode_does_not_release_the_kill_switch(desk, home, db, monkeypatch):
+    desk("kill", "przerwa")
+    Examination(monkeypatch, *GOOD)
+    types(monkeypatch, LOGIN)
+    answer = desk("mode", "demo")
+    assert answer.code == 0
+    assert "handel jest nadal zatrzymany" in answer.out
+    assert "przerwa" in switches.killed(db, home / "var")
 
 
 @pytest.mark.parametrize("typed", ["51234568\n", "\n", "", "tak\n", "***67\n"])
@@ -452,6 +505,16 @@ def test_without_the_right_number_the_mode_stays(desk, db, monkeypatch, typed):
     assert "bez zmian" in answer.err
     assert switches.mode(db) is Mode.DRY_RUN
     assert db.events() == []
+
+
+def test_without_an_input_the_mode_stays_and_nothing_crashes(desk, db, monkeypatch):
+    Examination(monkeypatch, *GOOD)
+    monkeypatch.setattr(sys, "stdin", None)  # what Python makes of a closed input
+    answer = desk("mode", "demo")
+    assert answer.code == 1
+    assert "bez zmian" in answer.err
+    assert "Traceback" not in answer.err
+    assert switches.mode(db) is Mode.DRY_RUN
 
 
 @pytest.mark.parametrize("checks", [[*GOOD, BAD], [BAD, *GOOD], []])
@@ -488,12 +551,13 @@ def test_the_examination_ends_even_when_it_is_interrupted(desk, db, monkeypatch)
 
 def test_the_simulation_needs_no_check_and_mentions_what_is_still_open(desk, db):
     switches.set_mode(db, Mode.DEMO, actor="test", now=NOW, reason="")
-    intent(db, mode="DEMO")
+    intent(db, mode="DEMO", opened=NOW + timedelta(hours=1))  # before the clock was set back
     intent(db, mode="DEMO", state="UNKNOWN")
     intent(db, mode="DEMO", closed=NOW)
     intent(db, mode="DRY_RUN")
     answer = desk("mode", "dry")
     assert answer.code == 0
+    assert "Tryb: SYMULACJA (DRY_RUN)" in answer.out
     assert switches.mode(db) is Mode.DRY_RUN
     assert "rachunku demo: 2" in answer.out
     assert "Otwarte pozycje zamyka proces handlu" in answer.out
@@ -541,19 +605,43 @@ def test_the_status_is_printed(desk):
     assert "handel" in answer.out
 
 
+@pytest.mark.parametrize("letters", ["cp852", "cp1250"])  # a Polish console, and a Polish file
+def test_a_letter_that_the_window_does_not_have_stops_no_command(desk, db, monkeypatch, letters):
+    window = io.TextIOWrapper(io.BytesIO(), encoding=letters)
+    monkeypatch.setattr(sys, "stdout", window)
+    assert desk("kill", "zażółć", "\N{OCTAGONAL SIGN}").code == 0
+    assert desk("status").code == 0
+    window.seek(0)
+    assert "zażółć \\U0001f6d1" in window.read()
+
+
 def test_the_report_is_about_the_last_finished_session_or_a_chosen_day(desk):
     assert "poniedzialek 04.01.2027" in desk("report").out
     assert "sroda 16.12.2026" in desk("report", "--day", "2026-12-16").out
 
 
+def test_a_day_that_is_not_over_is_not_reported_as_a_result(desk, db):
+    equity(db, NOW, 1000)
+    assert "jeszcze trwa" not in desk("report", "--day", "2027-01-04").out
+    assert "jeszcze trwa" in desk("report", "--day", "2027-01-05").out
+    answer = desk("report", "--day", "2027-01-06")
+    assert answer.code == 1
+    assert "Wynik" not in answer.text
+
+
 # -- experiments, strategies, proposals ------------------------------------------------------------
 
 
-def test_experiments_are_switched_on_and_off(desk, db):
-    assert desk("experiments", "on").code == 0
-    assert switches.experiments(db)
-    assert desk("experiments", "off").code == 0
-    assert not switches.experiments(db)
+@pytest.mark.parametrize(
+    ("word", "allowed", "said"),
+    [("on", True, "takze strategie bez dowodu"), ("off", False, "tylko strategie dopuszczone")],
+)
+def test_experiments_are_switched_on_and_off(desk, db, word, allowed, said):
+    switches.set_experiments(db, not allowed, actor="test", now=NOW)
+    answer = desk("experiments", word)
+    assert answer.code == 0
+    assert said in answer.out
+    assert switches.experiments(db) is allowed
 
 
 def strategy(db: Database) -> str:
@@ -572,11 +660,13 @@ def test_a_strategy_is_listed_suspended_and_brought_back(desk, db):
     assert "dopuszczona" in listed
     assert "przeszla badania" in listed
     assert "kod zmienil sie od badan" in listed
-    assert desk("strategy", "suspend", name, "--reason", "slabe", "wyniki").code == 0
+    answer = desk("strategy", "suspend", name, "--reason", "slabe", "wyniki")
+    assert (answer.code, answer.out) == (0, f"{name}: wstrzymana\n")
     assert "wstrzymana" in desk("strategy", "list").out
     assert db.events(kind="strategy")[0].payload["reason"] == "slabe wyniki"
     assert db.events(kind="strategy")[0].actor == "cli"
-    assert desk("strategy", "resume", name, "--reason", "poprawione").code == 0
+    answer = desk("strategy", "resume", name, "--reason", "poprawione")
+    assert (answer.code, answer.out) == (0, f"{name}: znowu moze handlowac\n")
     assert "wstrzymana" not in desk("strategy", "list").out
 
 
@@ -612,11 +702,14 @@ def test_proposals_are_listed_without_tricks_of_the_text(desk, db):
     assert "\u202e" not in answer.out
 
 
-@pytest.mark.parametrize(("word", "status"), [("accept", "ACCEPTED"), ("reject", "REJECTED")])
-def test_a_proposal_is_decided_once(desk, db, word, status):
+@pytest.mark.parametrize(
+    ("word", "status", "said"), [("accept", "ACCEPTED", "przyjeta"), ("reject", "REJECTED", "odrzucona")]
+)
+def test_a_proposal_is_decided_once(desk, db, word, status, said):
     number = proposal(db)
     answer = desk("proposals", word, number, "--note", "dobry", "pomysl")
     assert answer.code == 0
+    assert f"Propozycja {number}: {said}" in answer.out
     row = db.query("SELECT * FROM proposals")[0]
     assert (row["status"], row["decided_by"], row["note"]) == (status, "cli", "dobry pomysl")
     assert row["decided_at"] == iso(NOW)
@@ -634,7 +727,10 @@ def test_accepting_says_that_nothing_starts_by_itself(desk, db):
 
 
 def test_a_proposal_that_does_not_exist_is_refused(desk):
-    assert desk("proposals", "accept", "7").code == 1
+    answer = desk("proposals", "accept", "7")
+    assert answer.code == 1
+    assert "nie ma propozycji 7" in answer.err
+    assert "Traceback" not in answer.err
 
 
 # -- the database ----------------------------------------------------------------------------------
@@ -753,6 +849,7 @@ def test_an_interrupted_replay_shows_what_has_been_played(desk, replayed):
     answer = desk("replay", "--start", "2026-06-01", "--days", "1")
     assert answer.code == 0
     assert "Wynik dnia: +2.50" in answer.out
+    assert replayed[0][-1] == 0.0  # without waiting, unless somebody asks for a speed
 
 
 def test_a_replay_with_broken_settings_is_refused(desk, home, replayed):
@@ -830,9 +927,9 @@ def test_a_second_panel_can_have_another_port(desk, monkeypatch):
     ports: list[int] = []
     module(monkeypatch, "desk.api.app", run=lambda ctx: ports.append(ctx.settings.api.port))
     assert desk("serve").code == 0
-    assert desk("serve", "--port", "8001").code == 0
-    assert ports == [8000, 8001]
-    assert desk("serve", "--port", "80").code == 2
+    for port in ("8001", "1024", "65535"):
+        assert desk("serve", "--port", port).code == 0
+    assert ports == [8000, 8001, 1024, 65535]
 
 
 def test_a_crash_leaves_a_traceback_without_secrets_and_ends_with_its_cause(desk, monkeypatch):
@@ -993,7 +1090,6 @@ def test_a_new_supervisor_replaces_the_trader_of_one_that_was_killed(home, up):
     assert psutil.pid_exists(survivor)
     up()
     until(lambda: trader(home) not in (0, survivor), 40)
-    assert (
-        len({p.pid for p in of_this_desk(home) if p.info["cmdline"][-1] == "run"}) <= 2
-    )  # launcher + python
+    traders = {p.pid for p in of_this_desk(home) if p.info["cmdline"][-1] == "run"}
+    assert len(traders) <= 2  # on Windows also the launcher of Python
     assert survivor not in {p.pid for p in of_this_desk(home)}

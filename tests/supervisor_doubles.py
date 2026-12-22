@@ -18,6 +18,7 @@ from desk.supervisor import Supervisor
 
 ALERTS = "https://ntfy.example/bardzo-tajny-kanal"
 PINGS = "https://ping.example/tajny-identyfikator"
+REACHABLE = Secrets(alert_url=ALERTS, ping_url=PINGS)
 
 
 def until(condition: Callable[[], object], seconds: float = 20) -> None:
@@ -115,11 +116,13 @@ class FakeChild:
 class Desk:
     """A supervisor with four processes that work as long as the test does not say otherwise."""
 
-    def __init__(self, db: Database, folder: Path, now: datetime, **settings: object) -> None:
+    def __init__(
+        self, db: Database, folder: Path, now: datetime, secrets: Secrets = REACHABLE, **settings: object
+    ) -> None:
         self.db, self.clock, self.internet = db, FakeClock(now), Internet()
         self.ctx = Context(
             settings=Settings.model_validate({**settings, "home": folder}),
-            secrets=Secrets(alert_url=ALERTS, ping_url=PINGS),
+            secrets=secrets,
             db=db,
             store=BarStore(folder / "bars"),
             clock=self.clock,
@@ -134,7 +137,7 @@ class Desk:
             for name in ("trader", "collector", "agents", "api")
         }
         self.http = self.internet.client()
-        self.supervisor = Supervisor(self.ctx, self.commands, spawn=self.spawn, http=self.http)
+        self.supervisor = Supervisor(self.ctx, self.commands, self.http, spawn=self.spawn)
 
     def spawn(self, command: Sequence[str], log: Path, cwd: Path) -> FakeChild:
         name = command[-1]

@@ -43,9 +43,7 @@ def test_a_critical_event_reaches_the_phone_once(db, internet, alerts):
     db.log("trader", "gate", {"message": "zwykle ostrzezenie"}, now=NOW, severity="warning")
     alerts.flush(NOW)
     alerts.flush(NOW + timedelta(seconds=5))
-    assert len(internet.messages) == 1
-    assert "zlecenie bez odpowiedzi" in internet.messages[0]
-    assert "16:00" in internet.messages[0]  # the owner's time, not UTC
+    assert internet.messages == ["16:00 zlecenie bez odpowiedzi"]  # the owner's time, not UTC
 
 
 def test_events_arrive_in_the_order_in_which_they_happened(db, internet, alerts):
@@ -53,6 +51,20 @@ def test_events_arrive_in_the_order_in_which_they_happened(db, internet, alerts)
         critical(db, text)
     alerts.flush(NOW)
     assert [m.rsplit(" ", 1)[-1] for m in internet.messages] == ["pierwsze", "drugie", "trzecie"]
+
+
+def test_an_alarm_that_comes_while_another_is_being_sent_is_not_lost(db, internet):
+    def slow(request: httpx.Request) -> httpx.Response:
+        if not internet.requests:
+            critical(db, "drugi")
+        return internet(request)
+
+    critical(db, "pierwszy")
+    with httpx.Client(transport=httpx.MockTransport(slow)) as http:
+        alerts = Alerts(db, http, ALERTS)
+        for second in (0, 5, 10):
+            alerts.flush(NOW + timedelta(seconds=second))
+    assert [m.rsplit(" ", 1)[-1] for m in internet.messages] == ["pierwszy", "drugi"]
 
 
 def test_a_restart_repeats_nothing_and_loses_nothing(db, internet, alerts):
@@ -86,6 +98,11 @@ def test_a_failed_message_is_kept_and_tried_again_after_a_pause(db, internet, al
     alerts.flush(NOW + timedelta(seconds=30))
     assert len(internet.messages) == 1
     assert "wazne" in internet.messages[0]
+    critical(db, "nastepne")
+    internet.answer = answer
+    alerts.flush(NOW + timedelta(seconds=60))
+    alerts.flush(NOW + timedelta(seconds=66))
+    assert len(internet.requests) == 4  # another outage begins with a short pause again
 
 
 def test_a_long_outage_is_followed_by_a_try_at_least_every_five_minutes(db, internet, alerts):
@@ -125,6 +142,13 @@ def test_a_flood_is_cut_to_ten_messages_with_one_that_counts_the_rest(db, intern
     assert "awaria numer 37" in internet.messages[9]  # the latest state is the most useful one
     alerts.flush(NOW + timedelta(seconds=5))
     assert len(internet.messages) == 10
+
+
+def test_the_last_message_counts_even_two_events(db, internet, alerts):
+    for number in range(LIMIT + 1):
+        critical(db, f"awaria numer {number}")
+    alerts.flush(NOW)
+    assert internet.messages[-1] == "i 2 kolejnych, ostatni: 16:00 awaria numer 10"
 
 
 def test_an_alarm_among_the_counted_ones_still_rings_loudly(db, internet, alerts):
@@ -188,6 +212,10 @@ def test_the_position_is_no_event_of_its_own(db, internet, alerts):
     alerts.flush(NOW)
     assert len(db.events()) == before  # otherwise every message would add a warning to the panel
     assert db.verify_journal() == before
+    noted = db.query("SELECT ts FROM controls WHERE key = 'alerts'")[0]["ts"]
+    alerts.flush(NOW + timedelta(seconds=5))
+    (again,) = db.query("SELECT ts FROM controls WHERE key = 'alerts'")
+    assert again["ts"] == noted  # no writing every few seconds when nothing has happened
 
 
 def test_a_damaged_position_means_send_again_rather_than_stay_silent(db, internet, alerts):
@@ -198,8 +226,15 @@ def test_a_damaged_position_means_send_again_rather_than_stay_silent(db, interne
     assert len(internet.messages) == 1
 
 
-def test_a_database_that_refuses_writing_does_not_repeat_messages(db, internet, alerts, tmp_path):
+@pytest.mark.parametrize("outage_before", [False, True])
+def test_a_database_that_refuses_writing_does_not_repeat_messages(
+    db, internet, alerts, tmp_path, outage_before
+):
     critical(db, "awaria")
+    if outage_before:
+        internet.answer = 500
+        alerts.flush(NOW - timedelta(minutes=1))
+        internet.answer = 200
     db.query("PRAGMA busy_timeout = 10")
     other = sqlite3.connect(tmp_path / "desk.db", isolation_level=None)
     other.execute("BEGIN IMMEDIATE")
@@ -215,6 +250,10 @@ def test_a_database_that_refuses_writing_does_not_repeat_messages(db, internet, 
     with internet.client() as http:
         Alerts(db, http, ALERTS).flush(NOW + timedelta(seconds=5))
     assert len(internet.messages) == 1
+    critical(db, "nastepna")
+    alerts.flush(NOW + timedelta(seconds=6))
+    notes = [e.payload["message"] for e in db.events() if e.actor == "supervisor"]
+    assert sum("znowu dochodzi" in n for n in notes) == outage_before  # late, but noted
 
 
 def test_secrets_and_account_numbers_never_leave(db, internet):

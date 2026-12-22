@@ -10,6 +10,7 @@ import argparse
 import io
 import json
 import logging
+import math
 import re
 import signal
 import sqlite3
@@ -62,6 +63,8 @@ def main(argv: Sequence[str] | None = None, clock: Clock | None = None) -> int:
     logging.getLogger("httpx").setLevel(logging.WARNING)  # it logs addresses, and ours are secrets
     parser = _parser()
     args, rest = parser.parse_known_args(argv)
+    if args.run is _kill and not any(word.startswith("--") for word in rest):
+        args.reason, rest = [*args.reason, *rest], []  # a loss of "-5%" is no option
     if rest and args.run is not _lab:
         parser.error(f"nie rozumiem: {' '.join(rest)}")
     if args.run is None:
@@ -139,8 +142,11 @@ def _desk(args: argparse.Namespace) -> Iterator[Context]:
 
 
 def _no_database(state: Path, problem: sqlite3.Error) -> str:
-    copies = state / "backup"
-    return f"baza danych w katalogu {state} nie dziala ({problem}); kopie z ostatnich sesji: {copies}"
+    text = f"baza danych w katalogu {state} nie dziala ({problem})"
+    if isinstance(problem, sqlite3.OperationalError):
+        # locked, full or out of reach: nobody shall replace healthy books with an old copy
+        return f"{text}; sprobuj jeszcze raz za minute"
+    return f"{text}; kopie z ostatnich sesji: {state / 'backup'}"
 
 
 def _say(ctx: Context, text: str) -> None:
@@ -177,7 +183,12 @@ def _kill(args: argparse.Namespace) -> None:
 
     def write_file() -> None:
         state.mkdir(parents=True, exist_ok=True)
-        (state / switches.KILL_FILE).write_text(reason, encoding="utf-8")
+        file = state / switches.KILL_FILE
+        try:
+            file.write_text(reason, encoding="utf-8")
+        except (OSError, ValueError):
+            if not file.is_file():  # an empty one stops the desk too: a full disk has no room for reasons
+                raise
 
     def write_entry() -> None:
         with Database(state / "desk.db") as db:
@@ -279,7 +290,7 @@ def _mode(args: argparse.Namespace) -> None:
             return
         switches.set_mode(ctx.db, Mode.DRY_RUN, actor="cli", now=ctx.clock.now(), reason="desk mode dry")
         print("Tryb: SYMULACJA (DRY_RUN). Zlecenia nie trafiaja do brokera.")
-        if count := unsettled(ctx.db, Mode.DEMO, ctx.clock.now()):
+        if count := unsettled(ctx.db, Mode.DEMO):
             print(f"Uwaga: niezamkniete transakcje na rachunku demo: {count}. {_CLOSING}")
 
 
@@ -294,7 +305,7 @@ def _allow_demo(ctx: Context) -> None:
     print(f"\nSystem bedzie sam skladal zlecenia na rachunku demo {account}.")
     try:
         typed = input("Przepisz caly numer tego rachunku, zeby potwierdzic: ").strip()
-    except EOFError:
+    except (EOFError, RuntimeError):  # nobody is there to type: the input has ended or never was
         typed = ""
     if not broker.login or typed != str(broker.login):
         raise _Refused("to nie jest numer tego rachunku; tryb bez zmian")
@@ -324,12 +335,18 @@ def _status(args: argparse.Namespace) -> None:
 
 
 def _report(args: argparse.Namespace) -> None:
+    from desk.clock import is_session, trading_day
     from desk.reports import daily
     from desk.supervisor import last_session
 
     with _desk(args) as ctx:
-        day = args.day or last_session(ctx.clock.now())
+        now = ctx.clock.now()
+        day, today = args.day or last_session(now), trading_day(now)
+        if day > today:
+            raise _Refused(f"dzien {day:%d.%m.%Y} jeszcze sie nie zaczal")
         _say(ctx, daily(ctx.db, switches.mode(ctx.db), day))
+        if day == today and is_session(day):
+            print("Ten dzien jeszcze trwa, wynik moze sie zmienic.")
 
 
 # -- strategies and proposals ----------------------------------------------------------------------
@@ -576,7 +593,7 @@ def _parser() -> _Parser:
     kill.add_argument("words", nargs="*", metavar="POWOD", help="to samo co --reason")
     kill.add_argument("--reason", nargs="*", default=[], metavar="POWOD", help="mozna go pominac")
     _with_reason(add("unkill", _unkill, "zwolnij wylacznik awaryjny"))
-    _with_reason(add("resume", _resume, "zdejmij blokade po przekroczeniu limitu obsuniecia"))
+    _with_reason(add("resume", _resume, "zdejmij blokade handlu, ktora sama nie mija"))
     mode = add("mode", _mode, "tryb: dry to symulacja, demo to zlecenia na rachunku demo (po kontroli)")
     mode.add_argument("value", choices=("dry", "demo"), metavar="dry|demo")
     experiments = add("experiments", _experiments, "czy strategie bez dowodu moga handlowac na rachunku demo")
@@ -608,7 +625,7 @@ def _parser() -> _Parser:
         for name, text in texts.items()
     }
     port = "inny niz w ustawieniach, dla drugiego panelu"
-    processes["serve"].add_argument("--port", type=_number(int, 1024), metavar="N", help=port)
+    processes["serve"].add_argument("--port", type=_number(int, 1024, 65535), metavar="N", help=port)
 
     for name, first, text in (
         ("lab", [], "laboratorium strategii: import, research, holdout"),
@@ -630,9 +647,9 @@ def _with_reason(command: argparse.ArgumentParser) -> None:
     command.add_argument("--reason", nargs="+", required=True, metavar="POWOD", help=text)
 
 
-def _number(kind: Callable[[str], float], least: float) -> Callable[[str], float]:
+def _number(kind: Callable[[str], float], least: float, most: float = math.inf) -> Callable[[str], float]:
     def read(text: str) -> float:
-        if not (number := kind(text)) >= least:
+        if not least <= (number := kind(text)) <= most:
             raise ValueError(text)
         return number
 

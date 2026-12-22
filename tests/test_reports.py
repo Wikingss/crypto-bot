@@ -15,7 +15,7 @@ from desk.data.barstore import BarStore
 from desk.domain import Mode
 from desk.store.db import Database, Event, insert, iso
 from tests.factories import equity, intent
-from tests.supervisor_doubles import ALERTS, FakeClock
+from tests.supervisor_doubles import ALERTS, PINGS, FakeClock
 
 NOW = datetime(2027, 1, 5, 15, 0, tzinfo=UTC)  # Tuesday, 16:00 in Poland, 10:00 in New York
 TUESDAY = date(2027, 1, 5)
@@ -74,11 +74,12 @@ def test_a_day_is_summed_up_in_four_short_lines(db):
     equity(db, NOW, 1000)
     intent(db, NOW - timedelta(days=1), net=-1.2)
     intent(db, NOW, net=5.0)
-    intent(db, NOW, net=-1.8)
+    intent(db, NOW, net=-0.8)
+    intent(db, NOW, net=-1.0)
     board.post(db, account(), NOW)
     assert reports.daily(db, Mode.DRY_RUN, TUESDAY).splitlines() == [
         "SYMULACJA, wtorek 05.01.2027",
-        "Wynik dnia: +3.20 USD, transakcje: 2, w tym na plus: 1",
+        "Wynik dnia: +3.20 USD, transakcje: 3, w tym na plus: 1",
         "Srednio na sesje: +1.00 USD (dopiero 2 sesje)",
         "Problemy: brak",
     ]
@@ -146,6 +147,7 @@ def test_an_unsettled_trade_makes_the_result_provisional(db):
     intent(db, NOW, net=5.0)
     intent(db, state="UNKNOWN", opened=NOW)
     intent(db, state="REJECTED", opened=NOW)
+    intent(db, state="OPEN", opened=NOW + timedelta(days=1))  # it belongs to the next day
     assert "nierozliczone: 1" in reports.daily(db, Mode.DRY_RUN, TUESDAY)
 
 
@@ -202,7 +204,31 @@ def test_a_working_desk_says_so_in_the_first_lines(db, ctx):
     assert "Nowe pozycje: dozwolone" in text
     assert "handel: pracuje, znak zycia sprzed 3 s" in text
     assert "1004.40 USD" in text
+    assert "Alarmy i ostrzezenia z ostatniej doby: brak" in text
     assert "STARE" not in text
+    assert marked(text) == []
+
+
+def test_the_troubles_of_the_last_day_are_counted_and_the_latest_ones_shown(db, ctx):
+    working(db)
+    problem(db, "przedwczorajszy", NOW - timedelta(days=1, minutes=1))
+    for number in range(7):
+        problem(db, f"ostrzezenie {number}", NOW - timedelta(minutes=10 - number))
+    text = reports.status(ctx, NOW)
+    assert "Alarmy i ostrzezenia z ostatniej doby: 7" in text
+    assert [n for n in range(7) if f"ostrzezenie {n}" in text] == [2, 3, 4, 5, 6]
+    assert "przedwczorajszy" not in text
+
+
+@pytest.mark.parametrize(("allowed", "word"), [(True, "dozwolone"), (False, "wylaczone")])
+def test_a_working_desk_on_the_demo_account_says_what_may_trade_there(db, ctx, allowed, word):
+    working(db)
+    board.post(db, account(source="mt5"), NOW)
+    switches.set_mode(db, Mode.DEMO, actor="cli", now=NOW, reason="proba")
+    switches.set_experiments(db, allowed, actor="cli", now=NOW)
+    text = reports.status(ctx, NOW)
+    assert "Rachunek: RACHUNEK DEMO, kapital 1004.40 USD" in text
+    assert f"Strategie bez dowodu skutecznosci: {word}" in text
     assert marked(text) == []
 
 
@@ -309,10 +335,12 @@ def test_open_positions_are_listed_with_their_stop(db, ctx):
         opened=NOW,
         hold_until=NOW,
     )
-    board.post(db, board.PositionsView(rows=[row]), NOW)
+    other = row.model_copy(update={"side": 1, "sl": 3590.0, "profit": -1.1})
+    board.post(db, board.PositionsView(rows=[row, other]), NOW)
     text = reports.status(ctx, NOW)
-    assert "sprzedaz GOLD 0.01" in text
-    assert "3610.25" in text
+    assert "Otwarte pozycje: 2\n" in text
+    assert "sprzedaz GOLD 0.01 po 3600.1, stop loss 3610.25, wynik +1.10\n" in text
+    assert "kupno GOLD 0.01 po 3600.1, stop loss 3590, wynik -1.10\n" in text
     assert "+1.10" in text
 
 
@@ -346,6 +374,12 @@ def test_neither_secrets_nor_account_numbers_are_printed(db, ctx):
     working(db)
     problem(db, f"rachunek 54321 ani 51234567 pod {ALERTS} nie odpowiada")
     assert "rachunek ***21 ani ***67 pod *** nie odpowiada" in reports.status(ctx, NOW)
+
+
+def test_an_address_typed_with_spaces_is_hidden_as_well(db, ctx, tmp_path):
+    secrets = Secrets(alert_url=f" {ALERTS} ", ping_url=f"{PINGS}\t")
+    careless = Context(ctx.settings, secrets, db, ctx.store, ctx.clock, tmp_path)
+    assert reports.discreet(f"{ALERTS} i {PINGS}.", reports.private(careless)) == "*** i ***."
 
 
 def test_a_short_account_number_a_key_and_control_characters_are_kept_out():

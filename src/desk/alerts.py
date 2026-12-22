@@ -7,7 +7,9 @@ service and the note of it, the message comes twice.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -93,8 +95,10 @@ class Address:
                 else f"{self._name}: znowu dochodzi"
             )
             severity = "warning" if problem else "info"
-            self._db.log("supervisor", "system", {"message": text}, now=now, severity=severity)
-            self._down = bool(problem)
+            # a journal that is out of reach gets the note next time; what was delivered stays delivered
+            with contextlib.suppress(sqlite3.Error):
+                self._db.log("supervisor", "system", {"message": text}, now=now, severity=severity)
+                self._down = bool(problem)
         return not problem
 
 
@@ -125,10 +129,8 @@ class Alerts:
             self._moved(newest, now)
             return
         while waiting:
-            free = self._free(now)
-            if not free:
-                return
-            batch = waiting if free == 1 else waiting[:1]
+            # the last message that may leave speaks for all the others
+            batch = waiting if self._free(now) == 1 else waiting[:1]
             text, urgent = _wording(batch, now)
             if not self._phone.attempt(now, "POST", **self._message(text, urgent=urgent)):
                 return

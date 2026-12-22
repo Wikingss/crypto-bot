@@ -32,7 +32,7 @@ from desk.alerts import PHONE, Address, Alerts, Backoff, passed
 from desk.clock import Clock, is_session, trading_day
 from desk.context import DEFAULT_CONFIG, Context
 from desk.domain import Mode
-from desk.reports import LABELS, alive, daily, discreet, halted, private, unsettled
+from desk.reports import AHEAD, LABELS, alive, daily, discreet, halted, private, unsettled
 from desk.store.db import Database, JournalBroken, iso
 
 #: Every process of the desk and the command that runs it.
@@ -42,9 +42,9 @@ STEP = 5.0
 #: Seconds that a process gets to finish by itself. On Windows a sleeping Python learns of the request
 #: only when it wakes up, and the processes sleep for up to ten seconds.
 PATIENCE = 15.0
-#: Silence counts only if it lasts until a second look: after a sleep of the whole computer, or a
-#: correction of its clock, every sign of life is old.
-DOUBT = timedelta(seconds=15)
+#: Silence is added up from look to look, at most this much at a time. After a sleep of the computer or a
+#: correction of its clock every sign of life looks old, and nobody shall be stopped for that.
+GLANCE = timedelta(seconds=15)
 QUIET = timedelta(minutes=10)
 #: Deaths in a row, without quiet minutes in between, that wake the owner.
 ALARM = 3
@@ -54,6 +54,8 @@ OUTAGE = timedelta(seconds=30)
 #: The last trades of a day are settled within minutes after its end.
 SETTLED = timedelta(minutes=5)
 COPIES = 14
+#: Attempts at one daily copy. No more, because each one may fill the disk to the brim.
+TRIES = 3
 SPACE = 2 * 1024**3
 LOG_SIZE = 5_000_000
 
@@ -339,10 +341,12 @@ def checked_copy(db: Database, target: Path) -> int:
 
 def _prune(folder: Path) -> None:
     """Keep the youngest daily copies. Damaged ones are counted apart: they must not push out a good one."""
+    rubbish = list(folder.glob("desk-????-??-??.part*"))  # a copy that a power cut has interrupted
     for pattern in ("desk-????-??-??.db", "desk-????-??-??-uszkodzona.db"):
-        for old in sorted(folder.glob(pattern))[:-COPIES]:
-            with contextlib.suppress(OSError):
-                old.unlink()
+        rubbish += sorted(folder.glob(pattern))[:-COPIES]
+    for old in rubbish:
+        with contextlib.suppress(OSError):
+            old.unlink()
 
 
 def last_session(now: datetime) -> date:
@@ -362,8 +366,25 @@ class _Life:
 
     child: Child
     started: datetime
-    doubt: datetime | None = None
-    """Since when it has looked silent."""
+    beat: board.Beat | None = None
+    """Its latest sign of life."""
+    silence: timedelta = timedelta()
+    """Time since then, or since the start, as the supervisor itself has counted it."""
+
+    def listen(self, beat: board.Beat | None, now: datetime, elapsed: timedelta) -> None:
+        # until it speaks for the first time, the words of its predecessor are still there
+        new = beat is not None and (self.beat is not None or self.started <= beat.time <= now + AHEAD)
+        if new and beat != self.beat:
+            self.beat, self.silence = beat, timedelta()
+        else:
+            self.silence += elapsed
+
+    @property
+    def silent(self) -> bool:
+        """Longer than it may be? Starting takes a while, so the first sign of life has more time."""
+        if self.beat is None:
+            return self.silence > board.BUSY
+        return not self.beat.alive(self.beat.time + self.silence)
 
 
 @dataclass
@@ -374,18 +395,25 @@ class _Worker:
     life: _Life | None = None
     backoff: Backoff = field(default_factory=Backoff)
     hangs: list[datetime] = field(default_factory=list)
+    alarmed: bool = False
+    """The owner was woken because of it and waits for good news."""
 
     @property
     def label(self) -> str:
         return LABELS.get(self.name, self.name)
 
-    def works(self, beats: Mapping[str, board.Beat], now: datetime) -> bool:
-        """Has this very process, not a predecessor, given a sign of life lately?"""
-        beat = beats.get(self.name)
-        return self.spoke(beat) and beat is not None and alive(beat, now)
+    def works(self, now: datetime) -> bool:
+        """Is its sign of life fresh by the clock as well? Good news must be certain."""
+        return self.life is not None and self.life.beat is not None and alive(self.life.beat, now)
 
-    def spoke(self, beat: board.Beat | None) -> bool:
-        return self.life is not None and beat is not None and beat.time >= self.life.started
+
+@dataclass
+class _Outage:
+    """The database cannot be read or cannot be written, for example because the disk is full."""
+
+    since: datetime
+    logged: bool = False
+    told: bool = False
 
 
 class Supervisor:
@@ -393,10 +421,9 @@ class Supervisor:
         self,
         ctx: Context,
         commands: Mapping[str, Sequence[str]],
+        http: httpx.Client,
         spawn: Spawn = spawn,
-        http: httpx.Client | None = None,
     ) -> None:
-        http = http or httpx.Client()
         self._ctx, self._spawn, self._hide = ctx, spawn, private(ctx)
         self._workers = [
             _Worker(name, tuple(command), ctx.state_dir / "logs" / f"{name}.log")
@@ -407,43 +434,54 @@ class Supervisor:
         self._watchdog = Address(
             ctx.db, http, ctx.secrets.ping_url, "sygnal dla straznika z zewnatrz", denial="not found"
         )
+        self._looked: datetime | None = None
         self._pinged: datetime | None = None
         self._surprises: set[str] = set()
-        self._outage: datetime | None = None
-        self._outage_told = False
+        self._writable = True
+        self._outage: _Outage | None = None
         self._summed: date | None = None
         self._copied: date | None = None
+        self._copying = Backoff()
 
     def step(self) -> None:
         """Look after everything once. Trouble in one part does not keep the others from being done."""
+        now = self._now()
+        elapsed = max(timedelta(), min(now - (self._looked or now), GLANCE))
+        self._looked = now
         errors: list[sqlite3.Error] = []
         beats: dict[str, board.Beat] = {}
         attempt = partial(self._attempt, errors)
         readable = attempt("odczyt znakow zycia", lambda: beats.update(board.beats(self._ctx.db)))
-        fine = [
-            attempt(w.label, partial(self._look_after, w, beats if readable else None)) for w in self._workers
-        ]
-        fine.append(attempt("znak zycia nadzorcy", self._beat))
+        # nobody can show that he lives while the database takes nothing, so nobody is judged by it
+        known = beats if readable and self._writable else None
+        fine = [attempt(w.label, partial(self._look_after, w, known, elapsed)) for w in self._workers]
+        self._writable = attempt("znak zycia nadzorcy", self._beat)
+        fine.append(self._writable)
         if not errors:
             fine.append(attempt("podsumowanie dnia", self._summarise))
             fine.append(attempt("kopia bazy", self._copy))
             fine.append(attempt("alarmy", lambda: self._alerts.flush(self._now())))
         if all(fine) and not errors:
             attempt("sygnal na zewnatrz", self._ping)
-        self._judge_database(errors)
+        attempt("ocena bazy", lambda: self._judge_database(errors))
 
     def stop(self) -> None:
         """End every process of the desk."""
+        left: list[Child] = []
+
+        def sweep() -> None:
+            # the system also knows a process whose start was interrupted half way
+            left.extend(end([c for w in self._workers for c in left_behind(w.command)], self._ctx.clock))
+
         end([w.life.child for w in self._workers if w.life is not None], self._ctx.clock)
-        # the system also knows a process whose start was interrupted half way
-        left = end([c for w in self._workers for c in left_behind(w.command)], self._ctx.clock)
-        for worker in self._workers:
-            worker.life = None
-        self._attempt([], "pozegnanie", partial(self._farewell, len(left)))
+        self._attempt([], "zatrzymywanie procesow", sweep)
+        self._attempt([], "pozegnanie", lambda: self._farewell(len(left)))
 
     # -- processes ---------------------------------------------------------------------------
 
-    def _look_after(self, worker: _Worker, beats: Mapping[str, board.Beat] | None) -> None:
+    def _look_after(
+        self, worker: _Worker, beats: Mapping[str, board.Beat] | None, elapsed: timedelta
+    ) -> None:
         now, life = self._now(), worker.life
         if life is None:
             if worker.backoff.ready(now):
@@ -453,17 +491,12 @@ class Supervisor:
         code = life.child.poll()
         if code is not None:
             self._ended(worker, f"proces zakonczyl sie sam (kod {code})")
-        elif beats is None:
-            pass  # without the database nobody can say who is silent
-        elif worker.works(beats, now):
-            life.doubt = None
-            if worker.backoff.failures and passed(life.started, now, QUIET):
-                self._recovered(worker)
-        elif worker.spoke(beats.get(worker.name)) or passed(life.started, now, board.BUSY):
-            if life.doubt is None or now < life.doubt:
-                life.doubt = now
-            if passed(life.doubt, now, DOUBT):
+        elif beats is not None:
+            life.listen(beats.get(worker.name), now, elapsed)
+            if life.silent:
                 self._replace(worker, life)
+            elif worker.works(now) and passed(life.started, now, QUIET):
+                self._recovered(worker)
 
     def _start(self, worker: _Worker) -> None:
         """Never beside an older copy: two traders on one account would double every order."""
@@ -484,19 +517,21 @@ class Supervisor:
     def _ended(self, worker: _Worker, what: str, *, alarm: bool = False) -> None:
         worker.life = None
         worker.backoff.failed(self._now())
-        times = worker.backoff.failures
-        if times > ALARM and not alarm:
-            return  # the owner knows
         words = _last_words(worker.log)
         quote = f"; ostatni komunikat: {words}" if words else ""
         again = f"; ponowny start za {worker.backoff.pause.total_seconds():.0f} s"
-        self._tell(
-            "critical" if alarm or times == ALARM else "warning", f"{worker.label}: {what}{quote}{again}"
-        )
+        self._complain(worker, f"{what}{quote}{again}", alarm=alarm or worker.backoff.failures >= ALARM)
+
+    def _complain(self, worker: _Worker, what: str, *, alarm: bool) -> None:
+        """One alarm for one trouble: the next words after it are that the process works again."""
+        if not worker.alarmed:
+            told = self._tell("critical" if alarm else "warning", f"{worker.label}: {what}")
+            worker.alarmed = alarm and told
 
     def _replace(self, worker: _Worker, life: _Life) -> None:
         if end([life.child], self._ctx.clock):
-            raise RuntimeError("proces nie daje znaku zycia i nie daje sie zatrzymac")
+            self._complain(worker, "proces nie daje znaku zycia i nie daje sie zatrzymac", alarm=True)
+            return
         now = self._now()
         worker.hangs = [t for t in worker.hangs if not passed(t, now, HANGS)] + [now]
         what, again = "proces nie daje znaku zycia, zatrzymany", False
@@ -507,15 +542,15 @@ class Supervisor:
         self._ended(worker, what, alarm=again)
 
     def _recovered(self, worker: _Worker) -> None:
-        alarmed = worker.backoff.failures >= ALARM
         worker.backoff.reset()
-        if alarmed:
+        if worker.alarmed:
+            worker.alarmed = False
             self._tell("info", f"{worker.label}: znowu pracuje", ref=f"{PHONE}{worker.name}")
 
     # -- signs of life -----------------------------------------------------------------------
 
     def _beat(self, status: str = "", detail: str = "") -> None:
-        idle = [w.label for w in self._workers if w.life is None or w.life.doubt is not None]
+        idle = [w.label for w in self._workers if w.life is None or w.life.silent]
         if not status:
             status, detail = ("degraded", f"nie pracuje: {', '.join(idle)}") if idle else ("ok", "")
         board.beat(self._ctx.db, "supervisor", self._now(), status=status, detail=detail, pid=os.getpid())
@@ -525,9 +560,8 @@ class Supervisor:
         now, db = self._now(), self._ctx.db
         if not self._watchdog.ready(now) or not (self._pinged is None or passed(self._pinged, now, PING)):
             return
-        beats = board.beats(db)
         stopped = switches.killed(db, self._ctx.state_dir) or halted(db, switches.mode(db))
-        well = not stopped and all(w.works(beats, now) for w in self._workers)
+        well = not stopped and all(w.works(now) for w in self._workers)
         if well and self._watchdog.attempt(now, "GET"):
             self._pinged = now
 
@@ -544,7 +578,7 @@ class Supervisor:
 
     def _copy(self) -> None:
         now, db = self._now(), self._ctx.db
-        if (day := last_session(now - SETTLED)) == self._copied:
+        if (day := last_session(now - SETTLED)) == self._copied or not self._copying.ready(now):
             return
         ref, folder = f"copy:{day}", self._ctx.state_dir / "backup"
         if not db.events(ref=ref, limit=1):
@@ -557,12 +591,16 @@ class Supervisor:
             except Damaged as exc:
                 severity, text = "critical", f"{exc}; dobre kopie sa w katalogu {folder}"
             except (OSError, sqlite3.Error) as exc:
+                self._copying.failed(now)
+                if self._copying.failures < TRIES:
+                    return  # perhaps a virus scanner is just reading the new file
                 severity, text = "warning", f"nie udalo sie zrobic kopii bazy: {exc}"
             _prune(folder)
             db.log("supervisor", "system", {"message": text}, now=now, ref=ref, severity=severity)
             if (free := shutil.disk_usage(self._ctx.state_dir).free) < SPACE:
                 self._tell("critical", f"dysk jest prawie pelny, wolne {free / 1024**3:.1f} GB")
         self._copied = day
+        self._copying.reset()
 
     # -- trouble -----------------------------------------------------------------------------
 
@@ -584,37 +622,44 @@ class Supervisor:
 
     def _judge_database(self, errors: Sequence[sqlite3.Error]) -> None:
         """The journal lies in the database, so its outage is told to the phone directly."""
-        now = self._now()
+        now, outage = self._now(), self._outage
         if not errors:
-            if self._outage_told:
-                self._tell("warning", "baza danych znowu odpowiada")
-            self._outage, self._outage_told = None, False
-        elif self._outage is None:
-            self._outage = now
-        elif not self._outage_told and passed(self._outage, now, OUTAGE):
+            self._outage = None
+            if outage is not None and outage.logged:
+                ref = f"{PHONE}database" if outage.told else ""
+                self._tell("warning", "baza danych znowu odpowiada", ref=ref)
+        elif outage is None:
+            self._outage = _Outage(now)
+        elif passed(outage.since, now, OUTAGE):
             text = f"baza danych nie odpowiada ({errors[0]}); desk nie moze pracowac"
-            _log.error(discreet(text, self._hide))
-            self._outage_told = self._alerts.say(text, urgent=True)
+            if not outage.logged:
+                outage.logged = True
+                _log.error("%s", discreet(text, self._hide))
+            if not outage.told:
+                outage.told = self._alerts.say(text, urgent=True)
 
     def _farewell(self, left: int) -> None:
         if left:
             self._tell("critical", f"desk zatrzymany, ale liczba procesow, ktore nadal dzialaja: {left}")
         # the trader closes everything before it leaves, unless it hung, was dead or had no connection
-        if count := unsettled(self._ctx.db, Mode.DEMO, self._now()):
+        if count := unsettled(self._ctx.db, Mode.DEMO):
             text = f"desk zatrzymany, a na rachunku demo sa otwarte pozycje: {count}"
             self._tell("critical", f"{text}; pilnuje ich tylko stop loss u brokera")
         else:
             self._tell("info", "desk zatrzymany")
         self._alerts.flush(self._now())
 
-    def _tell(self, severity: str, text: str, *, kind: str = "system", ref: str = "") -> None:
+    def _tell(self, severity: str, text: str, *, kind: str = "system", ref: str = "") -> bool:
+        """False if the journal is out of reach. The log file has it then, and the outage is told apart."""
         text = discreet(text, self._hide)
         _log.log(logging.INFO if severity == "info" else logging.WARNING, "%s", text)
-        # when the journal is out of reach the log file has it, and the outage itself is told elsewhere
-        with contextlib.suppress(sqlite3.Error):
+        try:
             self._ctx.db.log(
                 "supervisor", kind, {"message": text}, now=self._now(), ref=ref, severity=severity
             )
+        except sqlite3.Error:
+            return False
+        return True
 
     def _now(self) -> datetime:
         return self._ctx.clock.now()
@@ -644,9 +689,9 @@ def run(ctx: Context, config: Path = DEFAULT_CONFIG) -> None:
         _own_log(ctx.state_dir / "logs" / "supervisor.log"),
         httpx.Client() as http,
     ):
-        supervisor = Supervisor(ctx, commands(config, ctx.state_dir), http=http)
+        supervisor = Supervisor(ctx, commands(config, ctx.state_dir), http)
         try:
-            supervisor._tell("info", "desk uruchomiony")
+            supervisor._tell("info", "desk uruchomiony", ref=f"{PHONE}start")
             while True:
                 supervisor.step()
                 ctx.clock.sleep(STEP)
@@ -656,9 +701,11 @@ def run(ctx: Context, config: Path = DEFAULT_CONFIG) -> None:
 
 @contextmanager
 def _own_log(path: Path) -> Iterator[None]:
-    """Under the task scheduler nobody sees what the supervisor prints."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handler = RotatingFileHandler(path, maxBytes=LOG_SIZE, backupCount=1, encoding="utf-8")
+    """Under the task scheduler nobody sees what the supervisor prints. It works without this file too."""
+    handler: logging.Handler = logging.NullHandler()
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(path, maxBytes=LOG_SIZE, backupCount=1, encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     level = _log.level
     _log.addHandler(handler)

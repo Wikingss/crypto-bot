@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from pydantic import ValidationError
 
 from desk import board, performance, switches
-from desk.clock import NEW_YORK, ROLLOVER, flat_deadline, is_session, trading_day
+from desk.clock import flat_deadline, is_session, trading_day
 from desk.context import Context
 from desk.domain import Mode
 from desk.store.db import Database, Event, iso
@@ -50,7 +50,7 @@ def daily(db: Database, mode: Mode, day: date) -> str:
     if not period:
         return f"{head}\nWynik: brak danych, desk jeszcze wtedy nie pracowal"
 
-    start, end = _begin(day), _begin(day + timedelta(days=1))
+    start, end = performance.opening(day), performance.opening(day + timedelta(days=1))
     result = f"Wynik dnia: {_result(period[-1], currency)}"
     if count := unsettled(db, mode, end):
         result += f", nierozliczone: {count} (wynik niepelny)"
@@ -188,14 +188,12 @@ def halted(db: Database, mode: Mode) -> str:
     return str(row["halted"]) if row else ""
 
 
-def unsettled(db: Database, mode: Mode, end: datetime) -> int:
-    """Trades begun before that moment which are open or in doubt."""
-    row = db.query(
-        "SELECT COUNT(*) FROM intents WHERE mode = ? AND created < ?"
-        " AND state IN ('SENT', 'UNKNOWN', 'OPEN', 'CLOSING')",
-        (mode.value, iso(end)),
-    )[0]
-    return int(row[0])
+def unsettled(db: Database, mode: Mode, before: datetime | None = None) -> int:
+    """Trades which are open or in doubt: all of them, or those begun before a moment."""
+    sql = "SELECT COUNT(*) FROM intents WHERE mode = ? AND state IN ('SENT', 'UNKNOWN', 'OPEN', 'CLOSING')"
+    if before is None:
+        return int(db.query(sql, (mode.value,))[0][0])
+    return int(db.query(f"{sql} AND created < ?", (mode.value, iso(before)))[0][0])
 
 
 def problems(db: Database, start: datetime, end: datetime) -> Iterator[Event]:
@@ -211,7 +209,8 @@ def problems(db: Database, start: datetime, end: datetime) -> Iterator[Event]:
 def private(ctx: Context) -> tuple[str, ...]:
     """Everything that `discreet` has to keep out of a text."""
     secrets, login = ctx.secrets, ctx.settings.broker.login
-    return (secrets.anthropic_api_key, secrets.alert_url, secrets.ping_url, str(login) if login else "")
+    found = (secrets.anthropic_api_key, secrets.alert_url, secrets.ping_url, str(login or ""))
+    return tuple(text.strip() for text in found)
 
 
 # -- wording ---------------------------------------------------------------------------------------
@@ -304,10 +303,6 @@ def _origin(db: Database, mode: Mode) -> tuple[str, str]:
         source = "replay"
     same = posted is not None and posted.value.source == source
     return source, posted.value.currency if posted is not None and same else ""
-
-
-def _begin(day: date) -> datetime:
-    return datetime.combine(day - timedelta(days=1), ROLLOVER, NEW_YORK)
 
 
 def _watched(db: Database, mode: Mode, start: datetime, end: datetime) -> bool:
