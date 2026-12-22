@@ -7,7 +7,7 @@ import hashlib
 import json
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
@@ -81,6 +81,7 @@ def main(argv: Sequence[str], ctx: Context) -> int:
         elif args.command == "research":
             research(ctx, plan, workers=args.workers, progress=print)
         else:
+            plan = replace(plan, holdout=_sealed(ctx, plan))
             holdout(ctx, plan, reason=args.reason, workers=args.workers, progress=print)
     except (LabError, FileNotFoundError) as exc:
         print(f"BLAD: {exc}", file=sys.stderr)
@@ -89,14 +90,23 @@ def main(argv: Sequence[str], ctx: Context) -> int:
 
 
 def research(ctx: Context, plan: Plan, *, workers: int = 2, progress: Progress = lambda _: None) -> None:
-    """Run every trial on the open period and publish all results, the bad ones too."""
+    """Run every trial on the open period and publish all results, the bad ones too.
+
+    Of a repeated study this is only the first half: until `holdout` has been run again, the published
+    study and the strategies that it let trade stay as they are.
+    """
     _about(ctx).unlink(missing_ok=True)  # until the end the stored results are not usable
     inputs = _inputs(ctx, plan)
     results = run(ctx.store, (*plan.tested, *plan.aside), plan.research, workers=workers, progress=progress)
     results.save(_folder(ctx) / "research")
     previous = report.load(_published(ctx))
-    _publish(ctx, plan, results, None, openings=previous.openings if previous else [])
+    if previous is None or not previous.openings:
+        _publish(ctx, plan, results, None, openings=[])
     _about(ctx).write_text(json.dumps(inputs, indent=1), encoding="utf-8")
+    if previous and previous.openings:
+        progress(
+            'To polowa badania. Druga: desk lab holdout --reason "...". Do tego czasu nic sie nie zmienia.'
+        )
 
 
 def holdout(
@@ -190,6 +200,19 @@ def _inputs(ctx: Context, plan: Plan) -> dict[str, object]:
         "dane": _fingerprints(ctx, plan, plan.research.end),
         "lista prob": [t.id for t in (*plan.tested, *plan.aside)],
     }
+
+
+def _sealed(ctx: Context, plan: Plan) -> Period:
+    """The sealed period goes on for as long as every market has prices. Otherwise nothing could ever be
+    chosen for another quarter."""
+    last = []
+    for symbol in plan.symbols:
+        feed = MARKETS[symbol].feed
+        if not (months := ctx.store.months(feed, symbol)):
+            return plan.holdout
+        begin = datetime.fromisoformat(f"{months[-1]}-01T00:00:00+00:00")
+        last.append(max(ctx.store.load(feed, symbol, begin, begin + timedelta(days=32))["t"]).date())
+    return Period(plan.holdout.start, max(plan.holdout.end, min(last)))
 
 
 def _midnight_after(day: date) -> datetime:

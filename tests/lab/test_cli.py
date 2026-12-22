@@ -2,12 +2,14 @@
 
 import json
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
+import polars as pl
 import pytest
 
 from desk.context import open_context
-from desk.lab import cli, report
+from desk.data.schema import BAR_SCHEMA
+from desk.lab import cli, report, study
 from desk.lab.study import Period
 from desk.lab.universe import trials
 from desk.markets import MARKETS
@@ -79,13 +81,33 @@ def test_an_opening_that_crashed_still_counts(ctx, monkeypatch):
     assert [o.reason for o in published(ctx).openings] == ["przerwane"]
 
 
-def test_a_new_research_run_does_not_forget_old_openings(ctx):
+def test_half_of_a_repeated_study_changes_nothing(ctx):
+    """Without the latest years the rule would choose for a quarter long past."""
     cli.research(ctx, small(), workers=1)
     cli.holdout(ctx, small(), reason="koniec badania", workers=1)
-    cli.research(ctx, small(), workers=1)
-    found = published(ctx)
-    assert [o.reason for o in found.openings] == ["koniec badania"]
-    assert all(t.holdout is None for t in found.trials)
+    known, said = published(ctx), []
+    cli.research(ctx, small(), workers=1, progress=said.append)
+    assert published(ctx) == known
+    assert ctx.db.one("SELECT count(*) AS n FROM lab_runs")["n"] == 2
+    assert "desk lab holdout" in said[-1]
+    cli.holdout(ctx, small(), reason="nowy kwartal", workers=1)
+    assert [o.reason for o in published(ctx).openings] == ["koniec badania", "nowy kwartal"]
+
+
+@pytest.mark.parametrize(
+    ("last", "end"),
+    [(datetime(2027, 3, 31, 20, tzinfo=UTC), date(2027, 3, 31)), (datetime(2026, 5, 1, tzinfo=UTC), None)],
+)
+def test_the_sealed_period_goes_on_with_the_prices_that_every_market_has(ctx, monkeypatch, last, end):
+    """Otherwise nothing could ever be chosen for another quarter."""
+    price = dict.fromkeys(("bo", "bh", "bl", "bc", "ao", "ah", "al", "ac"), 1.0) | {"sp": 0.0, "n": 1}
+    for market in MARKETS.values():
+        later = last + timedelta(days=40 if market.name == "EURUSD" else 0)
+        ctx.store.write(market.feed, market.name, pl.DataFrame([{"t": later} | price], schema=BAR_SCHEMA))
+    seen = []
+    monkeypatch.setattr(cli, "holdout", lambda _, plan, **__: seen.append(plan.holdout))
+    assert cli.main(["holdout", "--reason", "nowy kwartal"], ctx) == 0
+    assert seen == [Period(study.HOLDOUT.start, end or study.HOLDOUT.end)]
 
 
 def test_changed_strategy_code_needs_a_new_research_run(ctx, monkeypatch):

@@ -143,7 +143,7 @@ tests/                               testy
 ## Jak coś zmienić
 
 - **Nowa strategia.** Moduł w `desk/quant/strategies/`, wpis na zamkniętej liście `desk/lab/universe.py`, potem nowe badanie. Lista prób liczy się do kary za szukanie, więc dopisywanie „na próbę” kosztuje wiarygodność.
-- **Każda zmiana w `desk/quant/`, `clock.py` albo `releases.py`** zmienia odcisk kodu. Strategie przestają być dopuszczone, dopóki badanie nie zostanie powtórzone (`desk lab research`). Dotyczy to też samego formatowania.
+- **Każda zmiana w `desk/quant/`, `clock.py` albo `releases.py`** zmienia odcisk kodu. Strategie przestają być dopuszczone, dopóki badanie nie zostanie powtórzone (`desk lab research`, a potem `desk lab holdout`). Dotyczy to też samego formatowania.
 - **Nowy rynek.** Wpis w `desk/markets.py`, historia i nowe badanie.
 - **Nowy broker.** Zwykle nic, system rozpoznaje popularne nazwy. Nietypową wpisuje się w `[symbols]`.
 - **Zmiana API.** Po zmianie `desk/api/models.py` uruchom w `dashboard/` `npm run types` i `npm run build`. Test sprawdza, czy to zrobiono.

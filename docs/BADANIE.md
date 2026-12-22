@@ -30,7 +30,8 @@ Co z tego wynika:
 
 - **20 USD dziennie na 1000 USD jest poza zasięgiem w każdym wariancie.** To około 400 USD miesięcznie. Najlepszy z 35 miesięcy przy najwyższym ryzyku dał 227 USD. Nawet w tych dobrych latach na minusie kończyło się od 29% do 57% miesięcy, zależnie od konta.
 - Kolumny 2024–2026 są zbyt ładne. Te cztery strategie wybrałem, znając już te lata.
-- **Na 1000 USD ważny jest broker z małą pozycją na złocie.** U zwykłego brokera wchodzi 13% sygnałów i ani jeden na złocie, bo najmniejsza pozycja ryzykuje za dużo.
+- **Na 1000 USD o wszystkim decyduje najmniejsza pozycja u brokera.** U zwykłego brokera wchodzi 13% transakcji i ani jedna na złocie, bo najmniejsza pozycja ryzykuje za dużo.
+- Tabela zakłada, że na indeksach najmniejsza pozycja to 0,10 USD na punkt. Gdy broker pozwala dopiero od 1 USD na punkt, a na złocie od 1 uncji, konto 1000 USD nie zawarłoby przez te 35 miesięcy **ani jednej transakcji**. Sprawdź to przed wyborem brokera: [INSTALACJA.md](INSTALACJA.md).
 - Większe ryzyko powiększa wahania w obie strony. W gorszym wariancie powiększa też średnią stratę.
 - Serwer kosztuje około 20–24 USD miesięcznie. Przy 1000 USD i ryzyku 0,25% to więcej niż średni miesiąc w lepszym wariancie.
 
@@ -43,7 +44,7 @@ Co z tego wynika:
 | Strategia | Pomysł prostymi słowami | 2010–2023 | 2024–2026 |
 |---|---|---|---|
 | `trend-8366-gold` | Średnie na świecach godzinowych zgadzają się z kierunkiem ostatnich 120 dni. Bez celu zysku, zamknięcie przed końcem dnia. | −0,060 R (3640 transakcji) | **+0,191 R** (768) |
-| `noise-136f-indices` | Cena odeszła od otwarcia w Nowym Jorku dalej niż zwykle o tej porze. Zajmij pozycję w kierunku ruchu i trzymaj do końca sesji. | **+0,032 R** (7596) | +0,005 R (1903) |
+| `noise-136f-indices` | Cena odeszła od otwarcia w Nowym Jorku dalej niż zwykle o tej porze. Zajmij pozycję w kierunku ruchu. Zamknij, gdy cena wróci do zwykłego zakresu, najpóźniej o 16:00 w Nowym Jorku. | **+0,032 R** (7596) | +0,005 R (1903) |
 | `breakout-8c92-indices` | Po spokojnej nocy cena wychodzi rano w Londynie poza nocny zakres. | −0,020 R (1970) | +0,049 R (597) |
 | `pullback-ac22-indices` | Silny trend, cofnięcie do średniej, dołączenie do trendu. | −0,101 R (1225) | −0,008 R (309) |
 
@@ -129,7 +130,7 @@ Wady, które znalazłem, i co z nimi zrobiłem:
 | Plik DAX-a od 15.06.2020 do 1.12.2023 zawiera inny indeks, poziomem pasujący do Euro Stoxx 50. | Okres pominięty dla DAX-a. |
 | DAX tylko 14 godzin na dobę do 2018 roku. | Pozycja zamyka się z ostatnią ceną dnia. |
 | Pojedyncze dni bez ruchu (święta na S&P 500, dwa dni na srebrze w 2010, USD/JPY w 2011) i jeden błędny tick na DAX-ie 26.03.2025. | Dni świąteczne pominięte, tick zostawiony. Bez niego w 2024–2026 `breakout-8c92-indices` miałaby +0,060 R zamiast +0,049 R, `noise-136f-indices` +0,006 zamiast +0,005 R, a cała reguła +0,010 zamiast +0,009 R. |
-| Dłuższe przerwy: 1–2.06.2014 i 30.11.2020. | Zostawione, strategie po prostu nie dostają wtedy świec. |
+| Dłuższe przerwy: 21–24.02.2017 na trzech indeksach, 1–2.06.2014 i 30.11.2020 na wszystkich rynkach. | Zostawione, strategie po prostu nie dostają wtedy świec. |
 
 ## Jak liczony jest wynik transakcji
 
@@ -145,6 +146,8 @@ Wady, które znalazłem, i co z nimi zrobiłem:
 - Spread twojego brokera może być inny. U różnych dostawców różni się na złocie około 3,5 raza. Collector zapisuje go od pierwszego dnia, więc następne badanie można oprzeć na jego danych.
 - Ceny na indeksach i walutach są od jednego dostawcy.
 - Nie ma odrzuconych zleceń ani awarii brokera.
+- Gdy limit ryzyka odrzuci sygnał, program dostaje następny, a badanie już go nie liczy. Na 1000 USD zmienia to wynik miesiąca o mniej niż dolara.
+- Nieplanowane zamknięcia giełd w USA (huragan w 2012, żałoby narodowe w 2018 i 2025) nie są w żadnym kalendarzu. Pozycja na indeksie mogłaby wtedy zostać otwarta do wznowienia handlu, ze stopem u brokera.
 - Na DAX-ie program zamyka pozycję 5 minut przed końcem dnia tego rynku, a badanie liczyło ostatnią cenę dnia. W dwóch odtworzonych dniach różnica wyniosła 0,01 i 0,07 R.
 - Lata 2024–2026 zostały już użyte. Następne badanie potrzebuje nowych danych odłożonych, czyli czasu.
 
@@ -160,4 +163,8 @@ desk import-histdata KATALOG_Z_PLIKAMI
 desk lab research
 ```
 
-Polecenie `desk lab holdout` otwiera dane odłożone. Program zapisuje każde otwarcie i pokazuje ich liczbę obok wyników. Do tej pory było jedno.
+```bash
+desk lab holdout --reason "wybor na nowy kwartal"
+```
+
+Pierwsze polecenie liczy lata badania, drugie otwiera dane odłożone. Program zapisuje każde otwarcie i pokazuje ich liczbę obok wyników. Do tej pory było jedno. Dopóki nie skończy się drugie, handlują strategie z poprzedniego badania. Dane odłożone sięgają do ostatniego dnia, który mają wszystkie rynki, więc po dograniu nowych notowań reguła wybiera strategie na następny kwartał.

@@ -57,7 +57,9 @@ Przy 1000 USD i ryzyku 0,25% jedna transakcja może stracić 2,50 USD. Najmniejs
 | [OANDA TMS, GOLD.pro](https://www.oanda.com/eu-en/instrument-specification/28022) | 0,1 uncji | zaczyna z 50 000 PLN, wygasa 180 dni po ostatnim logowaniu |
 | Zwykłe konto u innego brokera | zwykle 1 uncja | saldo zwykle do wyboru |
 
-To warunki ze stron brokerów z grudnia 2026, niesprawdzone w terminalu. Sprawdź też, czy na tym rachunku są indeksy (S&P 500, Nasdaq, DAX), bo z nich korzystają trzy z czterech strategii.
+To warunki ze stron brokerów z grudnia 2026, niesprawdzone w terminalu.
+
+Sprawdź też indeksy (S&P 500, Nasdaq, DAX), bo z nich korzystają trzy z czterech strategii. Na koncie 1000 USD najmniejsza pozycja powinna być warta **najwyżej 0,10 USD na punkt**. W terminalu: prawy przycisk na instrumencie, **Specification**, potem **Contract size** razy **Minimal volume**. Gdy wychodzi 1 USD na punkt, a złoto jest od 1 uncji, konto 1000 USD nie zawrze ani jednej transakcji.
 
 Otwórz rachunek **demo** z saldem 1000 USD albo jak najbliższym. Zapisz numer, hasło i dokładną nazwę serwera.
 
