@@ -30,8 +30,10 @@ from desk.broker.choose import Choice, choose
 from desk.broker.mt5 import masked
 from desk.clock import Clock, is_session, trading_day
 from desk.context import Context
-from desk.domain import Check, Side, SymbolSpec, Terminal
+from desk.domain import Check, Side, Terminal
+from desk.lab import stops
 from desk.lab.report import load
+from desk.lab.stops import Signals
 from desk.quant.bars import Bars, resample
 from desk.quant.daily import average_range
 from desk.quant.strategies.common import RANGE_DAYS, calendar_days
@@ -70,9 +72,8 @@ HISTORY = timedelta(days=200)
 _FREE_BYTES = 5e9
 _CLOCK_SECONDS = 2.0
 _TOLERANCE = 0.05
-#: Verdicts of the lab with which a strategy trades, and what its other markets mean for the account.
-_MAY_TRADE = ("APPROVED", "EXPERIMENT")
-_FITS, _TOO_LARGE = "mieszcza sie tez", "za duzo na limit"
+#: A small account cannot follow every signal, but with clearly less than half of them it does little.
+_FEW = 0.4
 #: Sessions that may be missing in the history: a broker can stay closed on a local holiday.
 _HOLES = 3
 #: Local servers through which any program, also a language model, could place orders past the desk.
@@ -381,56 +382,79 @@ class _Exam:
             raise _Problem(reason or f"{symbol}: brak swiec minutowych")
         return resample(pl.concat(reversed(parts)), market, 60), reason
 
-    def _least_risk(self, spec: SymbolSpec, bars: Bars) -> tuple[float, float]:
-        """What the smallest position risks with a typical stop, and that stop."""
-        if not spec.tradable:
-            raise _Problem(f"{spec.name}: broker nie pozwala teraz otwierac pozycji")
-        stop = scanner.STOP * float(average_range(bars, RANGE_DAYS)[-1])
-        if not stop > 0:
-            raise _Problem(f"{spec.name}: za krotka historia, by ocenic typowy stop")
-        return spec.min_risk(stop), stop
-
-    def _others(self, limit: float) -> dict[str, list[str]]:
-        """The other markets in which a strategy may trade, by what the smallest position there means."""
-        report, found = None, dict[str, list[str]]()
+    @cached_property
+    def _signals(self) -> dict[str, list[Signals]]:
+        """The markets of the strategies that may trade, gold first, and what the study knows of the signals
+        there: nothing when it has not been measured."""
+        folder, study = self._ctx.settings.home / "research", None
         with suppress(ValueError):  # told by `strategies`
-            report = load(self._ctx.settings.home / "research" / "results.json")
-        chosen = [t.symbols for t in report.trials if t.verdict in _MAY_TRADE] if report else []
-        for market in dict.fromkeys(m for markets in chosen for m in markets if m != GOLD):
-            if market not in self._choices:
-                found.setdefault("broker nie ma", []).append(market)
+            study = load(folder / "results.json")
+        if study is None:
+            return {}
+        known = stops.load(folder / "stops.json", study)
+        markets = dict.fromkeys(m for t in study.trials if t.verdict != "REJECTED" for m in t.symbols)
+        return {
+            market: [s for s in known.signals if s.symbol == market] if known else []
+            for market in sorted(markets, key=lambda m: m != GOLD)
+        }
+
+    def _swing(self, market: str) -> float:
+        """What the smallest position loses when the price moves by its present average daily range."""
+        symbol = self._choices[market].symbol
+        spec = self._market.spec(symbol)
+        if not spec.tradable:
+            raise _Problem(f"{symbol}: broker nie pozwala teraz otwierac pozycji")
+        if market == GOLD:
+            bars, _ = self._gold_bars
+        else:
+            bars, _ = self._hours(market, symbol, timedelta(days=calendar_days(scanner.NEEDED_DAYS)))
+        average = float(average_range(bars, RANGE_DAYS)[-1])
+        if not average > 0:
+            raise _Problem(f"{symbol}: za krotka historia, by ocenic zmiennosc")
+        return spec.min_risk(average)
+
+    def _fitting(self, limit: float) -> tuple[dict[str, float], float, list[str]]:
+        """Which share of the studied signals the smallest position can follow within this limit, for every
+        market, how many a month they are together, and the markets of which nobody can say it."""
+        shares, monthly, unknown = dict[str, float](), 0.0, list[str]()
+        for market, signals in self._signals.items():
+            offered = sum(s.monthly for s in signals)
+            if not offered or market not in self._choices:
                 continue
-            symbol = self._choices[market].symbol
             try:
-                bars, _ = self._hours(market, symbol, timedelta(days=calendar_days(scanner.NEEDED_DAYS)))
-                risk, _ = self._least_risk(self._market.spec(symbol), bars)
+                reach = limit / self._swing(market)
             except (BrokerError, _Problem) as exc:
-                found.setdefault("nie wiadomo", []).append(f"{market} ({exc})")
-            else:
-                found.setdefault(_FITS if risk <= limit else _TOO_LARGE, []).append(
-                    f"{market} ({symbol}) {risk:.2f}"
-                )
-        return found
+                unknown.append(f"{market} ({exc})")
+                continue
+            fitting = sum(s.monthly * s.share(reach) for s in signals)
+            name = "zloto" if market == GOLD else f"{market} ({self._choices[market].symbol})"
+            shares[name], monthly = fitting / offered, monthly + fitting
+        return shares, monthly, unknown
 
     def symbols(self) -> str:
         spec = self._market.spec(self._gold)
-        risk, stop = self._least_risk(spec, self._gold_bars[0])
+        if not spec.tradable:
+            raise _Problem(f"{spec.name}: broker nie pozwala teraz otwierac pozycji")
         account, limits = self._market.account(), self._ctx.settings.risk
         money = min(account.balance, limits.capital or account.balance)
         limit = limits.per_trade * money
-        others = self._others(limit)
-        text = (
+        shares, monthly, unknown = self._fitting(limit)
+        parts = [
             f"zloto to {spec.name}, najmniejsza pozycja {spec.volume_min:g} lota"
-            f" ({spec.volume_min * spec.contract_size:g} oz) przy typowym stopie {stop:.2f} ryzykuje"
-            f" {risk:.2f} {account.currency}, a limit to {limit:.2f} {account.currency}"
-        )
-        text = "; ".join([text, *(f"{kind}: {', '.join(markets)}" for kind, markets in others.items())])
-        if risk > limit or _TOO_LARGE in others:
+            f" ({spec.volume_min * spec.contract_size:g} oz), limit na transakcje"
+            f" {limit:.2f} {account.currency}"
+        ]
+        if shares:
+            parts.append(f"przy obecnej zmiennosci miesci sie w nim: {_told(shares, monthly)}")
+        if few := bool(shares) and min(shares.values()) < _FEW:
             larger = "wieksze capital w desk.toml" if money < account.balance else "wieksze saldo konta demo"
-            text += f"; zlecenia ponad limit beda odrzucane, pomoze mniejszy kontrakt albo {larger}"
-        elif set(others) <= {_FITS}:
-            return text
-        return f"uwaga: {text}"
+            rest = "reszta bedzie odrzucana, " if monthly else ""
+            parts.append(f"{rest}pomoze mniejszy kontrakt albo {larger}")
+        if lacking := [market for market in self._signals if market not in self._choices]:
+            parts.append(f"broker nie ma: {', '.join(lacking)}")
+        if unknown:
+            parts.append(f"nie wiadomo: {', '.join(unknown)}")
+        return f"{'uwaga: ' if few or lacking or unknown else ''}{'; '.join(parts)}"
 
     def sizing(self) -> str:
         symbols, wrong = [choice.symbol for choice in self._choices.values()], []
@@ -535,6 +559,16 @@ class _Exam:
         if not self._ctx.secrets.ping_url:
             lacking.append("brak DESK_PING_URL, wiec nikt nie zauwazy awarii calego komputera")
         return f"uwaga: {'; '.join(lacking)}" if lacking else "adresy powiadomien ustawione"
+
+
+def _told(shares: dict[str, float], monthly: float) -> str:
+    """Which part of the signals of every market fits, and how many trades that makes in a month."""
+    each = ", ".join(f"{name} {share:.0%}" for name, share in shares.items()).replace("%", "% sygnalow", 1)
+    if monthly >= 1:
+        return f"{each}, razem okolo {monthly:.0f} transakcji miesiecznie"
+    if monthly > 0:
+        return f"{each}, razem mniej niz jedna transakcja miesiecznie"
+    return f"{each}, wiec system nie zawrze zadnej transakcji"
 
 
 def _ahead_of(address: tuple[str, int], clock: Clock) -> float:

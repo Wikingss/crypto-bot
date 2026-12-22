@@ -27,7 +27,7 @@ from desk.config import BrokerSettings
 from desk.context import Context, open_context
 from desk.doctor import Probe, examine
 from desk.domain import Check, OrderRequest, Side, SymbolSpec
-from desk.lab import report
+from desk.lab import report, stops
 from desk.quant.strategy import code_fingerprint
 from tests.ai.doubles import Claude, error
 from tests.broker.fake_mt5 import CONSTANTS, FakeMt5, ManualClock
@@ -280,6 +280,22 @@ def publish(
     return path
 
 
+def measured(desk: Desk, *, code: str | None = None, **found: list[float]) -> None:
+    """The lab's stops beside its report: ten signals a month in each of these markets, with these stops."""
+    path = desk.ctx.settings.home / "research" / "results.json"
+    study = report.load(path)
+    rows = [
+        stops.Signals(trial=t.id, symbol=symbol, monthly=10.0, stops=found.get(symbol, []))
+        for t in study.trials
+        for symbol in t.symbols
+        if t.verdict != "REJECTED"
+    ]
+    made = stops.Stops(
+        code=code or study.code, start=date(2024, 1, 2), end=date(2026, 11, 13), signals=rows, spreads={}
+    )
+    report.save(made, path.with_name("stops.json"))
+
+
 def test_without_a_report_of_the_lab_nothing_may_trade_and_that_is_no_fault(desk):
     check = desk.checks()["strategies"]
     assert (check.ok, "brak raportu" in check.detail) == (True, True)
@@ -499,64 +515,127 @@ def test_gold_chosen_by_hand_that_may_not_be_traded_is_told(desk):
     assert list(desk.failures()) == ["symbols"]
 
 
-def test_the_smallest_position_is_compared_with_the_risk_limit(desk):
-    """The stand-in's gold moves by one percent a day: a stop of 14.40 costs 14.40 dollars per ounce."""
+def test_the_smallest_position_and_the_limit_are_named(desk):
     detail = desk.checks()["symbols"].detail
-    assert "XAUUSD, najmniejsza pozycja 0.01 lota (1 oz)" in detail
-    assert "ryzykuje 14.40 USD, a limit to 25.00 USD" in detail
-    assert "uwaga" not in detail
-
-
-def test_the_size_of_the_contract_counts(desk):
+    assert detail == "zloto to XAUUSD, najmniejsza pozycja 0.01 lota (1 oz), limit na transakcje 25.00 USD"
     desk.api.add("GOLD.mini", 3600.0, contract=10.0)
-    detail = desk.checks()["symbols"].detail
-    assert "GOLD.mini, najmniejsza pozycja 0.01 lota (0.1 oz)" in detail
-    assert "ryzykuje 1.44 USD" in detail
+    assert "GOLD.mini, najmniejsza pozycja 0.01 lota (0.1 oz)" in desk.checks()["symbols"].detail
 
 
-def test_a_position_too_large_for_the_account_is_told_but_allowed(desk):
-    """Trades with a smaller stop still fit, and the risk manager refuses the others one by one."""
+def small_contracts(desk: Desk) -> None:
+    """Positions from ten cents a dollar or point, and 2.50 for a trade: stops up to 25 dollars or points.
+
+    The stand-in's prices swing by one percent a day, so that is 0.69 of the daily range of gold, 0.42 of
+    the S&P 500 and 0.1 of the Nasdaq.
+    """
     desk.api.account["balance"] = 1000.0
-    check = desk.checks()["symbols"]
-    assert check.ok
-    assert check.detail.startswith("uwaga")
-    assert "2.50 USD" in check.detail
+    for name, price in {"GOLD.mini": 3600.0, "US500": 6000.0, "US100": 25_000.0}.items():
+        desk.api.add(name, price, contract=10.0)
 
 
-def test_the_other_markets_of_the_strategies_are_compared_with_the_limit_too(desk):
-    """The stand-in's prices move by one percent a day, so the typical stop is 0.4 percent."""
+def test_the_share_of_the_studied_signals_that_fits_is_told_for_every_market(desk):
     publish(desk, "EXPERIMENT", markets=["SPXUSD", "XAUUSD", "NSXUSD", "GRXEUR"])
-    desk.api.account["balance"] = 1000.0
-    desk.api.add("GOLD.mini", 3600.0, contract=10.0)
-    desk.api.add("US500", 6000.0, contract=10.0)
-    desk.api.add("US100", 25_000.0, contract=10.0)
+    measured(desk, SPXUSD=[0.2, 0.4, 0.45], XAUUSD=[0.1, 0.6], NSXUSD=[0.08, 0.28], GRXEUR=[0.4, 0.4])
+    small_contracts(desk)
+    check = desk.checks()["symbols"]
+    assert check.ok
+    assert check.detail == (
+        "uwaga: zloto to GOLD.mini, najmniejsza pozycja 0.01 lota (0.1 oz), limit na transakcje 2.50 USD;"
+        " przy obecnej zmiennosci miesci sie w nim: zloto 100% sygnalow, SPXUSD (US500) 67%,"
+        " NSXUSD (US100) 10%, razem okolo 18 transakcji miesiecznie; reszta bedzie odrzucana,"
+        " pomoze mniejszy kontrakt albo wieksze saldo konta demo; broker nie ma: GRXEUR"
+    )
+
+
+@pytest.mark.parametrize(
+    ("widest", "share", "worth_a_look"),
+    [(0.4, 100, False), (0.633, 50, False), (0.74, 40, False), (0.76, 39, True), (9.0, 2, True)],
+)
+def test_about_half_of_the_signals_is_nothing_to_worry_about(desk, widest, share, worth_a_look):
+    publish(desk, "EXPERIMENT", markets=["SPXUSD"])
+    measured(desk, SPXUSD=[0.2, widest])
+    small_contracts(desk)
+    detail = desk.checks()["symbols"].detail
+    assert f"SPXUSD (US500) {share}% sygnalow" in detail
+    assert detail.startswith("uwaga") == ("bedzie odrzucana" in detail) == worth_a_look
+
+
+def test_the_strategies_of_one_market_count_together(desk):
+    publish(desk, "APPROVED", "REJECTED", "EXPERIMENT")
+    measured(desk, XAUUSD=[0.4, 0.4])
+    path = desk.ctx.settings.home / "research" / "stops.json"
+    known = stops.Stops.model_validate_json(path.read_text("utf-8"))
+    far = known.signals[1].model_copy(update={"monthly": 30.0, "stops": [0.9, 0.9]})
+    report.save(known.model_copy(update={"signals": [known.signals[0], far]}), path)
+    small_contracts(desk)
+    detail = desk.checks()["symbols"].detail
+    assert "zloto 25% sygnalow, razem okolo 10 transakcji miesiecznie" in detail
+
+
+@pytest.mark.parametrize(
+    ("closest", "said"),
+    [
+        (0.69, "zloto 0% sygnalow, razem mniej niz jedna transakcja miesiecznie; reszta bedzie odrzucana"),
+        (0.7, "zloto 0% sygnalow, wiec system nie zawrze zadnej transakcji; pomoze"),
+    ],
+)
+def test_a_desk_that_cannot_trade_says_so_and_what_helps(desk, closest, said):
+    publish(desk, "EXPERIMENT")
+    measured(desk, XAUUSD=[closest, 9.0])
+    small_contracts(desk)
     check = desk.checks()["symbols"]
     assert check.ok
     assert check.detail.startswith("uwaga")
-    assert "SPXUSD (US500) 2.40" in check.detail
-    assert "za duzo na limit: NSXUSD (US100) 10.00" in check.detail
-    assert "broker nie ma: GRXEUR" in check.detail
-    assert "mniejszy kontrakt" in check.detail
-    assert check.detail.count("GOLD.mini") == 1
+    assert said in check.detail
+    assert "pomoze mniejszy kontrakt albo wieksze saldo konta demo" in check.detail
+
+
+@pytest.mark.parametrize("code", ["inny", None])
+def test_a_measurement_that_does_not_fit_the_study_tells_nothing(desk, code):
+    """Neither one of another study nor one that is not there. What the broker lacks is known all the same."""
+    publish(desk, "EXPERIMENT", markets=["XAUUSD", "GRXEUR"])
+    if code:
+        measured(desk, code=code, XAUUSD=[0.4, 0.4])
+    small_contracts(desk)
+    detail = desk.checks()["symbols"].detail
+    assert "sygnal" not in detail
+    assert detail.endswith("limit na transakcje 2.50 USD; broker nie ma: GRXEUR")
+
+
+def test_the_published_study_judges_a_broker_of_the_guide_in_a_wild_month(desk):
+    """With the daily ranges of November 2026 a usual stop was too wide for 2.50 USD in every market. Some of
+    the studied signals fit all the same, unless the smallest positions are ten times as large.
+    """
+    home = desk.ctx.settings.home / "research"
+    home.mkdir()
+    for name in ("results.json", "stops.json"):
+        shutil.copy(Path(__file__).parents[1] / "research" / name, home / name)
+    desk.api.account["balance"] = 1000.0
+    names = {"XAUUSD": "XAUUSD", "SPXUSD": "US500", "NSXUSD": "US100", "GRXEUR": "DE40"}
+    ranges = {"XAUUSD": 93.8, "SPXUSD": 139.0, "NSXUSD": 858.0, "GRXEUR": 491.0}
+
+    def told(contract: float) -> str:
+        for market, symbol in names.items():  # the stand-in's prices swing by one percent a day
+            profit = "EUR" if market == "GRXEUR" else "USD"
+            desk.api.add(symbol, 100 * ranges[market], contract=contract, profit=profit)
+        return desk.checks()["symbols"].detail
+
+    small, usual = told(10.0), told(100.0)
+    assert "zloto 50% sygnalow, SPXUSD (US500) 10%, NSXUSD (US100) 0%, GRXEUR (DE40) 0%" in small
+    assert "razem okolo 14 transakcji miesiecznie" in small
+    assert "system nie zawrze zadnej transakcji" in usual
 
 
 def test_markets_of_strategies_that_will_not_trade_do_not_matter(desk):
     publish(desk, "REJECTED", markets=["SPXUSD", "GRXEUR"])
+    measured(desk)
     detail = desk.checks()["symbols"].detail
-    assert "uwaga" not in detail
-    assert "SPXUSD" not in detail
-
-
-def test_when_everything_fits_there_is_nothing_to_worry_about(desk):
-    publish(desk, "EXPERIMENT", markets=["SPXUSD"])
-    desk.api.add("US500", 6000.0, contract=10.0)
-    detail = desk.checks()["symbols"].detail
-    assert "SPXUSD (US500) 2.40" in detail
-    assert "uwaga" not in detail
+    assert detail.endswith("limit na transakcje 25.00 USD")
 
 
 def test_a_market_without_history_is_no_reason_to_stop(desk):
     publish(desk, "EXPERIMENT", markets=["SPXUSD"])
+    measured(desk, SPXUSD=[0.4, 0.4])
     desk.api.add("US500", 6000.0)
     read = desk.api.copy_rates_range
 
@@ -567,7 +646,8 @@ def test_a_market_without_history_is_no_reason_to_stop(desk):
     check = desk.checks()["symbols"]
     assert check.ok
     assert check.detail.startswith("uwaga")
-    assert "nie wiadomo: SPXUSD" in check.detail
+    assert "nie wiadomo: SPXUSD (swiece US500: terminal nie odpowiada" in check.detail
+    assert "transakcji miesiecznie" not in check.detail
 
 
 @pytest.mark.parametrize("for_demo", [False, True])
@@ -575,6 +655,8 @@ def test_the_limit_is_counted_from_the_part_that_the_desk_has(desk, for_demo):
     def limit() -> str:
         return desk.checks(for_demo=for_demo)["symbols"].detail
 
+    publish(desk, "EXPERIMENT")
+    measured(desk, XAUUSD=[0.6, 0.6])
     assert "25.00 USD" in limit()  # all of the account
     desk.configure("risk", capital=1000.0)
     assert "2.50 USD" in limit()
@@ -672,11 +754,13 @@ def test_a_broker_that_refuses_old_bars_is_asked_only_as_far_as_it_answers(desk)
     assert "-1" in failed["history"]
 
 
-def test_no_typical_stop_is_made_up_from_a_few_days(desk):
+def test_no_daily_range_is_made_up_from_a_few_days(desk):
+    publish(desk, "EXPERIMENT")
+    measured(desk, XAUUSD=[0.4, 0.4])
     keep_minutes(desk, 10)
-    failed = desk.failures()
-    assert list(failed) == ["symbols", "history"]
-    assert "za krotka historia" in failed["symbols"]
+    found = desk.checks()
+    assert [name for name, check in found.items() if not check.ok] == ["history"]
+    assert "nie wiadomo: XAUUSD (XAUUSD: za krotka historia" in found["symbols"].detail
 
 
 def test_a_history_with_holes_is_found(desk):
