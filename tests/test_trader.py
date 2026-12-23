@@ -1208,6 +1208,18 @@ def test_the_owner_hears_of_a_position_that_does_not_go_without_the_time_of_the_
     assert timeless.held() == []
 
 
+def test_an_empty_list_or_two_do_not_calm_the_owner_when_the_terminal_falls_silent_after_them(timeless):
+    """They can be wrong for a moment, and they would be the last thing that anybody has seen."""
+    (timeless.ctx.state_dir / "KILL").touch()
+    timeless.wait(2)
+    assert timeless.held() == []
+    assert 0 < timeless.trader._exit.empty < 5
+    timeless.api.broken["positions_get"] = -1
+    timeless.wait(70)
+    [by_hand] = [text for text in timeless.alarms() if "nie jest jeszcze zamknieta" in text]
+    assert "XAUUSD" in by_hand
+
+
 def test_nobody_else_loses_a_position_when_the_time_of_the_server_is_unknown(timeless):
     order = {"action": 1, "symbol": "XAUUSD", "type": 0, "volume": 0.01, "type_filling": 0}
     assert timeless.api.order_send(order | {"magic": 0, "comment": "", "sl": 3590.0}).retcode == 10009
@@ -4318,6 +4330,65 @@ def test_a_stop_that_comes_in_the_middle_of_an_order_leaves_nothing_behind(make,
     assert rig.trade["state"] == "CLOSED"
 
 
+def cut_the_next_change(monkeypatch) -> None:
+    """A stop comes when a change of the database has begun, and before the program has got hold of it."""
+    whole = Database.write
+
+    class Cut:
+        def __init__(self, db: Database) -> None:
+            self.change = whole(db)
+
+        def __enter__(self) -> None:
+            monkeypatch.setattr(Database, "write", whole)
+            self.change.__enter__()
+            raise KeyboardInterrupt
+
+        def __exit__(self, *_: object) -> None: ...
+
+    monkeypatch.setattr(Database, "write", lambda db: Cut(db))
+
+
+def test_a_stop_in_the_moment_in_which_a_change_of_the_books_begins_is_no_mistake(make, monkeypatch):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    step = Trader.step
+
+    def working(self):
+        if rig.clock.now() >= T + timedelta(minutes=2):
+            cut_the_next_change(monkeypatch)
+        step(self)
+
+    monkeypatch.setattr(Trader, "step", working)
+    trader.run(rig.ctx, rig.market())
+    assert (rig.trade["state"], rig.trade["exit_reason"]) == ("CLOSED", "KILL")
+    assert rig.alarms() == []
+
+
+def test_a_stop_in_the_moment_of_the_last_words_does_not_take_them_away(make, monkeypatch):
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    step, last_words = Trader.step, Trader._last_words
+
+    def broken(self):
+        if rig.clock.now() >= T + timedelta(minutes=2):
+            raise RuntimeError("proba")
+        step(self)
+
+    def said(self, *args, **more):
+        monkeypatch.setattr(Trader, "_last_words", last_words)
+        cut_the_next_change(monkeypatch)
+        self._last_words(*args, **more)
+
+    monkeypatch.setattr(Trader, "step", broken)
+    monkeypatch.setattr(Trader, "_last_words", said)
+    with pytest.raises(RuntimeError):
+        trader.run(rig.ctx, rig.market())
+    [alarm] = rig.alarms()
+    assert "RuntimeError: proba; nic nie jest otwarte" in alarm
+
+
 @pytest.mark.parametrize("function", ["positions_get", "history_deals_get", "account_info", "order_send"])
 def test_a_terminal_that_stumbles_while_the_desk_is_stopped_is_asked_again(make, function):
     rig = make()
@@ -4390,8 +4461,28 @@ def test_a_farewell_tries_as_often_as_there_is_time_for(trading, way, code, time
     assert trading.held() == []
 
 
-@pytest.mark.parametrize("account", ["hedging", "netting", "simulation"])
-def test_a_farewell_beside_two_positions_that_do_not_close_is_over_in_time(make, monkeypatch, account):
+def test_what_a_closing_order_has_done_is_looked_at_also_when_it_has_used_up_the_farewell(rig, monkeypatch):
+    """It was carried out at once, and only its answer has been lost."""
+    rig.until(T + timedelta(minutes=5))
+    rig.api.script(retcode=10012, fills_after=0)
+    send = rig.api.order_send
+
+    def slow(order):
+        rig.clock.advance(seconds=13)
+        return send(order)
+
+    monkeypatch.setattr(rig.api, "order_send", slow)
+    rig.trader.leave()
+    assert rig.held() == []
+    assert "nic nie jest otwarte" in rig.said("info")[-1]
+
+
+@pytest.mark.parametrize(
+    ("account", "code"),
+    [("hedging", 10018), ("hedging", 10012), ("netting", 10018), ("simulation", 10018)],
+    ids=["hedging", "no answer", "netting", "simulation"],
+)
+def test_a_farewell_beside_two_positions_that_do_not_close_is_over_in_time(make, monkeypatch, account, code):
     """One of them was refused a second before, so from then on there is always one that has its turn."""
     rig = make()
     rig.api.account["margin_mode"] = 0 if account == "netting" else 2
@@ -4411,7 +4502,7 @@ def test_a_farewell_beside_two_positions_that_do_not_close_is_over_in_time(make,
     send, sleep, executor = rig.api.order_send, rig.clock.sleep, rig.trader._books.executor
 
     def refused(order):
-        rig.api.script(retcode=10018)
+        rig.api.script(retcode=code)
         rig.clock.advance(seconds=0.5)
         return send(order)
 

@@ -1,5 +1,6 @@
 """Orders and what becomes of them, on the MetaTrader adapter with a broker that misbehaves on demand."""
 
+import copy
 import random
 import sqlite3
 from contextlib import closing
@@ -158,7 +159,7 @@ def test_the_owner_hears_that_the_broker_took_a_position_away(one):
     one.open()
     deals, by_stop = one.api.history_deals_get, one.api.DEAL_REASON_SL
     one.api.history_deals_get = lambda *a: tuple(
-        d._replace(reason=one.api.DEAL_REASON_SO) if d.reason == by_stop else d for d in deals(*a)
+        copy.replace(d, reason=one.api.DEAL_REASON_SO) if d.reason == by_stop else d for d in deals(*a)
     )
     one.api.price("XAUUSD", 3589.0)
     one.wait(5)
@@ -408,7 +409,7 @@ def test_an_order_filled_without_an_answer_is_found(rig, answer):
 @pytest.mark.parametrize("retcode", [10009, 10010])
 def test_an_answer_without_the_number_of_the_order_is_looked_up(rig, retcode):
     send = rig.api.order_send
-    rig.api.order_send = lambda request: send(request)._replace(order=0)
+    rig.api.order_send = lambda request: copy.replace(send(request), order=0)
     rig.api.script(retcode=retcode, volume=0.01)
     rig.open()
     [position] = rig.api.positions_get()

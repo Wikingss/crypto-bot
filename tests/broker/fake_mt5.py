@@ -264,7 +264,7 @@ class FakeMt5:
         self._deals: list[dict[str, Any]] = []
         self._past: list[tuple[datetime, list[_Open], int]] = []
         self._last_ticket = 9_000_000
-        self._piped = False
+        self._piped = self._met = False
         self._running = True
         self._error = (1, ERRORS[1])
         opened = clock.now() - timedelta(days=30)
@@ -378,7 +378,7 @@ class FakeMt5:
         if self.start_error is not None:
             self._fail(self.start_error)
             return False
-        self._piped = self._running = True
+        self._piped = self._met = self._running = True
         return True
 
     def shutdown(self) -> bool:
@@ -549,10 +549,10 @@ class FakeMt5:
         self._settle()
         self._error = (1, ERRORS[1])
         code = self.broken.get(function)
-        if not self._piped:
-            code = -5 if function == "symbols_get" else -10004
+        if not self._piped:  # this question needs to know the build, which the first connection tells
+            code = -5 if function == "symbols_get" and not self._met else -10004
         elif not self._running:
-            code, self._piped = -10001, False
+            code = -10001  # it holds on to the broken pipe until it is connected anew
         if code is not None:
             self._fail(code)
         return code is None

@@ -62,7 +62,7 @@ Wiersze zaczynające się od `!` wymagają uwagi. Dzień bez transakcji jest nor
 
 ## Wiadomości na telefonie
 
-Alarmy mają tytuł `Trading desk: ALARM`, pozostałe wiadomości `Trading desk`. Wiadomość może przyjść dwa razy, to nie jest osobne zdarzenie.
+Alarmy mają tytuł `Trading desk: ALARM`, pozostałe wiadomości `Trading desk`. Wiadomość może przyjść dwa razy, a przy zatrzymywaniu systemu nawet trzy. To nie są osobne zdarzenia. Gdy wiadomość ma kilka linii, najnowsza jest pierwsza.
 
 Alarmy i ostrzeżenia są też w panelu, na stronie Alerty. Nie ma tam podsumowań dnia (pokaże je `desk report`), wiadomości o starcie i o końcu kłopotu ani wiadomości `baza danych nie odpowiada`, bo wtedy nie ma jej gdzie zapisać.
 
@@ -107,7 +107,7 @@ Alarmy i ostrzeżenia są też w panelu, na stronie Alerty. Nie ma tam podsumowa
 | `nie udalo sie zrobic kopii bazy: …` (w podsumowaniu dnia) | Po tej sesji nie ma kopii. Handel działa dalej. | Sprawdź wolne miejsce, potem wpisz `desk backup`. |
 | `powiadomienie na telefon: nie dochodzi (…)` (w podsumowaniu dnia) | Przez jakiś czas nic nie docierało na telefon. Końca kłopotu nie ma ani w podsumowaniu, ani na stronie Alerty. Jeśli to podsumowanie przyszło na telefon, wiadomości znowu docierają. | Zaległe wiadomości przyjdą same. Gdy wpis wraca codziennie, porównaj adres w `.env` z nazwą w aplikacji ntfy. |
 | `nie moge przyjac wynikow badania …` (w podsumowaniu dnia) | Plik z wynikami badania jest uszkodzony albo ktoś go zmienił. Działają poprzednie wyniki. | Wpisz `git -C C:\desk checkout -- research`. System wczyta plik następnego dnia handlowego. `update.ps1` tego nie naprawi, bo zachowuje pliki zmienione na serwerze. Jeśli wpis wróci, prześlij go osobie, która poprawia program. |
-| `trader zatrzymany przez blad …` albo `nadzorca, …` | Błąd w programie. Przy pierwszym koniec wiadomości mówi, co z pozycjami, a handel startuje od nowa. Gdy błąd wraca z tą samą treścią, telefon dzwoni najwyżej co pół godziny. | Jeśli na końcu stoi `NIE UDALO SIE zamknac` albo `zlecenie bez odpowiedzi`, zrób najpierw to, co w części [Działaj od razu](#działaj-od-razu). Prześlij treść razem z plikami z `C:\desk\var\logs` osobie, która poprawia program. |
+| `trader zatrzymany przez blad …` albo `nadzorca, …` | Błąd w programie. Przy pierwszym koniec wiadomości mówi, co z pozycjami, a handel startuje od nowa. Gdy błąd wraca z tą samą treścią i nic nie zostaje otwarte, telefon dzwoni najwyżej co pół godziny. | Jeśli na końcu stoi `NIE UDALO SIE zamknac` albo `zlecenie bez odpowiedzi`, zrób najpierw to, co w części [Działaj od razu](#działaj-od-razu). Prześlij treść razem z plikami z `C:\desk\var\logs` osobie, która poprawia program. |
 | `liczba procesow, ktore nadal dzialaja` | System jest wyłączony, ale coś po nim zostało. | Uruchom serwer ponownie. |
 
 ### Nic nie musisz robić

@@ -1322,10 +1322,9 @@ def _ended(left: str, trouble: str, held: str = _UNKNOWN, asked: str = "") -> st
 
 def _to_the_end[T](farewell: Callable[[], T]) -> T:
     """Somebody may ask the program to stop, once, while it does so by itself. That changes nothing."""
-    try:
+    with suppress(KeyboardInterrupt):  # outside of it nothing holds a change of the database open any more
         return farewell()
-    except KeyboardInterrupt:
-        return farewell()
+    return farewell()
 
 
 def rescue(settings: Settings, clock: Clock) -> str:
@@ -1342,12 +1341,11 @@ def run(ctx: Context, market: Broker | None = None) -> None:
     with closing(market):
         desk = Trader(ctx, market)
         try:
-            try:
+            with suppress(KeyboardInterrupt):
                 while True:
                     desk.step()
                     ctx.clock.sleep(PAUSE)
-            except KeyboardInterrupt:
-                desk.leave()
+            desk.leave()  # not before the interrupted step has let go of the database
         except Exception as exc:
             _to_the_end(partial(desk.abandon, exc))
             raise

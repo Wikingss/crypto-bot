@@ -1374,6 +1374,28 @@ def test_a_position_that_cannot_be_closed_without_a_database_is_told(desk, orpha
     assert LOGIN not in answer.text
 
 
+def test_one_more_request_to_stop_gives_a_closing_without_a_database_no_more_time(desk, orphan, monkeypatch):
+    """The supervisor ends it by force fifteen seconds after its first request."""
+    spoil(monkeypatch, "damaged", orphan.clock)
+    orphan.terminal["trade_allowed"] = False
+    begun, sleep, start = list[datetime](), orphan.clock.sleep, orphan.initialize
+
+    def started(**options: Any) -> bool:
+        begun.append(orphan.clock.now())
+        return start(**options)
+
+    def asked(seconds: float) -> None:
+        sleep(seconds)
+        if begun and orphan.clock.now() - begun[0] >= timedelta(seconds=10):
+            monkeypatch.setattr(orphan.clock, "sleep", sleep)
+            signal.raise_signal(signal.SIGTERM)
+
+    monkeypatch.setattr(orphan, "initialize", started)
+    monkeypatch.setattr(orphan.clock, "sleep", asked)
+    assert "NIE UDALO SIE" in desk("run", clock=orphan.clock).err
+    assert timedelta(seconds=11) < orphan.clock.now() - begun[0] < timedelta(seconds=15)
+
+
 def test_a_trader_that_works_keeps_its_positions(desk, home, orphan, monkeypatch):
     """It has its own patience with the database, and two may never close the same thing."""
     spoil(monkeypatch, "locked", orphan.clock)

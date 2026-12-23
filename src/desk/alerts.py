@@ -140,8 +140,9 @@ class Alerts:
             self._moved(newest, now)
             return True
         while waiting := [event for event in found if not self._rung(event)]:
-            # the last message that may leave speaks for all the others
-            batch = waiting if self._free(now) <= 1 else waiting[:1]
+            # the last message that may leave speaks for all the others, and that of a farewell as well:
+            # a journal that takes no notes would stop it after the first one
+            batch = waiting if last or self._free(now) <= 1 else waiting[:1]
             text, urgent = _wording(batch, now, whole=last)
             if not self._phone.attempt(now, "POST", **self._message(text, urgent=urgent)):
                 return False
@@ -162,8 +163,11 @@ class Alerts:
         )
 
     def forget(self) -> None:
-        """The trader works again. What it says when it ends the next time is news, whatever it is."""
-        self._deaths.clear()
+        """The trader works again: positions that it cannot close the next time are news.
+
+        An end after which nothing was open is not. It may come back with every bar of the strategies.
+        """
+        self._deaths = [d for d in self._deaths if d.payload.get("open") == []]
 
     def _free(self, now: datetime) -> int:
         """How many messages may leave now."""

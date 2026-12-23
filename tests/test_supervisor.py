@@ -121,22 +121,48 @@ def test_after_ten_quiet_minutes_the_next_pause_is_short_again(desk):
     assert len(desk.internet.messages) == messages  # one death is nothing to call anybody about
 
 
-def test_the_same_last_words_are_news_again_after_the_trader_has_worked(desk):
+def dies(desk: Desk, end: str, **known: object) -> None:
+    """The trader ends with these words, and a minute goes by."""
+    payload = {"message": f"trader zatrzymany przez blad RuntimeError: proba; {end}", "traceback": "x"}
+    desk.db.log("trader", "error", payload | known, now=desk.clock.now(), severity="critical")
+    desk["trader"].code = 1
+    desk.run(60)
+
+
+@pytest.mark.parametrize(
+    ("end", "known"),
+    [
+        ("NIE UDALO SIE zamknac pozycji: XAUUSD", {"open": ["XAUUSD"]}),
+        ("nie wiadomo, czy cos jest otwarte", {}),
+    ],
+    ids=["left open", "nobody knows"],
+)
+def test_the_same_last_words_are_news_again_after_the_trader_has_worked(desk, end, known):
     """Its position was closed, and later another one could not be. Nobody waits half an hour for that."""
-
-    def dies() -> None:
-        payload = {"message": "NIE UDALO SIE zamknac pozycji: XAUUSD", "traceback": "x", "open": ["XAUUSD"]}
-        desk.db.log("trader", "error", payload, now=desk.clock.now(), severity="critical")
-        desk["trader"].code = 1
-        desk.run(60)
-
     desk.step()
-    dies()
-    dies()
+    dies(desk, end, **known)
+    dies(desk, end, **known)
     assert len(desk.internet.messages) == 1
     desk.run(660)
-    dies()
-    assert ["XAUUSD" in text for text in desk.internet.messages] == [True, True]
+    dies(desk, end, **known)
+    assert [end in text for text in desk.internet.messages] == [True, True]
+
+
+def test_an_error_that_leaves_nothing_open_rings_twice_an_hour_although_the_trader_works_in_between(desk):
+    """It can come back with every bar of the strategies."""
+    desk.step()
+    for _ in range(4):
+        dies(desk, "nic nie jest otwarte", open=[])
+        desk.run(14 * 60)
+    assert len(desk.internet.messages) == 2
+
+
+def test_the_other_processes_work_on_and_do_not_make_the_phone_forget(desk):
+    """It would ring every minute for a trader that keeps dying beside a position which cannot be closed."""
+    desk.run(15 * 60)
+    for _ in range(29):
+        dies(desk, "NIE UDALO SIE zamknac pozycji: XAUUSD", open=["XAUUSD"])
+    assert len([text for text in desk.internet.messages if "XAUUSD" in text]) == 1
 
 
 def test_a_program_that_cannot_be_started_does_not_stop_the_others(desk):
@@ -1041,10 +1067,19 @@ def test_the_farewell_hides_no_alarm_behind_another(desk, monkeypatch, flood):
     alarm(desk, "NIE UDALO SIE zamknac pozycji: EURUSD")
     stubborn(desk, monkeypatch)
     desk.supervisor.stop()
-    said = desk.internet.messages[before:]
-    assert len(said) == (1 if flood else 3)
+    [said] = desk.internet.messages[before:]
     for text in ("NIE UDALO SIE zamknac pozycji: EURUSD", "nadal dzialaja: 1", "desk zatrzymany"):
-        assert any(text in message for message in said)
+        assert text in said
+
+
+def test_a_journal_that_takes_nothing_more_still_gives_the_farewell_every_alarm(desk, monkeypatch):
+    desk.run(30)
+    for market in ("EURUSD", "XAUUSD"):
+        alarm(desk, f"NIE UDALO SIE zamknac pozycji: {market}")
+    out_of_reach(monkeypatch)
+    desk.supervisor.stop()
+    for text in ("pozycji: EURUSD", "pozycji: XAUUSD", "desk zatrzymany"):
+        assert any(text in message for message in desk.internet.messages)
 
 
 @pytest.mark.parametrize("times", [1, 1000], ids=["for a moment", "to the end"])

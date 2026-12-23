@@ -274,6 +274,17 @@ def test_whoever_comes_while_somebody_else_holds_the_file_waits(tmp_path: Path, 
             assert len(found.events()) == 1
 
 
+def test_a_healthy_journal_is_healthy_also_beside_somebody_who_writes(tmp_path: Path):
+    """`desk doctor` looks at it while the desk works, and `desk mode demo` refuses after a wrong answer."""
+    path = tmp_path / "desk.db"
+    other = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    with Database(path) as db, closing(other):
+        db.log("trader", "signal", {}, now=T0)
+        other.execute("BEGIN EXCLUSIVE")
+        threading.Timer(0.5, lambda: other.execute("ROLLBACK")).start()
+        assert db.verify_journal() == 1
+
+
 @pytest.mark.parametrize("slow", [False, True], ids=["as it is here", "slow"])
 @pytest.mark.parametrize("what", ["writing", "reading", "one row", "finishing"])
 def test_whoever_is_in_a_hurry_goes_by_the_clock(tmp_path: Path, monkeypatch, what, slow):

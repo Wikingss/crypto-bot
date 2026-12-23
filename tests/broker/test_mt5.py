@@ -1,5 +1,6 @@
 """The MetaTrader 5 adapter, driven through a stand-in for the package that answers like the real one."""
 
+import copy
 import ctypes
 import importlib
 import inspect
@@ -93,8 +94,8 @@ READ = {
 }
 #: Ways in which one field of an answer can be useless.
 HOLES = {
-    "None": lambda row, field: row._replace(**{field: None}),
-    "nan": lambda row, field: row._replace(**{field: math.nan}),
+    "None": lambda row, field: copy.replace(row, **{field: None}),
+    "nan": lambda row, field: copy.replace(row, **{field: math.nan}),
     "missing": lambda row, field: SimpleNamespace(**{k: v for k, v in row._asdict().items() if k != field}),
 }
 
@@ -105,7 +106,7 @@ def damage(api: FakeMt5, monkeypatch, function: str, change) -> None:
 
     def answer(*args):
         found = whole(*args)
-        return change(found) if hasattr(found, "_fields") else tuple(change(row) for row in found)
+        return change(found) if hasattr(found, "_asdict") else tuple(change(row) for row in found)
 
     monkeypatch.setattr(api, function, answer)
 
@@ -304,7 +305,7 @@ def test_nothing_is_answered_without_a_connection(api, name):
 def test_a_terminal_that_has_disappeared_gives_errors_until_the_next_connect(api, name):
     broker = connected(api)
     api.kill()
-    for _ in range(2):  # the package reports the broken pipe first and the missing one afterwards
+    for _ in range(2):  # the package holds on to the broken pipe
         with pytest.raises(BrokerError):
             QUESTIONS[name](broker)
     broker.connect()
@@ -454,7 +455,9 @@ def test_the_way_of_counting_positions_is_known(api, mode, hedging):
 @pytest.mark.parametrize(("field", "value"), [("margin_mode", 7), ("margin_mode", None), ("balance", None)])
 def test_an_account_that_makes_no_sense_is_an_error(api, monkeypatch, field, value):
     broken = api.account_info
-    monkeypatch.setattr(api, "account_info", lambda: (info := broken()) and info._replace(**{field: value}))
+    monkeypatch.setattr(
+        api, "account_info", lambda: (info := broken()) and copy.replace(info, **{field: value})
+    )
     with pytest.raises(BrokerError, match=field):
         connected(api)
 
@@ -570,7 +573,7 @@ def catch_up(api: FakeMt5) -> None:
         found = whole(symbol)
         if api.clock.now() - begun >= timedelta(seconds=3):
             return found
-        return found._replace(time_msc=yesterday.setdefault(symbol, found.time_msc - 86_400_000))
+        return copy.replace(found, time_msc=yesterday.setdefault(symbol, found.time_msc - 86_400_000))
 
     api.symbol_info_tick = tick
 
@@ -675,7 +678,7 @@ def test_a_quote_has_both_prices_and_the_moment_it_was_made(api, clock):
 def test_a_time_that_never_was_is_an_error(api, monkeypatch, function, never):
     broker = connected(api)
     broker.send(order())
-    damage(api, monkeypatch, function, lambda row: row._replace(time_msc=never))
+    damage(api, monkeypatch, function, lambda row: copy.replace(row, time_msc=never))
     with pytest.raises(BrokerError, match="nigdy nie pokazuje"):
         QUESTIONS[READ[function][0]](broker)
 
@@ -702,7 +705,7 @@ def test_an_old_quote_is_returned_with_its_old_time(api, clock):
 def test_a_quote_that_makes_no_sense_is_an_error(api, monkeypatch, broken):
     broker = connected(api)
     tick = api.symbol_info_tick
-    monkeypatch.setattr(api, "symbol_info_tick", lambda symbol: tick(symbol)._replace(**broken))
+    monkeypatch.setattr(api, "symbol_info_tick", lambda symbol: copy.replace(tick(symbol), **broken))
     with pytest.raises(BrokerError, match="XAUUSD: brak poprawnego notowania"):
         broker.quote("XAUUSD")
 
@@ -1423,7 +1426,7 @@ def test_an_order_that_could_not_be_prepared_was_certainly_not_sent(api, trouble
 
 def test_a_surprise_while_preparing_an_order_is_a_refusal_and_not_a_crash(api, monkeypatch):
     broker = connected(api)
-    damage(api, monkeypatch, "symbol_info", lambda info: info._replace(filling_mode=None))
+    damage(api, monkeypatch, "symbol_info", lambda info: copy.replace(info, filling_mode=None))
     for ask in (broker.check, broker.send):
         result = ask(order())
         assert result.outcome is Outcome.REJECTED
@@ -1796,7 +1799,7 @@ def test_a_fill_without_a_price_is_reported_without_one(api, monkeypatch, empty)
     broker = connected(api)
     whole = api.order_send
     monkeypatch.setattr(
-        api, "order_send", lambda r: whole(r)._replace(price=empty, volume=empty, deal=empty or 0)
+        api, "order_send", lambda r: copy.replace(whole(r), price=empty, volume=empty, deal=empty or 0)
     )
     result = broker.send(order())
     assert (result.outcome, result.price, result.volume, result.deal) == (Outcome.FILLED, 0.0, 0.0, 0)
@@ -1836,7 +1839,7 @@ def test_a_check_that_fails_says_why(api, changes, code):
 def test_a_check_passes_only_with_code_zero(api, monkeypatch, code):
     broker = connected(api)
     whole = api.order_check
-    monkeypatch.setattr(api, "order_check", lambda r: whole(r)._replace(retcode=code))
+    monkeypatch.setattr(api, "order_check", lambda r: copy.replace(whole(r), retcode=code))
     result = broker.check(order())
     assert (result.outcome, result.code) == (Outcome.REJECTED, code)
 
@@ -1844,7 +1847,7 @@ def test_a_check_passes_only_with_code_zero(api, monkeypatch, code):
 @pytest.mark.parametrize("code", [None, "0", 0.0, False])
 def test_a_check_with_an_unreadable_answer_is_a_refusal(api, monkeypatch, code):
     broker = connected(api)
-    damage(api, monkeypatch, "order_check", lambda answer: answer._replace(retcode=code))
+    damage(api, monkeypatch, "order_check", lambda answer: copy.replace(answer, retcode=code))
     result = broker.check(order())
     assert (result.outcome, result.code) == (Outcome.REJECTED, 0)
     assert "retcode" in result.message
@@ -1883,7 +1886,7 @@ def test_the_identifier_stays_when_the_broker_changes_the_ticket(api, monkeypatc
     broker.send(order())
     [before] = broker.positions()
     whole = api.positions_get
-    monkeypatch.setattr(api, "positions_get", lambda: tuple(p._replace(ticket=777) for p in whole()))
+    monkeypatch.setattr(api, "positions_get", lambda: tuple(copy.replace(p, ticket=777) for p in whole()))
     [after] = broker.positions()
     assert (after.ticket, after.identifier) == (777, before.identifier)
 
@@ -1891,7 +1894,7 @@ def test_the_identifier_stays_when_the_broker_changes_the_ticket(api, monkeypatc
 def test_the_side_of_a_position_is_not_guessed(api, monkeypatch):
     broker = connected(api)
     broker.send(order())
-    damage(api, monkeypatch, "positions_get", lambda position: position._replace(type=2))
+    damage(api, monkeypatch, "positions_get", lambda position: copy.replace(position, type=2))
     with pytest.raises(BrokerError, match="rodzaj pozycji"):
         broker.positions()
 
@@ -1931,7 +1934,9 @@ def test_costs_are_commission_swap_and_fee_together(api, monkeypatch, clock):
     broker.send(order())
     whole = api.history_deals_get
     charges = {"commission": -0.5, "swap": -0.3, "fee": 0.1}
-    monkeypatch.setattr(api, "history_deals_get", lambda *a: tuple(d._replace(**charges) for d in whole(*a)))
+    monkeypatch.setattr(
+        api, "history_deals_get", lambda *a: tuple(copy.replace(d, **charges) for d in whole(*a))
+    )
     [deal] = broker.deals(NOW - timedelta(days=1), clock.now() + timedelta(seconds=1))
     assert deal.costs == pytest.approx(-0.7)
 
@@ -1987,7 +1992,7 @@ def test_the_reason_of_a_deal_is_the_name_used_by_the_package(api, monkeypatch, 
     broker.send(order())
     whole, number = api.history_deals_get, CONSTANTS[f"DEAL_REASON_{name}"]
     monkeypatch.setattr(
-        api, "history_deals_get", lambda *a: tuple(d._replace(reason=number) for d in whole(*a))
+        api, "history_deals_get", lambda *a: tuple(copy.replace(d, reason=number) for d in whole(*a))
     )
     assert broker.deals(NOW, clock.now() + timedelta(seconds=1))[0].reason == name
 
@@ -1995,7 +2000,7 @@ def test_the_reason_of_a_deal_is_the_name_used_by_the_package(api, monkeypatch, 
 def test_a_reason_added_by_a_newer_terminal_does_not_hide_the_deal(api, monkeypatch, clock):
     broker = connected(api)
     broker.send(order())
-    damage(api, monkeypatch, "history_deals_get", lambda deal: deal._replace(reason=42))
+    damage(api, monkeypatch, "history_deals_get", lambda deal: copy.replace(deal, reason=42))
     assert broker.deals(NOW, clock.now() + timedelta(seconds=1))[0].reason == "42"
 
 
@@ -2003,7 +2008,7 @@ def test_a_reason_added_by_a_newer_terminal_does_not_hide_the_deal(api, monkeypa
 def test_only_a_deal_that_does_nothing_but_open_is_an_entry(api, monkeypatch, clock, name):
     broker = connected(api)
     broker.send(order())
-    damage(api, monkeypatch, "history_deals_get", lambda deal: deal._replace(entry=CONSTANTS[name]))
+    damage(api, monkeypatch, "history_deals_get", lambda deal: copy.replace(deal, entry=CONSTANTS[name]))
     [deal] = broker.deals(NOW, clock.now() + timedelta(seconds=1))
     assert deal.is_entry is (name == "DEAL_ENTRY_IN")
 

@@ -35,6 +35,13 @@ jobs:
       - run: uv run --no-sync pytest -n logical --dist worksteal --durations=25
         env:
           TMPDIR: ${{ runner.temp }} # on Windows this disk is much faster than that of the system
+      - name: Test the connection and the orders once more, through the real MetaTrader5 package
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: >
+          uv run --no-sync python -m pytest -n logical --dist worksteal -p tests.broker.through_package
+          tests/broker/test_mt5.py tests/test_execution.py tests/test_tryout.py
+        env:
+          TMPDIR: ${{ runner.temp }}
 
   dashboard:
     name: Dashboard

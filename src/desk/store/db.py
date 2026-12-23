@@ -242,7 +242,8 @@ class Database:
     def verify_journal(self) -> int:
         """Recompute the whole chain; returns the number of events or raises at the first bad one."""
         prev, count = _GENESIS, 0
-        for r in self._connection().execute("SELECT * FROM events ORDER BY id"):
+        rows = self._patiently(lambda: self._connection().execute("SELECT * FROM events ORDER BY id"))
+        for r in rows:
             fields = [r["ts"], r["actor"], r["kind"], r["severity"], r["ref"], r["payload"]]
             if r["prev_hash"] != prev or r["hash"] != _hash(prev, fields):
                 raise JournalBroken(f"dziennik zmieniony poza programem, wpis {r['id']}")
