@@ -12,7 +12,7 @@ jobs:
   terminal:
     name: A real MetaTrader 5 terminal
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       WITH_ACCOUNT: ${{ secrets.MT5_LOGIN != '' }}
     defaults:

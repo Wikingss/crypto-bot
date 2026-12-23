@@ -33,7 +33,7 @@ Liczby i sposób sprawdzania: [TESTY.md](TESTY.md).
 
 | Co | Kiedy się okaże |
 |---|---|
-| Zlecenie przez prawdziwy terminal i prawdziwego brokera | `desk try-order`, [punkt 10 instalacji](INSTALACJA.md#10-włączenie-zleceń-na-demo) |
+| Zlecenie przez prawdziwy terminal i prawdziwego brokera | w [darmowej próbie bez serwera](INSTALACJA.md#najpierw-za-darmo-próba-bez-serwera) albo dopiero w [punkcie 10 instalacji](INSTALACJA.md#10-włączenie-zleceń-na-demo) |
 | Czy Twój broker ma dość małe pozycje na 1000 USD i czy nie jest za drogi | `desk doctor` po zalogowaniu, linie `symbols` i `spreads` |
 | Jakość i prawdziwy koszt przeglądów AI | pierwszy dzień z kluczem; limit 0,50 USD dziennie działa od pierwszego zapytania |
 | Praca bez przerwy dłużej niż @LONGEST@ | pierwszy tydzień w symulacji |

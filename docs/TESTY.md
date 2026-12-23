@@ -95,7 +95,7 @@ Osobno jeden dzień z czterema strategiami powtórzono setki razy. Za każdym ra
 | Wiadomości na telefon (ntfy) i zewnętrzny strażnik (healthchecks.io) | Działają, także polskie litery. |
 | Serwer Claude API | Tylko odmowa przy zmyślonym kluczu, rozpoznana poprawnie. Prawdziwej odpowiedzi modelu nie było. |
 
-Ten sam przebieg z terminalem potrafi więcej, gdy w ustawieniach repozytorium (Settings, Secrets and variables, Actions) są trzy sekrety z rachunkiem **demo**: `MT5_LOGIN`, `MT5_PASSWORD` i `MT5_SERVER`. Loguje wtedy terminal, wysyła jedno zlecenie próbne i przez kilka minut prowadzi cały system w symulacji. Tej części nikt jeszcze nie uruchomił.
+Ten sam przebieg z terminalem potrafi więcej, gdy dostanie rachunek **demo**: loguje terminal, wysyła jedno zlecenie próbne i przez kilka minut prowadzi cały system w symulacji. Na prawdziwym rachunku nikt tego jeszcze nie uruchomił, tylko na udawanym brokerze. Jak to zrobić, mówi [INSTALACJA.md](INSTALACJA.md#najpierw-za-darmo-próba-bez-serwera).
 
 ## Niezależne przeglądy
 

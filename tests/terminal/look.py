@@ -113,11 +113,24 @@ def leave():
     say(f"--- closed: {said} after {time.monotonic() - begun:.1f} s, processes {pids()}")
 
 
-def desk(*words, limit=300):
+def desk(*words, limit=600):
+    """What the program says, which then stands in the log too, and its exit code."""
     say("--- desk", *words)
-    ended = subprocess.run([*DESK, *words], cwd=ROOT, check=False, timeout=limit)
+    ended = subprocess.run(
+        [*DESK, *words], cwd=ROOT, check=False, timeout=limit, encoding="utf-8", errors="replace",
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ | {"PYTHONIOENCODING": "utf-8"},
+    )  # fmt: skip
+    print(ended.stdout, end="", flush=True)
     say("--- exit code", ended.returncode)
-    return ended.returncode
+    return ended.stdout, ended.returncode
+
+
+def tell(verdict, answer=""):
+    """For the owner, on the page of the run. GitHub hides the secrets there as it does in the log."""
+    say(verdict)
+    page = Path(os.environ.get("GITHUB_STEP_SUMMARY") or WORK / "summary.md")
+    with page.open("a", encoding="utf-8") as summary:
+        summary.write(f"## {verdict}\n\n" + (f"```\n{answer.strip()}\n```\n\n" if answer else ""))
 
 
 def configure(login=0, server=""):
@@ -205,6 +218,7 @@ def log_in(login, password, server):
 
 def with_account(login, password, server):
     if not log_in(login, password, server):
+        tell("Terminal nie zalogował się na rachunek, sprawdź trzy sekrety: numer, hasło i nazwę serwera")
         return 1
     questions()
     # an ordinary window of the terminal that waits for a person: Tools, Options
@@ -225,30 +239,42 @@ def with_account(login, password, server):
 
     configure(login, server)
     desk("doctor")
-    failed = desk("try-order")
+    answer, failed = desk("try-order")
+    tell("Zlecenie NIE przeszło całej drogi" if failed else "Zlecenie przeszło całą drogę", answer)
 
     leave()  # the desk has to find its way back by itself: the terminal remembers the account
     log = WORK / "up.log"
     working = supervisor.spawn([*DESK, "up"], log, ROOT)
     for _ in range(3):
         time.sleep(150)
-        desk("status")
+        answer, _ = desk("status")
+    tell("Cały system po kilku minutach symulacji", answer)
     say("the desk ends:", supervisor.end([working], SystemClock()) == [])
     desk("report")
     desk("verify")
     for file in [log, *sorted((ROOT / "var/logs").glob("*.log"))]:
-        say(file.name, *file.read_text(encoding="utf-8", errors="replace").splitlines()[-40:], sep="\n    ")
+        lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
+        say("\n    ".join([file.name, *lines[-40:]]))
     leave()
     return failed
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    secrets = {name: os.environ.get(name, "").strip() for name in ("MT5_LOGIN", "MT5_PASSWORD", "MT5_SERVER")}
+    missing = [name for name, value in secrets.items() if not value]
+    by_hand = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    if missing and (by_hand or len(missing) < len(secrets)):  # a green run without an order would deceive
+        tell(f"Zlecenia nie wysłano, brakuje sekretów: {', '.join(missing)}")
+        return 1
+    if not missing and not secrets["MT5_LOGIN"].isdecimal():
+        tell("Zlecenia nie wysłano, sekret MT5_LOGIN to sam numer rachunku, bez liter i spacji")
+        return 1
     without_account()
-    secrets = [os.environ.get(f"MT5_{name}", "") for name in ("LOGIN", "PASSWORD", "SERVER")]
-    if all(secrets):
-        return with_account(*secrets)
-    say("no account in the secrets of the repository, so this is all")
-    return 0
+    if missing:
+        say("no account in the secrets of the repository, so this is all")
+        return 0
+    return with_account(*secrets.values())
 
 
 if __name__ == "__main__":

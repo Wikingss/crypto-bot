@@ -17,6 +17,20 @@ Chcesz najpierw zobaczyć, jak to działa? Punkty 3–6 możesz przejść na zwy
 | Klucz [Claude API](https://platform.claude.com/) (nieobowiązkowy) | najwyżej 5 USD miesięcznie, tyle przepuszcza program |
 | Aplikacja [ntfy](https://ntfy.sh/) na telefon i konto [healthchecks.io](https://healthchecks.io/) (alarmy) | 0 |
 
+## Najpierw za darmo: próba bez serwera
+
+Zanim zapłacisz za serwer, możesz sprawdzić to, czego nikt jeszcze nie sprawdził: czy zlecenie przechodzi przez prawdziwy terminal. GitHub włącza wtedy na chwilę komputer z Windows i MetaTraderem, loguje go na Twoje demo, kupuje i od razu zamyka najmniejszą pozycję, a potem przez kilka minut prowadzi cały system w symulacji.
+
+1. Zainstaluj na telefonie aplikację **MetaTrader 5**. Na liście rachunków wybierz **Open an account** (na iPhonie **New Account**) i wpisz `MetaQuotes`.
+2. Stuknij serwer `MetaQuotes-Demo`, potem **Demo account**. Wypełnij formularz swoimi danymi, włącz **Use hedge in trading** i wybierz wpłatę około 10 000 USD. Na koniec stuknij **Register**.
+3. Z ostatniego ekranu zapisz numer (**Login**) i hasło (**Password**).
+4. Na GitHubie [dodaj trzy sekrety](https://github.com/Wikingss/crypto-bot/settings/secrets/actions/new), każdy osobno: `MT5_LOGIN` to numer, `MT5_PASSWORD` to hasło, a `MT5_SERVER` to `MetaQuotes-Demo`. Zapisanych sekretów GitHub nikomu już nie pokazuje.
+5. W dzień roboczy między 9:00 a 21:00 otwórz [próbę z terminalem](https://github.com/Wikingss/crypto-bot/actions/workflows/terminal.yml) i kliknij **Run workflow**. Trwa około 20 minut.
+
+**Sprawdzenie:** próba ma zielony znak, a na jej stronie stoi `Zlecenie przeszło całą drogę`. Przy czerwonym znaku ta sama strona mówi, co się nie udało, w linii z `BLAD`.
+
+Ten rachunek nadaje się tylko do tej próby. MetaQuotes to nie broker, a indeksami [nie da się tam handlować](https://www.mql5.com/en/forum/522015). Na cały miesiąc wybierz brokera z punktu 3.
+
 ## 1. Serwer
 
 Zamów serwer z **Windows Server 2022 albo 2025**, w Polsce lub w Niemczech. Ceny z 22 grudnia 2026:
