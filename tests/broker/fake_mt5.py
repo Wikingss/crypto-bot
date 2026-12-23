@@ -574,9 +574,13 @@ class FakeMt5:
     def _parse(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any] | None:
         """The package's own reading of a request: strict about types, blind to unknown keys."""
         self._error = (1, ERRORS[1])
-        if (len(args) == 1) == bool(kwargs) or len(args) > 1 or (args and not isinstance(args[0], dict)):
+        if args and kwargs:
+            return self._fail(-2, "Unnamed arguments not allowed")
+        if not kwargs and len(args) != 1:
+            return self._fail(-2, "Invalid number of arguments")
+        given = kwargs or args[0]
+        if not isinstance(given, dict):
             return self._fail(-2)
-        given = args[0] if args else kwargs
         request: dict[str, Any] = {}
         for name in TradeRequest._fields:
             default: Any = "" if name in _TEXTS else 0.0 if name in _FLOATS else 0

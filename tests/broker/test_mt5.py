@@ -1,5 +1,6 @@
 """The MetaTrader 5 adapter, driven through a stand-in for the package that answers like the real one."""
 
+import ctypes
 import importlib
 import inspect
 import math
@@ -133,22 +134,48 @@ def test_the_numbers_in_the_file_are_those_of_the_package(package):
     assert {name: getattr(package, name) for name in CONSTANTS} == CONSTANTS
 
 
-class Listening:
-    """The stand-in, and word for word everything that it is asked."""
+#: What a function written in C is given: itself, the arguments, and the keywords or nothing.
+IN_C = ctypes.PYFUNCTYPE(ctypes.py_object, ctypes.py_object, ctypes.py_object, ctypes.c_void_p)
 
-    def __init__(self, api: FakeMt5) -> None:
-        self.api, self.asked = api, []
 
-    def __getattr__(self, name: str):
-        found = getattr(self.api, name)
-        if name.isupper():
-            return found
+class Definition(ctypes.Structure):
+    _fields_ = [
+        ("name", ctypes.c_char_p), ("function", IN_C), ("flags", ctypes.c_int), ("doc", ctypes.c_char_p),
+    ]  # fmt: skip
 
-        def ask(*args, **kwargs):
-            self.asked.append((name, args, kwargs))
-            return found(*args, **kwargs)
 
-        return ask
+def written_in_c(keywords: list[bool]):
+    """A function that writes down whether it is called with keywords, and has no answer.
+
+    One written in Python would not do: it cannot tell `f(x, **{})` from `f(x)`, but the package can.
+    """
+    definition = Definition(b"f", IN_C(lambda _, args, given: keywords.append(given is not None)), 3, None)
+    make = ctypes.PYFUNCTYPE(ctypes.py_object, ctypes.c_void_p, ctypes.py_object, ctypes.py_object)
+    function = make(("PyCFunction_NewEx", ctypes.pythonapi))(ctypes.addressof(definition), None, None)
+    return function, definition  # which has to live as long as the function
+
+
+#: Every function of the package that the desk calls once it is connected.
+CALLED = [
+    *READ, "symbol_select", "copy_rates_range", "order_calc_profit", "order_calc_margin", "order_check",
+    "order_send",
+]  # fmt: skip
+
+
+def heard(broker: Mt5Broker, api: FakeMt5, monkeypatch, function: str, instead) -> set[int]:
+    """The codes of the errors that the desk hears when one function is another one. It calls it itself."""
+    assert broker.send(order()).outcome is Outcome.FILLED
+    [position] = broker.positions()
+    api.symbols["XAUUSD"]["select"] = function != "symbol_select"
+    monkeypatch.setattr(api, function, instead)
+    codes = set()
+    for question in QUESTIONS.values():
+        try:
+            question(broker)
+        except BrokerError as exc:
+            codes.add(exc.code)
+    answers = broker.check(order()), broker.send(order()), broker.send(closing(position))
+    return codes | {answer.code for answer in answers if answer.outcome is not Outcome.FILLED}
 
 
 @pytest.fixture(params=PACKAGES.values(), ids=PACKAGES.keys())
@@ -159,25 +186,34 @@ def package(request):
     return request.param
 
 
-def test_the_package_takes_every_question_in_the_form_in_which_the_desk_asks_it(package, api):
-    """It reads what it is asked before it looks for the terminal, so this needs no account."""
-    listening = Listening(api)
-    broker = Mt5Broker(CHOSEN, api.clock, listening)
-    broker.connect()
-    for question in QUESTIONS.values():
-        question(broker)
-    assert broker.check(order()).code == 0
-    assert broker.send(order()).outcome is Outcome.FILLED
-    [position] = broker.positions()
-    assert broker.send(closing(position)).outcome is Outcome.FILLED
-    asked = [question for question in listening.asked if question[0] not in ("initialize", "shutdown")]
-    assert {name for name, *_ in asked} == {*READ, "copy_rates_range"} | {
-        "order_calc_profit", "order_calc_margin", "order_check", "order_send",
-    }  # fmt: skip
-    for name, args, kwargs in asked:
-        assert not getattr(package, name)(*args, **kwargs)
-        # only the list of symbols answers with something else when there is no terminal
-        assert package.last_error()[0] == (-5 if name == "symbols_get" else -10004), (name, args)
+@pytest.mark.parametrize("function", CALLED)
+def test_the_package_takes_every_question_from_the_desk(package, api, monkeypatch, function):
+    """It reads what it is asked before it looks for the terminal, so this needs no account.
+
+    The desk has to call it itself: an order that the package takes from a test it can still refuse
+    from the desk, because of the way in which the call is written.
+    """
+    broker = connected(api)
+    monkeypatch.setattr(api, "last_error", package.last_error)
+    # only the list of symbols answers with something else when there is no terminal
+    expected = {-5 if function == "symbols_get" else -10004}
+    assert heard(broker, api, monkeypatch, function, getattr(package, function)) == expected
+
+
+@pytest.mark.parametrize("function", CALLED)
+def test_the_desk_gives_no_keywords_where_it_has_none(api, monkeypatch, function):
+    """The package refuses an order beside keywords, also beside none at all: `order_check(order, **{})`."""
+    keywords: list[bool] = []
+    instead, _definition = written_in_c(keywords)
+    heard(connected(api), api, monkeypatch, function, instead)
+    assert keywords
+    assert not any(keywords)
+
+
+@pytest.mark.parametrize("function", ["order_send", "order_check"])
+def test_the_package_refuses_an_order_beside_keywords(package, function):
+    assert getattr(package, function)(RAW, volume=0.02) is None
+    assert package.last_error() == (-2, "Unnamed arguments not allowed")
 
 
 def test_the_adapter_uses_the_numbers_of_the_package():

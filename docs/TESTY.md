@@ -94,7 +94,7 @@ Osobno jeden dzień z czterema strategiami powtórzono setki razy. Za każdym ra
 | Co | Wynik |
 |---|---|
 | MetaTrader 5, wersja 6416, na Windows Server 2025 ([przebieg](https://github.com/Wikingss/crypto-bot/actions/runs/51143252511)) | Instaluje się bez pytań. Nadzorca zamyka go grzecznie w 2 sekundy, także gdy wiszą w nim okna, a program sam uruchamia go od nowa. Bez zalogowanego rachunku nie wpuszcza programu, a `desk doctor` mówi, co zrobić. |
-| Biblioteka MetaTrader5 5.0.6231 na Windows Server 2025, bez uruchomionego terminala | Przyjmuje zlecenia i pytania w takiej postaci, w jakiej wysyła je program, a błędne odrzuca tak samo jak udawany terminal. Odpowiedzi mają te same pola. |
+| Biblioteka MetaTrader5 5.0.6231 na Windows Server 2025, bez uruchomionego terminala | Ta próba wykryła najgroźniejszy błąd ze wszystkich: biblioteka odrzucała sprawdzenie każdego zlecenia, więc na prawdziwym terminalu system nie otworzyłby żadnej transakcji. Udawany terminal tego nie pokazywał. Po naprawie biblioteka przyjmuje wszystkie zlecenia i pytania programu, a błędne odrzuca tak samo jak udawany terminal. Odpowiedzi mają te same pola. |
 | Strony Fed, EBC, BEA i ForexFactory | Czytane poprawnie. Terminy posiedzeń Fed zgadzają się z tymi w programie. |
 | Wiadomości na telefon (ntfy) i zewnętrzny strażnik (healthchecks.io) | Działają, także polskie litery. |
 | Serwer Claude API | Tylko odmowa przy zmyślonym kluczu, rozpoznana poprawnie. Prawdziwej odpowiedzi modelu nie było. |
@@ -112,6 +112,7 @@ Znaleźli razem ponad 250 błędów i braków. Najgroźniejsze, wszystkie napraw
 - Wpłata na rachunek wyłączała limit straty dnia, a system mógł wziąć własny zysk za wpłatę.
 - Gdy baza albo terminal stanęły między decyzją a zleceniem, zlecenie wychodziło po nowej cenie, ale ze starą wielkością.
 - Gdy broker nie pokazywał historii transakcji, wyłącznik awaryjny nie zamykał pozostałych pozycji.
+- Gdy terminal padł w trakcie zlecenia, a zaraz potem ktoś włączył symulację, pozycja na demo zostawała bez opieki i bez słowa.
 - Po świątecznym piątku pozycja na DAX-ie zostawała na weekend.
 - Tabela zarobków opisywała inny zestaw strategii niż ten, który będzie działał na demo.
 

@@ -4498,6 +4498,15 @@ def test_what_is_closed_in_the_last_second_is_not_called_open(trading, lag):
     assert lasted(trading, begun) <= 14
 
 
+def test_who_has_closed_everything_does_not_wait_for_the_end(rig):
+    """The supervisor starts the program anew all the sooner."""
+    rig.until(T + timedelta(minutes=5))
+    begun = rig.clock.now()
+    rig.trader.abandon(RuntimeError("proba"))
+    assert rig.held() == []
+    assert lasted(rig, begun) < 8
+
+
 def test_an_empty_list_in_the_last_second_is_looked_at_again(rig):
     """The terminal finds its server again just in time, and its list of positions comes a moment later."""
     rig.until(T + timedelta(minutes=5))
@@ -4519,6 +4528,7 @@ def test_an_empty_list_in_the_last_second_is_looked_at_again(rig):
     rig.trader.abandon(RuntimeError("proba"))
     assert empty
     assert rig.held() == []
+    assert lasted(rig, begun) < 15
     assert rig.alarms()[-1] == "trader zatrzymany przez blad RuntimeError: proba; nic nie jest otwarte"
 
 

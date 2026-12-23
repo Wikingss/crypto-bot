@@ -251,7 +251,9 @@ class Mt5Broker:
         if self._down:
             raise BrokerError(self._down)
         try:
-            answer = getattr(self._api, function)(*args, **kwargs)
+            question = getattr(self._api, function)
+            # written in C, it sees `**kwargs` also when they are empty, and then refuses to check an order
+            answer = question(*args, **kwargs) if kwargs else question(*args)
             if answer is not None and answer is not False:
                 return answer
             code, reason = self._last_error()
