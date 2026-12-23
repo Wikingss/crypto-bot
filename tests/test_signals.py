@@ -162,9 +162,24 @@ def test_a_suspended_strategy_wants_nothing_new_but_still_closes(ear):
 
 
 def test_a_strategy_without_its_whole_memory_is_not_asked(ear):
-    assert ear.hear(T + timedelta(seconds=2), entry(Wish(memory=90))) == []
-    assert "historii" in ear.signals.troubles["XAUUSD"]
-    assert "90" in ear.signals.troubles["XAUUSD"]
+    long, longer, short = entry(Wish(memory=90)), entry(Wish(memory=120), name="b"), entry(Wish(), name="c")
+    now = T + timedelta(seconds=2)
+    assert ear.hear(now, long, longer) == []
+    assert ear.signals.lacking([long, longer, short], (), now) == {
+        "XAUUSD": f"za malo historii, {longer.id} potrzebuje 120 dni"  # enough for this one is enough for all
+    }
+    assert not ear.signals.able([long, longer], now)
+    assert ear.signals.able([long, short], now)
+    assert ear.signals.lacking([short], (), now) == {}
+
+
+def test_a_market_whose_history_is_still_being_loaded_lacks_it(market):
+    signals = Signals({}, ())
+    assert signals.lacking([entry(Wish())], ["XAUUSD"], T) == {"XAUUSD": "wczytywanie historii"}
+    signals.troubles["XAUUSD"] = "terminal nie odpowiada"
+    assert signals.lacking([entry(Wish())], ["XAUUSD"], T) == {"XAUUSD": "terminal nie odpowiada"}
+    assert signals.lacking([entry(Wish())], (), T) == {}  # the broker does not have this market at all
+    assert not signals.able([entry(Wish())], T)
 
 
 def test_a_market_without_history_is_asked_again_and_does_not_stop_the_others(market):

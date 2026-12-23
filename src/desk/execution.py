@@ -138,6 +138,8 @@ class Executor:
         self._troubles: dict[str, _Trouble] = {}
         self._present: dict[str, tuple[_Trouble, str]] = {}
         self._attempts: dict[str, _Attempts] = {}
+        self._unwritten: list[str] = []
+        """Reasons to stop that the database has not taken yet. Nobody else knows them."""
         # the program has just started, so whatever the books say, nothing is being sent now
         for row in self._rows("PENDING"):
             self._set(row["id"], state="ABANDONED", message="program zatrzymal sie przed wyslaniem")
@@ -183,6 +185,7 @@ class Executor:
         if answer.outcome is Outcome.FILLED:
             self._set(name, state="SENT")
             answer = self._ask(self._broker.send, request)
+            self._judge(request, answer)
         said = {"code": answer.code, "message": answer.message, "broker_order": answer.order or None}
         if answer.outcome is Outcome.REJECTED:
             self._set(name, state="REJECTED", **said)
@@ -222,6 +225,7 @@ class Executor:
         if answer.outcome is Outcome.UNKNOWN:  # the last order may still be on its way
             pause = max(pause, _PAUSE_IN_DOUBT)
         self._attempts[name] = _Attempts(count + 1, self._clock.now(), timedelta(seconds=pause))
+        self._judge(request, answer)
         self._note("close", request, answer)
 
     def _look_for(self, name: str) -> None:
@@ -238,8 +242,15 @@ class Executor:
         except BrokerError as exc:  # by contract only for a senseless request, which has not left
             return OrderResult(Outcome.REJECTED, exc.code, str(exc))
 
+    def _judge(self, request: OrderRequest, answer: OrderResult) -> None:
+        """An answer that nobody understands stops the desk until a person has read it.
+
+        This is the first thing to be written down after an answer, because nobody comes back to it.
+        """
+        if answer.outcome is Outcome.UNKNOWN and answer.code >= 0 and answer.code not in _WAITING:
+            self._halt(f"nierozpoznana odpowiedz brokera na zlecenie {request.symbol}: {answer.message}")
+
     def _note(self, action: str, request: OrderRequest, answer: OrderResult) -> None:
-        """Journal an answer. One that nobody understands stops the desk until a person has read it."""
         code, severity = answer.code, "info"
         if answer.outcome is Outcome.UNKNOWN:
             severity = "warning"
@@ -256,9 +267,6 @@ class Executor:
             "price": answer.price,
             "volume": answer.volume,
         }
-        # the halt comes first, because nobody comes back to it when the entry cannot be written
-        if answer.outcome is Outcome.UNKNOWN and code >= 0 and code not in _WAITING:
-            self._halt(f"nierozpoznana odpowiedz brokera na zlecenie {request.symbol}: {answer.message}")
         self._log("order", payload, ref=request.intent_id, severity=severity)
 
     # -- books against broker --------------------------------------------------------------------
@@ -269,6 +277,7 @@ class Executor:
         Only a list of positions is needed for it. Whatever else gets no answer concerns one trade, stays
         in doubt and keeps nobody from closing the others.
         """
+        self._write_halts()
         now, self._present = self._clock.now(), {}
         shown = {p.identifier: p for p in self._broker.positions()}
         for row in self._rows("PENDING"):
@@ -519,7 +528,14 @@ class Executor:
         self._present[key] = (trouble, text)
 
     def _halt(self, reason: str) -> None:
-        self._book.halt(reason, now=self._clock.now())
+        if reason not in self._unwritten:
+            self._unwritten.append(reason)
+        self._write_halts()
+
+    def _write_halts(self) -> None:
+        while self._unwritten:
+            self._book.halt(self._unwritten[0], now=self._clock.now())
+            del self._unwritten[0]  # not before: a busy database would swallow it
 
     def _log(self, kind: str, payload: Mapping[str, Any], *, ref: str = "", severity: str = "info") -> None:
         self._db.log(_ACTOR, kind, payload, now=self._clock.now(), ref=ref, severity=severity)

@@ -474,6 +474,34 @@ def test_an_answer_that_nobody_knows_stops_the_desk_also_when_nobody_can_write_i
     assert one.halted
 
 
+@pytest.mark.parametrize("what", ["open", "close"])
+def test_a_halt_is_not_lost_when_the_database_is_held_from_the_answer_on(one, monkeypatch, what):
+    """Nobody else knows the answer, so the reason waits in memory until it can be written down."""
+    if what == "close":
+        one.open()
+    write, held = Database.write, []
+
+    def refused(db):
+        if held:
+            raise sqlite3.OperationalError("database is locked")
+        return write(db)
+
+    monkeypatch.setattr(Database, "write", refused)
+    with monkeypatch.context() as during:
+        send = one.api.order_send
+        during.setattr(one.api, "order_send", lambda order: (held.append(order), send(order))[1])
+        one.api.script(retcode=10999, fills_after=0)
+        act = one.open if what == "open" else lambda: one.desk.close(one.desk.holdings[0], ExitReason.TIME)
+        with pytest.raises(sqlite3.OperationalError):
+            act()
+    held.clear()
+    one.wait(5)
+    assert "nierozpoznana odpowiedz" in one.halted
+    assert len(one.alarms()) == 1
+    assert one.intent["state"] == ("OPEN" if what == "open" else "CLOSED")
+    assert len(one.api.sent) == (1 if what == "open" else 2)
+
+
 # -- positions that cannot be trusted ----------------------------------------------------------------
 
 

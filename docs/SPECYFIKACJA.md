@@ -109,7 +109,9 @@ Każdy musi być spełniony. Nazwy są takie jak w dzienniku i w panelu.
 
 Gdy przeszkadza tylko coś, co może minąć samo w kilka sekund (`connection`, `books`, `quote`, `spread`, `stop_distance`, `broker`), pytanie jest powtarzane, dopóki sygnał żyje. System czeka też na pozycję, która właśnie się zamyka. Każda inna odmowa jest ostateczna i ma swój wpis, także sygnał, o którym program dowiedział się za późno.
 
-Gdy warunki wspólne dla wszystkich sygnałów nie pozwalają niczego otworzyć przez 15 minut otwartego rynku, właściciel dostaje wiadomość z powodem, raz na sesję.
+Gdy przez 15 minut otwartego rynku nic nie może się otworzyć, właściciel dostaje wiadomość z powodem. Dotyczy to też sytuacji, w której żadnej strategii nie można zapytać o sygnał, bo brakuje instrumentu albo historii cen. Ten sam powód jest powtarzany raz na sesję, a inny od razu po swoich 15 minutach. Gdy droga jest wolna przez 15 minut, przychodzi wiadomość, że znowu można otwierać pozycje.
+
+Gdy historii brakuje tylko na części rynków, strategie nie szukają tam sygnałów. O tym właściciel też dowiaduje się po 15 minutach, a potem raz na 30 dni.
 
 ## 7. Ryzyko
 

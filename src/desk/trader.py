@@ -23,7 +23,7 @@ from desk.broker.choose import choose
 from desk.broker.mt5 import RES_E_FAIL, RES_E_INTERNAL_FAIL, RES_E_NO_MEMORY, Mt5Broker
 from desk.broker.paper import PaperBroker
 from desk.broker.replay import ReplayClock, ReplayMarket
-from desk.clock import NEW_YORK, Clock, flat_deadline, is_market_open, trading_day
+from desk.clock import NEW_YORK, Clock, flat_deadline, is_market_open, is_session, trading_day
 from desk.config import Settings
 from desk.context import Context
 from desk.domain import Account, Check, ExitReason, Mode, Quote, Terminal
@@ -51,6 +51,8 @@ _RETRIES = (5, 10, 20, 40, 60)
 _ALARM, _ALARM_HOLDING = timedelta(minutes=15), timedelta(minutes=2)
 #: Conditions of the gate that have a message of their own, so the owner knows already.
 _TOLD = {"kill", "connection", "halt", "day"}
+#: A market that nobody can be asked about is mentioned again after this long: its broker may have no more.
+_HISTORY_AGAIN = timedelta(days=30)
 #: A terminal that runs and answers nobody is started anew after this long, at most once an hour.
 _MUTE, _MUTE_HOLDING, _MUTE_AGAIN = timedelta(minutes=10), timedelta(minutes=3), timedelta(hours=1)
 #: Errors of the package that a new start of the terminal cures: from the first one down the program could
@@ -118,6 +120,8 @@ class _Day:
     """Markets of the strategies without a usable symbol so far, and the days of history they need."""
     pulses: dict[str, Pulse] = field(default_factory=dict)
     """Whether the prices of a market come, and come in time."""
+    lacking: dict[str, datetime] = field(default_factory=dict)
+    """Markets in which a strategy cannot be asked for want of history, and since when."""
 
 
 class Trader:
@@ -145,8 +149,8 @@ class Trader:
         self._asked: datetime | None = None
         self._lost: datetime | None = None
         self._lost_told = False
-        self._shut: datetime | None = None
-        """Since when nothing may be opened, for a reason that its owner has not heard of."""
+        self._gate: tuple[bool | None, datetime] = None, datetime.min.replace(tzinfo=UTC)
+        """May something be opened, and since when is it so? None: no, and the owner has heard why."""
         self._timeless = False
         """The terminal answers, and only the time of its server is not known."""
         self._gone: bool | None = None
@@ -187,9 +191,10 @@ class Trader:
         self._again = self._day_again = now
         self._lost, self._outage = self._lost and now, self._outage and now
         self._mute, self._asked = self._mute and now, self._asked and now
-        self._shut = self._shut and now
+        self._gate = self._gate[0], now
         if self._day is not None:
             self._day.again.update(dict.fromkeys(self._day.again, now))
+            self._day.lacking.update(dict.fromkeys(self._day.lacking, now))
 
     def _look(self, now: datetime) -> str:
         """Do everything that is due. Returns why nothing can be done, or an empty text."""
@@ -716,8 +721,9 @@ class Trader:
 
     # -- what others can see ---------------------------------------------------------------------
 
-    def _say(self, kind: str, text: str, *, ref: str = "", severity: str = "info") -> None:
-        self._db.log("trader", kind, {"message": text}, now=self._clock.now(), ref=ref, severity=severity)
+    def _say(self, kind: str, text: str, *, ref: str = "", severity: str = "info", **more: object) -> None:
+        now, payload = self._clock.now(), {"message": text} | more
+        self._db.log("trader", kind, payload, now=now, ref=ref, severity=severity)
 
     def _busy(self, text: str) -> None:
         self._beat("busy", text)
@@ -747,7 +753,9 @@ class Trader:
         if not self._due_to_post(now):
             return
         desk, exposures = self._read(books), books.executor.exposures()
-        blocked = list(self._blocked(desk, entries))
+        admitted = [e for e in entries if gate.admitted(desk, e).ok]
+        lacking = day.signals.lacking(admitted, day.unread, now) if day else {}
+        blocked = list(self._blocked(desk, entries, admitted, lacking))
         account = desk.account
         source = "mt5" if books.mode is Mode.DEMO else "paper"
         views = (
@@ -770,10 +778,12 @@ class Trader:
             board.SymbolsView(rows=list(self._symbols(day, now)) if day else []),
         )
         board.post_all(self._db, views, now)
-        troubles = dict(day.signals.troubles) if day else {}
+        troubles = dict[str, str]()
         if day:
-            troubles = {m: p.trouble for m, p in day.pulses.items() if p.trouble} | troubles
+            pulses = {m: p.trouble for m, p in day.pulses.items() if p.trouble}
+            troubles = pulses | lacking | day.signals.troubles
             self._tell_about_prices(day, now)
+            self._tell_about_history(day, lacking, blocked, now)
         self._tell_about_the_gate(blocked, now)
         details = [t if m in t else f"{m}: {t}" for m, t in troubles.items()]
         if day and day.absent:
@@ -791,30 +801,79 @@ class Trader:
             text = "; ".join(bad) + ". Dopoki to trwa, nic sie tam nie otworzy. Jezeli to nie swieto na tym"
             self._say("error", f"{text} rynku, sprawdz terminal i zegar", ref=ref, severity="warning")
 
+    def _tell_about_history(
+        self, day: _Day, lacking: Mapping[str, str], blocked: Sequence[Check], now: datetime
+    ) -> None:
+        """A strategy that is never asked looks like one that finds nothing."""
+        for market in day.lacking.keys() - lacking.keys():
+            del day.lacking[market]
+        ref, long = "phone:history", list[str]()
+        for market in sorted(lacking):
+            if now - day.lacking.setdefault(market, now) >= _ALARM:
+                long.append(market)
+        if any(c.name == "history" for c in blocked):
+            return  # no strategy can be asked at all, and `_tell_about_the_gate` says so
+        if long and self._is_news(ref, long, now - _HISTORY_AGAIN):
+            text = "; ".join(f"{m}: {lacking[m]}" for m in long)
+            text += ". Dopoki to trwa, strategie nie szukaja tam sygnalow. "
+            if any(m in day.tapes for m in long):  # the terminal has given what it has
+                text += "Ustaw w terminalu Opcje > Wykresy > Max. bars in chart na Unlimited i uruchom go"
+                text += " ponownie. "
+            self._say("error", f"{text}Sprawdz: desk doctor", ref=ref, severity="warning", trouble=long)
+        elif not lacking and now - day.begun >= _ALARM and self._in_trouble(ref):
+            self._say("error", "historii cen wystarcza juz wszystkim strategiom", ref=ref, trouble=[])
+
     def _tell_about_the_gate(self, blocked: Sequence[Check], now: datetime) -> None:
         """A shut gate is safe, but its owner may wait for weeks for a trade that cannot come."""
-        why = "; ".join(c.detail for c in blocked if c.name not in _TOLD)
-        if not why or not is_market_open(now):
-            self._shut = None
+        why = [c for c in blocked if c.name not in _TOLD]
+        may = None if not _trading(now) or (blocked and not why) else not why
+        if may is not self._gate[0]:
+            self._gate = may, now
+        ref, lasts = "phone:gate", now - self._gate[1]
+        if may is None or lasts < _ALARM:
             return
-        self._shut = self._shut or now
-        lasts, ref = now - self._shut, f"phone:gate:{trading_day(now)}"
-        if lasts >= _ALARM and not self._db.events(kind="error", ref=ref, limit=1):
-            minutes = f"{lasts.total_seconds() / 60:.0f} min"
-            text = f"od {minutes} nic nie moze sie otworzyc: {why}"
-            self._say("error", text, ref=ref, severity="warning")
+        if may:
+            if self._in_trouble(ref):
+                self._say("error", "znowu mozna otwierac pozycje", ref=ref, trouble=[])
+        elif self._is_news(ref, names := sorted({c.name for c in why}), opening(trading_day(now))):
+            since = f"od {lasts.total_seconds() / 60:.0f} min" if not self._in_trouble(ref) else "nadal"
+            text = f"{since} nic nie moze sie otworzyc: {'; '.join(c.detail for c in why)}"
+            self._say("error", text, ref=ref, severity="warning", trouble=names)
 
-    def _blocked(self, desk: gate.Desk, entries: Sequence[Entry]) -> Iterator[Check]:
+    def _in_trouble(self, ref: str) -> bool:
+        """Has the owner last heard that something is wrong, and not yet that it is over?"""
+        return any(e.payload["trouble"] for e in self._db.events(ref=ref, limit=1))
+
+    def _is_news(self, ref: str, trouble: Sequence[str], begin: datetime) -> bool:
+        """Is this another trouble than those told since `begin`, or one that was over in between?"""
+        for told in self._db.events(ref=ref, limit=50):
+            if told.ts < begin or not told.payload["trouble"]:
+                return True
+            if told.payload["trouble"] == trouble:
+                return False
+        return True
+
+    def _blocked(
+        self,
+        desk: gate.Desk,
+        entries: Sequence[Entry],
+        admitted: Sequence[Entry],
+        lacking: Mapping[str, str],
+    ) -> Iterator[Check]:
         """Everything that keeps every order from being sent now."""
         yield from (c for c in gate.standing(desk) if not c.ok)
-        admitted = [gate.admitted(desk, e) for e in entries]
-        if not any(c.ok for c in admitted):
-            yield from dict.fromkeys(admitted)
+        if not admitted:
+            yield from dict.fromkeys(gate.admitted(desk, e) for e in entries)
         if not entries:
             text = "w badaniu (research/results.json) nie ma strategii dopuszczonej do handlu"
             yield Check("strategy", False, text)
-        elif (day := self._day) and day.absent and not (day.tapes or day.unread):
+        elif (day := self._day) is None:
+            if self._day_trouble:
+                yield Check("symbol", False, self._day_trouble)
+        elif day.absent and not (day.tapes or day.unread):
             yield Check("symbol", False, f"bez instrumentu: {', '.join(day.absent)}")
+        elif lacking and not day.signals.able(admitted, desk.now):
+            yield Check("history", False, "; ".join(f"{m}: {why}" for m, why in lacking.items()))
 
     def _positions(self, holdings: Sequence[Holding]) -> Iterator[board.PositionView]:
         for h in holdings:
@@ -869,10 +928,17 @@ class Trader:
             return trouble
         if market not in day.tapes:
             return "wczytywanie historii"
+        if lacking := day.signals.lacking(registry.entries(self._db), day.unread, now).get(market):
+            return lacking
         pauses = [w.reason for w in self._windows(market, now) if w.start <= now < w.stop]
         if pauses:
             return f"przerwa: {', '.join(dict.fromkeys(pauses))}"
         return "" if now < day.tapes[market].closes(trading_day(now)) else "koniec handlu na dzisiaj"
+
+
+def _trading(now: datetime) -> bool:
+    """Should prices come at this moment? Not at a weekend, in the daily break or on a holiday."""
+    return is_market_open(now) and is_session(trading_day(now))
 
 
 def _pause(seconds: Sequence[int], failures: int) -> timedelta:

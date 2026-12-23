@@ -5,7 +5,7 @@ The questions are the lab's: the same bars, the same `decide`, the same quiet wi
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -53,7 +53,7 @@ class Signals:
         self._tapes, self._quiet = tapes, quiet
         self._heard: dict[tuple[str, str], datetime] = {}
         self.troubles: dict[str, str] = {}
-        """Markets in which a strategy could not be asked, and why."""
+        """Markets whose prices the broker did not give when somebody asked, and why."""
         self.unheard: set[tuple[str, str]] = set()
         """Strategies and markets whose bar has only just ended, so that it cannot be judged yet."""
 
@@ -83,12 +83,31 @@ class Signals:
                     self.troubles.pop(unit.symbol, None)
                 self._heard[key] = end
                 self.unheard.discard(key)
-                needed = unit.strategy.history_days
-                if tape.covers(needed, now):
+                if tape.covers(unit.strategy.history_days, now):
                     found.append(self._ask(entry, unit, tape, end, now))
-                else:
-                    self.troubles[unit.symbol] = f"za malo historii, {entry.id} potrzebuje {needed} dni"
         return found
+
+    def lacking(self, entries: Iterable[Entry], unread: Collection[str], now: datetime) -> dict[str, str]:
+        """Markets in which one of these strategies cannot be asked for want of history, and why.
+
+        `unread` are those whose history is still being loaded.
+        """
+        found, needed = dict[str, str](), dict[str, int]()
+        for entry in entries:
+            for unit in entry.trial.units:
+                market, days = unit.symbol, unit.strategy.history_days
+                tape = self._tapes.get(market)
+                if tape is None and market in unread:
+                    found[market] = self.troubles.get(market, "wczytywanie historii")
+                elif tape is not None and not tape.covers(days, now) and days > needed.get(market, 0):
+                    needed[market] = days
+                    found[market] = f"za malo historii, {entry.id} potrzebuje {days} dni"
+        return found
+
+    def able(self, entries: Iterable[Entry], now: datetime) -> bool:
+        """Is there a strategy among these that can be asked, in at least one of its markets?"""
+        units = [unit for entry in entries for unit in entry.trial.units if unit.symbol in self._tapes]
+        return any(self._tapes[u.symbol].covers(u.strategy.history_days, now) for u in units)
 
     def _ask(self, entry: Entry, unit: Unit, tape: Tape, end: datetime, now: datetime) -> Opinion:
         try:

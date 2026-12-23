@@ -1845,8 +1845,9 @@ def test_experiments_that_are_switched_off_close_the_gate_visibly(make):
 
 
 def shut(rig: Rig) -> list[str]:
-    """What the owner has heard about a gate that lets nothing through."""
-    return [str(e.payload["message"]) for e in rig.db.events(kind="error") if e.ref.startswith("phone:gate:")]
+    """What the owner has heard about a gate that lets nothing through, oldest first."""
+    told = reversed(rig.db.events(kind="error", ref="phone:gate"))
+    return [str(e.payload["message"]) for e in told if e.payload["trouble"]]
 
 
 def foreign(rig: Rig) -> None:
@@ -1886,6 +1887,198 @@ def test_the_owner_hears_of_a_desk_that_may_not_open_anything(make, change, word
     assert len(shut(rig)) == 1
     rig.until(at("18:16"), every=60)
     assert len(shut(rig)) == 2
+
+
+def test_the_same_trouble_is_told_again_after_the_gate_has_been_open_for_a_while(make):
+    """Its owner has done what the message asked for and believes that the desk works."""
+    rig = make()
+    rig.study(trial(Wish(at="14:00")))
+    rig.demo()
+    rig.start()
+    button = rig.api.terminal
+    button["trade_allowed"] = False
+    rig.wait(17 * 60, every=5)
+    button["trade_allowed"] = True
+    rig.wait(10 * 60, every=5)
+    button["trade_allowed"] = False  # only a moment later: this is still the same trouble
+    rig.wait(17 * 60, every=5)
+    assert len(shut(rig)) == 1
+    button["trade_allowed"] = True
+    rig.wait(14 * 60, every=5)
+    assert "znowu mozna otwierac pozycje" not in rig.said("info", kind="error")
+    rig.wait(2 * 60, every=5)
+    assert rig.said("info", kind="error")[-1] == "znowu mozna otwierac pozycje"
+    button["trade_allowed"] = False
+    rig.wait(17 * 60, every=5)
+    assert len(shut(rig)) == 2
+    rig.until(at("16:55"), every=30)
+    assert len(shut(rig)) == 2
+
+
+def test_another_reason_for_a_shut_gate_is_told_in_the_same_session(make):
+    rig = make()
+    rig.study(trial(Wish(at=OFTEN)))
+    rig.demo()
+    rig.start()
+    rig.api.terminal["trade_allowed"] = False
+    rig.wait(17 * 60, every=5)
+    rig.api.terminal["trade_allowed"] = True
+    rig.wait(5 * 60, every=5)
+    foreign(rig)
+    rig.wait(17 * 60, every=5)
+    first, second = shut(rig)
+    assert "handel automatyczny" in first
+    assert "XAUUSD" in second
+    rig.start()  # a new process knows as well what has been said
+    rig.until(at("16:55"), every=30)
+    assert len(shut(rig)) == 2
+
+
+def test_the_news_of_the_next_session_says_that_the_gate_is_still_shut(make):
+    """The time is counted anew after every break of the market, so it says nothing about the days before."""
+    rig = make()
+    rig.study(trial(Wish(at=OFTEN)))
+    rig.demo()
+    rig.start()
+    rig.api.terminal["trade_allowed"] = False
+    rig.until(at("18:20"), every=60)
+    first, second = shut(rig)
+    assert first.startswith("od 15 min nic nie moze sie otworzyc: ")
+    assert second.startswith("nadal nic nie moze sie otworzyc: ")
+
+
+@pytest.mark.parametrize("why", ["the switch", "a halt"])
+def test_a_gate_that_is_shut_for_a_reason_with_its_own_message_is_not_said_to_be_open(make, why):
+    rig = make()
+    rig.study(trial(Wish(at=OFTEN)))
+    rig.demo()
+    rig.start()
+    rig.api.terminal["trade_allowed"] = False
+    rig.wait(17 * 60, every=5)
+    if why == "the switch":
+        (rig.ctx.state_dir / "KILL").touch()
+    else:
+        RiskBook(rig.db, RiskLimits(), Mode.DEMO).halt("audyt", now=rig.clock.now())
+    rig.api.terminal["trade_allowed"] = True
+    rig.wait(30 * 60, every=10)
+    assert "znowu mozna otwierac pozycje" not in rig.said("info", kind="error")
+
+
+@pytest.mark.parametrize("minutes", ["too few", "none"])
+def test_the_owner_hears_that_no_strategy_can_be_asked(make, minutes):
+    """Otherwise the summary says that there was no signal, and nobody looks for the reason."""
+    rig = make()
+    rig.study(trial(Wish(at=OFTEN, memory=60), market="EURUSD"))
+    rig.demo()
+    rig.api.first_bar = rig.clock.now() - timedelta(days=30)
+    if minutes == "none":
+        rig.api.history("EURUSD", still(1.15, 0.0001)[:0])
+    rig.start()
+    assert rig.view(board.GateView).open is False
+    rig.until(T + timedelta(minutes=4), every=20)
+    assert shut(rig) == []
+    rig.until(at("16:55"), every=60)
+    [text] = shut(rig)
+    assert "EURUSD: za malo historii" in text
+    assert "potrzebuje 60 dni" in text
+    assert text in rig.said("warning")
+    [why] = rig.view(board.GateView).blocked_by
+    assert "za malo historii" in why
+    assert "historii" not in " ".join(m for m in rig.said("warning") if m != text)
+
+
+def test_the_owner_hears_that_no_instrument_can_be_chosen(make):
+    """The desk has no day yet, so there is nothing that a strategy could be asked about."""
+    rig = make()
+    rig.study(trial(Wish(at=OFTEN)))
+    rig.demo()
+    whole, asked = rig.api.symbols_get, [0]
+
+    def only_the_first():  # which the desk needs to learn the time of the server
+        asked[0] += 1
+        return whole() if asked[0] == 1 else rig.api._fail(-1)
+
+    rig.api.symbols_get = only_the_first
+    rig.start()
+    rig.wait(17 * 60, every=5)
+    [why] = rig.view(board.GateView).blocked_by
+    [text] = shut(rig)
+    assert why in text
+    rig.api.symbols_get = whole
+    rig.wait(80, every=5)
+    assert rig.view(board.GateView).open
+
+
+def test_the_owner_hears_that_one_market_has_too_little_history(make, monkeypatch):
+    """The other strategies trade on, so only this message tells of it."""
+    rig = make()
+    rig.study(trial(Wish(at=OFTEN, memory=60), market="EURUSD", name="a"), trial(Wish(at="10:00")))
+    rig.demo()
+    whole, first = rig.api.copy_rates_range, rig.clock.now() - timedelta(days=30)
+
+    def ask(symbol, *args):
+        bars = whole(symbol, *args)
+        return bars[bars["time"] >= first.timestamp()] if symbol == "EURUSD" else bars
+
+    monkeypatch.setattr(rig.api, "copy_rates_range", ask)
+    rig.start()
+    rig.wait(20)
+    assert rig.view(board.GateView).open
+    rig.until(T + timedelta(minutes=4), every=20)
+
+    def heard() -> list[str]:
+        return [m for m in rig.said("info", kind="error") if "histori" in m]
+
+    assert heard() == []
+    rig.until(T + timedelta(minutes=8), every=20)
+    [text] = heard()
+    assert "EURUSD: za malo historii" in text
+    assert "Max. bars in chart" in text
+    assert "XAUUSD" not in text
+    rig.until(at("11:00", day=12), every=600)
+    assert heard() == [text]  # the broker may have no more, so it is said once a month
+    assert shut(rig) == []
+    first -= timedelta(days=60)  # the owner has done what the message asked for
+    rig.until(at("16:59", day=12), every=600)
+    rig.wait(180, every=2)
+    rig.until(at("18:30", day=12), every=300)
+    assert heard() == [text, "historii cen wystarcza juz wszystkim strategiom"]
+
+
+def test_the_owner_hears_that_the_history_of_a_market_does_not_come(make, monkeypatch):
+    """Nobody knows yet how long it is, so nothing is said about its length."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00"), market="EURUSD", name="a"), trial(Wish(at="10:00")))
+    rig.demo()
+    read = rig.api.copy_rates_range
+    monkeypatch.setattr(
+        rig.api, "copy_rates_range", lambda s, *a: rig.api._fail(-1) if s == "EURUSD" else read(s, *a)
+    )
+    rig.start()
+    rig.until(T + timedelta(minutes=8), every=20)
+    [text] = [m for m in rig.said("warning", kind="error") if "EURUSD" in m]
+    assert "strategie nie szukaja tam sygnalow" in text
+    assert "desk doctor" in text
+    assert "Max. bars" not in text
+
+
+def test_a_history_that_comes_a_little_late_is_no_news(make, monkeypatch):
+    rig = make()
+    rig.study(trial(Wish(at="14:00", memory=60)))
+    rig.demo()
+    whole, first = rig.api.copy_rates_range, rig.clock.now()
+
+    def ask(symbol, timeframe, since, until):
+        bars = whole(symbol, timeframe, since, until)
+        late = rig.clock.now() < first + timedelta(minutes=12)
+        return bars[bars["time"] >= (first - timedelta(days=30)).timestamp()] if late else bars
+
+    monkeypatch.setattr(rig.api, "copy_rates_range", ask)
+    rig.start()
+    rig.until(at("13:55"), every=20)
+    assert rig.view(board.GateView).open
+    assert shut(rig) == []
+    assert [m for m in rig.said("warning") if "historii" in m] == []
 
 
 def test_a_gate_that_opens_in_time_is_no_news(make):
