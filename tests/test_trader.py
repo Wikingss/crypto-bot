@@ -1408,6 +1408,60 @@ def test_a_profit_is_no_payment_as_long_as_the_books_are_in_doubt(make, wish):
     assert (risk.day_start, risk.peak) == (1000.0, rig.view(board.AccountView).equity)
 
 
+def test_the_profit_of_half_a_position_closed_by_hand_is_no_payment(make):
+    """The books still hold all of it, so they do not agree with the broker."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00", leave="11:00")))
+    rig.demo()
+    rig.start()
+    rig.until(T)
+    rig.wait(5)
+    [position] = rig.api.positions_get()
+    rig.api.price("XAUUSD", 3615.0)
+    half = {"symbol": "XAUUSD", "volume": position.volume / 2, "position": position.ticket}
+    order = {"action": 1, "type": 1, "type_filling": 0, "magic": 0, "comment": "", "sl": 0.0}
+    assert rig.api.order_send(half | order).retcode == 10009
+    rig.wait(90)
+    risk, account = rig.view(board.RiskView), rig.view(board.AccountView)
+    assert account.balance > 1003
+    assert risk.day_start == 1000.0
+    assert risk.peak == pytest.approx(account.balance)  # nobody has explained the money of that half yet
+    rig.until(at("11:00"), every=30)
+    rig.wait(90)
+    risk, account = rig.view(board.RiskView), rig.view(board.AccountView)
+    assert rig.trade["net"] == pytest.approx(account.balance - 1000)
+    assert (risk.day_start, risk.peak) == (1000.0, account.equity)
+    assert not [text for text in rig.said("info") if "przybylo" in text]
+
+
+@pytest.mark.parametrize("trouble", ["no server", "no answer"])
+def test_a_profit_is_no_payment_when_the_connection_breaks_right_after_it(make, trouble):
+    """The balance has it, the lists not yet, and then nobody can compare them for two minutes."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00", target=10.0)))
+    rig.demo()
+    rig.start()
+    rig.until(T)
+    rig.wait(60)
+    rig.api.lag = 3.0
+    rig.api.price("XAUUSD", 3612.0)
+    rig.trader.step()
+    rig.clock.advance(seconds=1)
+    if trouble == "no server":
+        rig.api.disconnect()
+    else:
+        rig.api.broken["account_info"] = -10005
+    rig.wait(120)
+    rig.api.reconnect()
+    rig.api.broken.clear()
+    rig.wait(150)
+    [trade] = rig.trades()
+    assert trade["exit_reason"] == "TARGET"
+    risk, account = rig.view(board.RiskView), rig.view(board.AccountView)
+    assert (risk.day_start, risk.peak) == (1000.0, account.equity)
+    assert not [text for text in rig.said("info") if "przybylo" in text]
+
+
 def test_a_deposit_is_not_there_to_be_lost_on_the_same_day(make):
     rig = make()
     rig.study(trial(Wish(at=OFTEN)))

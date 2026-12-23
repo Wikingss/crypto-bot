@@ -8,8 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-from desk.domain import Quote
-from desk.gate import QUOTE_AGE
+from desk.domain import QUOTE_AGE, Quote
 
 #: No new price for so long is unusual while a market is awake.
 _SILENCE = timedelta(minutes=5)

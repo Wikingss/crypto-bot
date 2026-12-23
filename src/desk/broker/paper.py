@@ -18,7 +18,7 @@ from functools import partial
 
 import polars as pl
 
-from desk.broker.base import BrokerError, Market
+from desk.broker.base import BrokerError, Market, fresh
 from desk.clock import Clock
 from desk.domain import (
     Account,
@@ -35,8 +35,10 @@ from desk.domain import (
 from desk.lab.simulate import FillModel
 from desk.store.db import Database, insert, iso, parse
 
-#: Nothing is filled at a price older than this.
+#: No position is closed at a price older than this.
 _OLDEST_PRICE = timedelta(seconds=60)
+#: How often an entry is asked about again when there was no answer, and the seconds in between.
+_TRIES, _TRY_PAUSE = 4, 0.5
 # answers with the numbers that MetaTrader uses for the same thing
 DONE, INVALID, INVALID_VOLUME, INVALID_STOPS, CLOSED = 10009, 10013, 10014, 10016, 10018
 NO_MONEY, POSITION_CLOSED = 10019, 10036
@@ -200,6 +202,11 @@ class PaperBroker:
 
     def send(self, request: OrderRequest) -> OrderResult:
         answer = self.check(request)
+        for _ in range(_TRIES if request.expires else 0):
+            if answer.code >= 0 or (request.expires and self._clock.now() > request.expires):
+                break
+            self._clock.sleep(_TRY_PAUSE)
+            answer = self.check(request)
         if answer.outcome is not Outcome.FILLED:
             return self._write_off(request) or answer
         return self._leave(request, answer) if request.close_ticket else self._enter(request, answer)
@@ -222,10 +229,10 @@ class PaperBroker:
             return OrderResult(Outcome.REJECTED, code, why)
 
         side, spec, quote = request.side, self.spec(request.symbol), self.quote(request.symbol)
-        age = quote.age(self._clock.now())
-        if age > _OLDEST_PRICE:
-            return no(CLOSED, f"notowanie sprzed {age.total_seconds():.0f} s, rynek zamkniety")
         if request.close_ticket:
+            age = quote.age(self._clock.now())
+            if age > _OLDEST_PRICE:
+                return no(CLOSED, f"notowanie sprzed {age.total_seconds():.0f} s, rynek zamkniety")
             held = {r["identifier"]: r for r in self._open()}
             if request.close_ticket not in held:
                 return no(POSITION_CLOSED, _GONE)
@@ -233,6 +240,7 @@ class PaperBroker:
                 return no(INVALID, "zamkniecie musi miec przeciwny kierunek")
             return OrderResult(Outcome.FILLED, 0, "", price=quote.entry_price(side), volume=request.volume)
 
+        fresh(quote, self._clock.now())
         if why := request.outdated(quote.entry_price(side), spec.point, self._clock.now()):
             return no(0, why)
         steps = request.volume / spec.volume_step

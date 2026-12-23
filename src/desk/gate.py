@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from desk.broker.base import BrokerError, Market
-from desk.domain import Account, Check, Mode, Quote, Signal, SymbolSpec, Terminal
+from desk.domain import QUOTE_AGE, Account, Check, Mode, Quote, Signal, SymbolSpec, Terminal
 from desk.markets import bet
 from desk.registry import Entry
 from desk.releases import Window
@@ -19,7 +19,6 @@ from desk.risk import RiskLimits, RiskState, assess
 
 #: A signal lives this long. Later the price has moved on and the lab knows nothing about the result.
 SIGNAL_AGE = timedelta(seconds=60)
-QUOTE_AGE = timedelta(seconds=10)
 #: Spread allowed at an entry, in multiples of the usual one at this hour ...
 SPREAD = 3.0
 #: ... or as a share of the distance to the stop, where it costs next to nothing.

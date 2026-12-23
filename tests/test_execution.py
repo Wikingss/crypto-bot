@@ -130,6 +130,37 @@ def test_one_signal_leads_to_one_order_also_after_a_restart(one):
     assert len(one.api.sent) == 2
 
 
+def test_an_order_leaves_as_long_as_its_signal_lives_and_no_longer(one):
+    """Sixty seconds from the end of the bar, and not from the moment at which somebody decided about it."""
+    closed = one.clock.now()
+    one.clock.advance(seconds=50)
+    write = one.desk._set
+
+    def slow(name, **values):
+        write(name, **values)
+        if values.get("state") == "SENT":  # another process held the database
+            one.clock.advance(seconds=14)
+
+    one.desk._set = slow
+    one.open(one.signal(bar_close=closed))
+    assert one.api.sent == []
+    assert (one.intent["state"], "minal czas" in one.intent["message"]) == ("REJECTED", True)
+
+
+def test_the_owner_hears_that_the_broker_took_a_position_away(one):
+    """A stop-out: the margin was gone, which the limits should have made impossible."""
+    one.open()
+    deals, by_stop = one.api.history_deals_get, one.api.DEAL_REASON_SL
+    one.api.history_deals_get = lambda *a: tuple(
+        d._replace(reason=one.api.DEAL_REASON_SO) if d.reason == by_stop else d for d in deals(*a)
+    )
+    one.api.price("XAUUSD", 3589.0)
+    one.wait(5)
+    assert (one.intent["state"], one.intent["exit_reason"]) == ("CLOSED", "BROKER")
+    [alarm] = one.alarms()
+    assert "zamkniete poza systemem (SO)" in alarm
+
+
 def test_a_refused_signal_never_reaches_the_broker(one):
     with pytest.raises(ValueError, match="bramk"):
         one.open(checks=(Check("kill", False),))
@@ -850,6 +881,24 @@ def test_after_a_crash_while_sending_the_position_is_found(rig, monkeypatch):
     rig.wait(1)
     assert rig.intent["state"] == "OPEN"
     assert rig.desk.holdings[0].position is not None
+
+
+def test_the_hour_without_a_deal_begins_when_the_position_is_gone(one):
+    """It could not be closed for more than an hour, and then the deal is shown a moment after its end."""
+    one.open()
+    one.api.terminal["trade_allowed"] = False
+    one.desk.close(one.desk.holdings[0], ExitReason.END_OF_DAY)
+    one.wait(65 * 60, every=5)
+    deals = one.api.history_deals_get
+    one.api.history_deals_get = lambda *a: tuple(d for d in deals(*a) if d.entry == 0)
+    one.api.terminal["trade_allowed"] = True
+    one.wait(61)
+    assert one.api.positions_get() == ()
+    assert (one.intent["state"], one.halted) == ("CLOSING", "")
+    one.api.history_deals_get = deals
+    one.wait(15)
+    assert (one.intent["state"], one.halted) == ("CLOSED", "")
+    assert one.intent["net"] == pytest.approx(-0.18)
 
 
 def test_closing_goes_on_after_a_restart(rig):

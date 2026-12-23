@@ -13,11 +13,25 @@ from typing import Protocol
 
 import polars as pl
 
-from desk.domain import Account, Deal, OrderRequest, OrderResult, Position, Quote, Side, SymbolSpec, Terminal
+from desk.domain import (
+    QUOTE_AGE,
+    Account,
+    Deal,
+    OrderRequest,
+    OrderResult,
+    Position,
+    Quote,
+    Side,
+    SymbolSpec,
+    Terminal,
+)
 
 
 class BrokerError(RuntimeError):
-    """No usable answer: not connected, unknown symbol, missing or inconsistent data."""
+    """No usable answer: not connected, unknown symbol, missing or inconsistent data.
+
+    A negative code means that there was no answer yet, so that asking again makes sense.
+    """
 
     def __init__(self, message: str, code: int = 0) -> None:
         super().__init__(message)
@@ -26,6 +40,13 @@ class BrokerError(RuntimeError):
 
 class NoClock(BrokerError):
     """Connected, but the time of the server is not known: only questions without a time are answered."""
+
+
+def fresh(quote: Quote, now: datetime) -> Quote:
+    """The quote for an entry that leaves now. An old one is no answer yet: the terminal may have hung."""
+    if quote.age(now) > QUOTE_AGE:
+        raise BrokerError(f"notowanie {quote.symbol} sprzed {quote.age(now).total_seconds():.0f} s", -1)
+    return quote
 
 
 class Market(Protocol):

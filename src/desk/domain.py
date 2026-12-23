@@ -7,6 +7,9 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import IntEnum, StrEnum
 
+#: No entry relies on a price that is older than this, neither in the decision nor when the order leaves.
+QUOTE_AGE = timedelta(seconds=10)
+
 
 class Mode(StrEnum):
     """How orders leave the desk. A mode for real money does not exist on purpose."""

@@ -164,7 +164,7 @@ class RiskBook:
         else:  # the clock was wrong for a while, and this day had begun before
             start, over = max(known["start"], equity), known["over"]
         loss, limit = start - equity, self._limits.daily_loss * start
-        if not over and loss >= limit:
+        if not over and loss >= limit > 0:  # of a part that is gone nothing can be lost
             over = f"strata dnia {loss:.2f} przekroczyla dzienny limit {limit:.2f}"
             ref = f"phone:day:{self._mode.value}:{day}"
             news.append(_News(f"{over}, dzis nic juz nie otworze", ref, "warning"))
@@ -176,7 +176,8 @@ class RiskBook:
             halted, fallen = f"{halted}; {reason}" if halted else reason, 1
             news.append(self._halting(reason))
         half = EASE_FROM * self._limits.drawdown * peak
-        eased = old.eased if fall > half / 2 else 0  # it goes up and down around the border
+        # it goes up and down around the border, and unexplained money hides the loss for a minute
+        eased = old.eased if fall + strange > half / 2 else 0
         if not eased and not halted and fall >= half:
             text = f"obsuniecie {fall:.2f} od szczytu {peak:.2f}: transakcja ryzykuje teraz o polowe mniej"
             text += ". Na malym rachunku miesci sie wtedy niewiele transakcji"

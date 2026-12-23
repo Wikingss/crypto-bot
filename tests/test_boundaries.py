@@ -159,7 +159,7 @@ def where(*names: str) -> dict[str, set[str]]:
 
 def test_orders_leave_through_one_module_only():
     assert where("send", "order_send") == {
-        "desk.execution": {"self._broker.send", "broker.send"},
+        "desk.execution": {"self._broker.send"},
         "desk.broker.mt5": {"self._api.order_send"},
         "desk.doctor": {"line.send"},  # a question to a time server
     }

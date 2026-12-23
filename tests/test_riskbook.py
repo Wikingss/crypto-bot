@@ -493,6 +493,24 @@ def test_a_part_that_is_gone_begins_anew_when_a_person_says_so(db, left, anew):
     assert [f"licza sie od {anew:.2f}" in text for text in said(db)].count(True) == 1
 
 
+@pytest.mark.parametrize("left", [5000.0, 9000.0])
+def test_a_part_that_is_gone_breaks_no_limit_of_the_day(db, left):
+    """The halt says enough. The desk trades again on the day on which a person lifts it."""
+    b = part(db)
+    b.update(10_000.0, 10_000.0, NOW)
+    b.update(left, left, NOW + timedelta(minutes=1))
+    told = len(said(db, "warning"))
+    for day in (1, 2):
+        b.update(left, left, NOW + timedelta(days=day))
+    assert len(said(db, "warning")) == told
+    assert b.state(()).halted
+    later = NOW + timedelta(days=2, minutes=1)
+    riskbook.resume(db, Mode.DEMO, actor="wlasciciel", now=later, reason="nowe saldo demo")
+    b.update(left, left, later)
+    state = b.state(())
+    assert (state.halted, state.over, state.equity) == ("", "", 1000.0)
+
+
 def test_a_part_that_has_only_lost_is_not_filled_up_by_a_person_either(db):
     b = part(db)
     b.update(50_000.0, 50_000.0, NOW)
@@ -532,6 +550,17 @@ def test_after_a_recovery_the_next_halving_is_told_again(db):
     for minute, equity in enumerate((1000.0, 974.0, 987.4, 974.0, 987.5, 974.0)):
         b.update(equity, equity, NOW + timedelta(minutes=minute))
     assert len(eased(db)) == 2
+
+
+def test_a_payment_does_not_make_an_old_halving_news(db):
+    """For a minute the new money hides the loss, because nobody knows yet where it comes from."""
+    b = book(db)
+    settled(b, 1000.0)
+    ended(db, -30.0)
+    for minute, balance in ((2, 970.0), (4, 1070.0), (6, 1170.0)):
+        settled(b, balance, NOW + timedelta(minutes=minute))
+    assert (b.state(()).equity, b.state(()).peak) == (1170.0, 1200.0)
+    assert len(eased(db)) == 1
 
 
 def test_a_halt_says_enough(db):

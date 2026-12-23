@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from desk.broker.base import BrokerError, NoClock
+from desk.broker.base import BrokerError, NoClock, fresh
 from desk.clock import (
     MAX_CALIBRATION_ERROR,
     Clock,
@@ -490,8 +490,12 @@ class Mt5Broker:
         The account is looked at last, so that it cannot change while a new symbol waits for its first
         quote, and the clock after it.
         """
-        tick, info = self._tick(request.symbol), self._info(request.symbol)
-        price = tick.ask if request.side is Side.LONG else tick.bid
+        if request.close_ticket is None:
+            price = fresh(self.quote(request.symbol), self._clock.now()).entry_price(request.side)
+        else:  # at any price, and the time of the quote may be unknown
+            tick = self._tick(request.symbol)
+            price = tick.ask if request.side is Side.LONG else tick.bid
+        info = self._info(request.symbol)
         order: dict[str, Any] = {
             "action": TRADE_ACTION_DEAL,
             "symbol": request.symbol,
@@ -547,7 +551,7 @@ class Mt5Broker:
         names = [self._gold] if self._gold else known
         if not names:
             raise ClockError("nie rozpoznano zlota u brokera, wpisz jego nazwe w [symbols] jako XAUUSD")
-        now, problems = int(self._clock.now().timestamp()), []
+        now, problems, code = int(self._clock.now().timestamp()), [], 0
         for symbol in names:
             try:
                 self._tick(symbol)
@@ -555,9 +559,12 @@ class Mt5Broker:
                 zone = detect_server_zone(bars["time"])
             except (BrokerError, ClockError) as exc:
                 problems.append(f"{symbol}: {exc}")
+                code = min(code, getattr(exc, "code", 0))
                 continue
             self._confirm(zone, symbol)
             return zone
+        if code <= RES_E_INTERNAL_FAIL:  # the terminal is mute, whatever it was asked
+            raise BrokerError("; ".join(problems), code)
         raise ClockError("; ".join(problems))
 
     def _confirm(self, zone: ServerZone, symbol: str) -> None:

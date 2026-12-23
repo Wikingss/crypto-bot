@@ -427,6 +427,45 @@ def test_the_simulation_makes_no_entry_that_would_never_have_left_for_a_broker(w
     assert w.broker.positions() == []
 
 
+def test_the_simulation_asks_again_like_the_other_adapter(world, monkeypatch):
+    """One lost answer in the moment of the entry costs no signal, neither here nor there."""
+    w = world([FLAT] * 3)
+    request, quote, silent = w.order(), w.market.quote, [1, 1]
+
+    def answer(symbol):
+        if silent:
+            silent.pop()
+            raise BrokerError("notowanie: terminal nie odpowiada", -10005)
+        return quote(symbol)
+
+    monkeypatch.setattr(w.market, "quote", answer)
+    assert w.broker.send(request).outcome is Outcome.FILLED
+
+
+def test_the_simulation_does_not_ask_for_longer_than_the_signal_lives(world, monkeypatch):
+    w = world([FLAT] * 3)
+    request, asked = w.order(), []
+
+    def silence(symbol):
+        asked.append(w.clock.now())
+        w.wait(1)
+        raise BrokerError("notowanie: terminal nie odpowiada", -10005)
+
+    monkeypatch.setattr(w.market, "quote", silence)
+    answer = w.broker.send(request)
+    assert (answer.outcome, answer.code) == (Outcome.REJECTED, -10005)
+    assert len(asked) == 2
+
+
+def test_a_simulated_entry_wants_a_fresh_price_as_well(world):
+    w = world([FLAT, None])
+    w.clock.sleep(69)  # the only minute is over for eleven seconds
+    answer = w.broker.check(w.order())
+    assert answer.outcome is Outcome.REJECTED
+    assert answer.code < 0
+    assert "notowanie" in answer.message
+
+
 def test_a_good_order_passes_the_check_without_being_sent(world):
     w = world([FLAT] * 3)
     assert w.broker.check(w.order()).outcome is Outcome.FILLED

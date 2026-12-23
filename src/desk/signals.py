@@ -12,8 +12,8 @@ from datetime import UTC, datetime, timedelta
 import numpy as np
 
 from desk.broker.base import BrokerError
-from desk.domain import Quote, Side, Signal
-from desk.gate import QUOTE_AGE, SIGNAL_AGE
+from desk.domain import QUOTE_AGE, Quote, Side, Signal
+from desk.gate import SIGNAL_AGE
 from desk.history import Tape
 from desk.lab.universe import Unit
 from desk.quant.bars import Bars, Ints, from_micros, to_micros

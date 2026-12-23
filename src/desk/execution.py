@@ -361,8 +361,8 @@ class Executor:
             risk = row["risk_money"] * position.volume / row["fill_volume"]
             self._set(name, fill_volume=position.volume, risk_money=risk)
         if row["state"] == "CLOSING":
-            text = f"pozycja {size} nie jest jeszcze zamknieta"
-            self._doubt(name, text, now, alarm=_SLOW, hint=self._by_hand)
+            text = f"pozycja {size} nie jest jeszcze zamknieta"  # its own doubt: `_settle` counts an hour
+            self._doubt(name + "c", text, now, alarm=_SLOW, hint=self._by_hand)
             if name not in self._attempts or self._attempts[name].due(now):
                 self._leave(name, position)
         elif not position.sl:

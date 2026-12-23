@@ -18,9 +18,9 @@ from desk.broker.choose import choose
 from desk.broker.mt5 import masked
 from desk.clock import is_market_open
 from desk.context import Context
-from desk.domain import Account, Check, ExitReason, Mode, Quote, Side, Signal, SymbolSpec
+from desk.domain import QUOTE_AGE, Account, Check, ExitReason, Mode, Quote, Side, Signal, SymbolSpec
 from desk.execution import Executor, Exit, Holding, intent_id
-from desk.gate import MARGIN, MONEY, QUOTE_AGE, SLIP, Verdict
+from desk.gate import MARGIN, MONEY, SLIP, Verdict
 from desk.markets import MARKETS, match
 from desk.reports import unsettled
 from desk.riskbook import RiskBook
@@ -244,6 +244,9 @@ class _Trial:
                 f"broker nie powiedzial, czy wykonal zlecenie: {row['message']} ({row['code']});"
                 " za godzine uruchom jeszcze raz: desk try-order"
             )
+        if row["state"] == "REJECTED" and row["code"] <= 0:
+            self._name = ""
+            raise _Stop(f"zlecenie nie wyszlo: {row['message']}")
         if row["state"] in ("REJECTED", "ABANDONED"):
             raise _Stop(f"broker nie przyjal zlecenia: {row['message']} ({row['code']})")
         took = (self._clock.now() - now).total_seconds()

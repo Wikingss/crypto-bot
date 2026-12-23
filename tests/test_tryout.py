@@ -430,6 +430,25 @@ def test_a_refused_order_ends_the_trial(trial):
     assert not trial.known
 
 
+def test_an_order_that_never_left_proves_nothing(trial):
+    """Gold has moved on between two steps. The broker was not asked, so nothing is taken back."""
+    assert trial()
+    calculate = trial.api.order_calc_profit
+
+    def moves(*args):
+        found = calculate(*args)
+        if trial.told[-1].name == "market":
+            trial.api.price("XAUUSD", 3600.3)
+        return found
+
+    trial.api.order_calc_profit = moves
+    said = trial.refusal()
+    assert said.startswith("open: zlecenie nie wyszlo: ")
+    assert "cena uciekla" in said
+    assert "broker" not in said
+    assert trial.known
+
+
 def test_an_order_that_would_not_be_accepted_is_not_sent(trial):
     assert trial()
     trial.api._refusal = lambda request, *, sending: 10027

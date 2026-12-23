@@ -833,7 +833,9 @@ def test_a_deal_does_not_vanish_when_the_clock_of_the_server_is_set_back(clock):
     api = FakeMt5(clock)
     broker = connected(api)
     made = clock.now()
-    api.script(retcode=10009)  # it is a Sunday, on which the stand-in would refuse
+    api.freeze()
+    api.price("XAUUSD", 3600.0)  # a quote of this moment, although it is a Sunday ...
+    api.script(retcode=10009)  # ... on which the stand-in would refuse
     assert broker.send(order()).outcome is Outcome.FILLED
     clock.time = datetime(2026, 11, 1, 6, 15, tzinfo=UTC)
     [deal] = broker.deals(made, clock.now())
@@ -1365,6 +1367,19 @@ def test_a_position_can_be_closed_while_the_time_of_the_server_is_unknown(api, t
     assert broker.positions(to_close=True) == []
 
 
+@pytest.mark.parametrize("function", ["symbol_info_tick", "copy_rates_range"])
+def test_who_looks_for_the_time_hears_that_the_terminal_is_mute(api, function):
+    """Only a new start helps against that, and nobody asks for one without this code."""
+    api.broken[function] = -10005
+    with pytest.raises(NoClock) as caught:
+        connected(api)
+    assert caught.value.code == -10005
+    api.broken[function] = -1  # so a terminal may answer that has no prices of gold, on a weekend perhaps
+    with pytest.raises(NoClock) as caught:
+        connected(api)
+    assert caught.value.code == 0
+
+
 def test_only_the_time_is_unknown_when_only_the_time_is_unknown(api):
     """Whoever wants to close something has to know whether that makes sense."""
     api.start_error = -10003
@@ -1432,6 +1447,39 @@ def test_what_the_price_has_already_lost_is_not_accepted_a_second_time(api, side
     assert api.sent[0]["deviation"] == left
 
 
+@pytest.mark.parametrize("age", [11, 40])
+def test_an_entry_wants_a_fresh_price(api, clock, age):
+    """A terminal that has hung shows the price from before for a moment, wherever the broker is by now."""
+    broker = connected(api)
+    api.freeze()
+    clock.advance(seconds=age)
+    for ask in (broker.check, broker.send):
+        answer = ask(entry(Side.LONG))
+        assert answer.outcome is Outcome.REJECTED
+        assert answer.code < 0  # no answer yet, so whoever asks may ask again
+        assert "notowanie" in answer.message
+    assert api.sent == []
+    sleep, naps = clock.sleep, []
+
+    def wakes(seconds):
+        sleep(seconds)
+        naps.append(seconds)
+        if len(naps) == 2:
+            api.thaw()
+
+    clock.sleep = wakes
+    assert broker.send(entry(Side.LONG)).outcome is Outcome.FILLED
+
+
+def test_a_position_is_closed_at_any_price_however_old(api, clock):
+    broker = connected(api)
+    broker.send(entry(Side.LONG))
+    api.freeze()
+    clock.advance(seconds=40)
+    [position] = broker.positions()
+    assert broker.send(closing(position)).outcome is Outcome.FILLED
+
+
 def test_an_entry_leaves_in_time_or_not_at_all(api, clock):
     broker = connected(api)
     assert broker.send(entry(Side.LONG, expires=clock.now())).outcome is Outcome.FILLED
@@ -1447,7 +1495,8 @@ def test_the_clock_is_looked_at_after_the_last_question(api, clock, monkeypatch,
     broker = connected(api)
     late(api, monkeypatch, function, 75)
     answer = broker.send(entry(Side.LONG, expires=clock.now() + timedelta(seconds=60)))
-    assert (answer.outcome, answer.code, api.sent) == (Outcome.REJECTED, 0, [])
+    code = -1 if function == "symbol_info_tick" else 0  # then the price is an old one as well
+    assert (answer.outcome, answer.code, api.sent) == (Outcome.REJECTED, code, [])
 
 
 @pytest.mark.parametrize("seconds", [10, -10])

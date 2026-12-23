@@ -213,7 +213,7 @@ class Trader:
             self._reach()
         books = self._account_side()
         if not self._market.terminal().connected:
-            self._mute = None
+            self._mute, self._settled = None, False
             return "terminal nie ma polaczenia z serwerem brokera"
         # the risk book has to know the account before anything can halt it
         self._read(books)
@@ -242,7 +242,10 @@ class Trader:
         """Lay the books beside what the broker has."""
         self._settled = False  # and it stays so if the broker does not answer
         books.executor.reconcile()
-        self._settled = not books.executor.doubts
+        whole = all(
+            h.position is None or h.position.volume >= h.volume - 1e-9 for h in books.executor.holdings
+        )
+        self._settled = whole and not books.executor.doubts
 
     # -- the two sides ---------------------------------------------------------------------------
 
@@ -656,7 +659,7 @@ class Trader:
     def _cut_off(self, text: str) -> str:
         """The terminal did not answer: connect again, after ever longer pauses."""
         pause = _pause(_RETRIES, self._failures)
-        self._reached, self._failures = False, self._failures + 1
+        self._reached, self._settled, self._failures = False, False, self._failures + 1
         self._trouble, self._again = text, self._clock.now() + pause
         return text
 

@@ -70,7 +70,7 @@ Cztery procesy: `trader`, `collector`, `agents`, `api`. Uruchamia je i pilnuje `
 3. Risk Manager liczy wielkość ze stopu. Zaokrągla w dół. Gdy najmniejsza pozycja jest za duża, transakcji nie ma.
 4. Trade Gate sprawdza wszystkie warunki z punktu 6 i zapisuje odpowiedź, także odmowną.
 5. Zamiar trafia do bazy.
-6. Tuż przed wysłaniem program patrzy jeszcze raz. Gdy cena uciekła od tej z decyzji o więcej niż jedną dziesiątą odległości stopu albo sygnał ma już ponad 60 sekund, zlecenie nie wychodzi.
+6. Tuż przed wysłaniem program patrzy jeszcze raz. Gdy cena uciekła od tej z decyzji o więcej niż jedną dziesiątą odległości stopu, notowanie ma ponad 10 sekund albo sygnał ponad 60 sekund, zlecenie nie wychodzi.
 7. Terminal jest pytany, czy to na pewno rachunek demo z ustawień. Zlecenie wychodzi raz, razem ze stopem i celem.
 8. Odpowiedź jest zapisywana, a stan porównywany z pozycjami u brokera.
 9. Pozycja zamyka się przez stop, cel, sygnał, koniec czasu, koniec dnia albo zabezpieczenie.
