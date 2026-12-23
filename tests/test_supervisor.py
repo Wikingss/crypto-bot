@@ -1742,6 +1742,20 @@ def test_whoever_was_woken_by_a_hanging_trader_hears_that_it_works_again(desk):
     assert len(desk.internet.messages) == 2
 
 
+def test_what_happens_after_the_alarm_is_still_in_the_log_file(desk, tmp_path, caplog):
+    desk.run(30)
+    for _ in range(3):
+        with (tmp_path / "logs" / "trader.log").open("a", encoding="utf-8") as file:
+            file.write("rachunek 51234567 milczy\n")
+        hangs(desk)
+    assert len(desk.journal("critical")) == 1
+    lines = [r.getMessage() for r in caplog.records if "nie daje znaku zycia" in r.getMessage()]
+    assert len(lines) == 3
+    assert "nie znaleziono programu MetaTrader" in lines[-1]
+    assert "milczy; ponowny start za" in lines[-1]
+    assert "51234567" not in caplog.text
+
+
 def test_a_trader_that_hangs_again_and_again_wakes_the_owner_once(desk):
     desk.run(30)
     for _ in range(6):

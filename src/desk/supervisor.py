@@ -575,10 +575,16 @@ class Supervisor:
             return True
 
     def _complain(self, worker: _Worker, what: str, *, alarm: bool) -> None:
-        """One alarm for one trouble: the next words after it are that the process works again."""
-        if not worker.alarmed:
-            told = self._tell("critical" if alarm else "warning", f"{worker.label}: {what}")
-            worker.alarmed = alarm and told
+        """One alarm for one trouble: the next words after it are that the process works again.
+
+        What happens in between stands only in the log file, for whoever looks for the cause.
+        """
+        text = f"{worker.label}: {what}"
+        if worker.alarmed:
+            _log.warning("%s", discreet(text, self._hide))
+            return
+        told = self._tell("critical" if alarm else "warning", text)
+        worker.alarmed = alarm and told
 
     def _replace(self, worker: _Worker, life: _Life) -> None:
         if end([life.child], self._ctx.clock):
