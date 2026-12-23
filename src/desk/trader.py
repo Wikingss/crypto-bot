@@ -492,7 +492,7 @@ class Trader:
         self._exit.mind(left, lambda text: self._say("risk", text, severity="critical"))
 
     def _overdue(self, market: Broker, rows: Sequence[sqlite3.Row], now: datetime) -> str:
-        """Why a position has to go that the books and the broker have. Empty as long as he does not answer.
+        """Why a position has to go that the books and the broker have. Empty while the broker is silent.
 
         One that has gone already only waits for its result, and the books cannot learn it now.
         """
