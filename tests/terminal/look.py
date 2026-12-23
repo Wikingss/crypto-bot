@@ -118,7 +118,8 @@ def desk(*words, limit=600):
     say("--- desk", *words)
     ended = subprocess.run(
         [*DESK, *words], cwd=ROOT, check=False, timeout=limit, encoding="utf-8", errors="replace",
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ | {"PYTHONIOENCODING": "utf-8"},
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        env=os.environ | {"PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"},  # the last line stays last
     )  # fmt: skip
     print(ended.stdout, end="", flush=True)
     say("--- exit code", ended.returncode)
@@ -148,6 +149,7 @@ def configure(login=0, server=""):
 
 
 def without_account():
+    timed("commands of all processes", lambda: supervisor.left_behind([sys.executable, "nobody runs this"]))
     connected = attempt("as it starts")
     picture("start")
     for _ in range(24):  # the update is offered a minute or two after the start
