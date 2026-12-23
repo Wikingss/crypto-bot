@@ -67,6 +67,8 @@ class Internet:
 
     def __init__(self) -> None:
         self.answer: int | Exception = 200
+        self.refusals = 0
+        """So many of the next requests are refused, whatever the answer is."""
         self.body = b"OK"
         self.requests: list[httpx.Request] = []
         self.messages: list[str] = []
@@ -76,6 +78,9 @@ class Internet:
         self.requests.append(request)
         if isinstance(self.answer, Exception):
             raise self.answer
+        if self.refusals:
+            self.refusals -= 1
+            return httpx.Response(503)
         if self.answer == 200:
             if str(request.url) == PINGS:
                 self.pings += 1

@@ -21,7 +21,7 @@ from desk.config import BrokerSettings, Secrets, Settings
 from desk.context import Context
 from desk.data.barstore import BROKER, BarStore
 from desk.data.schema import BAR_SCHEMA
-from desk.domain import Mode, Outcome
+from desk.domain import ExitReason, Mode, Outcome
 from desk.execution import Executor
 from desk.lab.simulate import FillModel, Minutes, simulate
 from desk.markets import MARKETS
@@ -1978,6 +1978,24 @@ def test_a_busy_database_holds_up_no_farewell(trading, monkeypatch, way, reading
     assert lasted(trading, begun) < 15
 
 
+def test_a_refused_closing_is_repeated_also_when_the_books_are_out_of_reach_by_then(make, monkeypatch):
+    """On this account an order without an answer would have to wait for a minute. This one was refused."""
+    rig, sent = netting(make), []
+    send = rig.api.order_send
+
+    def refused(order):
+        sent.append(order)
+        if len(sent) == 1:
+            rig.api.script(retcode=10021)
+            busy_for(rig, monkeypatch, 60, reading=True)
+        return send(order)
+
+    rig.api.order_send = refused
+    end(rig)
+    assert rig.held() == []
+    assert len(sent) == 2
+
+
 def test_a_farewell_that_waits_for_an_order_beside_a_busy_database_is_over_in_time(make, monkeypatch):
     rig = gold_and_a_doubt(make)
     begun = rig.clock.now()
@@ -2284,6 +2302,18 @@ def test_a_position_that_was_called_closed_too_early_is_open_again(rig):
     assert "a pozycje zostaly otwarte: XAUUSD" in rig.alarms()[-1]
 
 
+def test_only_what_is_shown_again_leaves_the_note(two):
+    """The other one is really closed, whatever the books say of it."""
+    trades = {row["symbol"]: row["id"] for row in two.trades()}
+    positions, two.api.positions_get = two.api.positions_get, lambda **_: ()
+    two.trader.abandon(RuntimeError("proba"))
+    assert board.closed(two.db) == set(trades.values())
+    two.api.positions_get = lambda **which: tuple(p for p in positions(**which) if p.symbol == "EURUSD")
+    two.start()
+    two.wait(10)
+    assert board.closed(two.db) == {trades["XAUUSD"]}
+
+
 @pytest.mark.parametrize("known", [True, False], ids=["the time is known", "no time"])
 @pytest.mark.parametrize("way", ["the switch", "leaving", "a mistake"])
 def test_a_position_that_was_called_closed_too_early_and_does_not_close_is_called_open(rig, way, known):
@@ -2316,6 +2346,36 @@ def test_the_end_of_a_long_error_reaches_the_phone_too(rig):
     [text] = rig.alarms()
     assert text.index("nic nie jest otwarte") < 1000
     assert "x" * 5000 in rig.db.events(limit=1)[0].payload["traceback"]
+
+
+@pytest.mark.parametrize("way", ["leaving", "a mistake"])
+def test_beside_an_open_position_that_the_books_do_not_know_nothing_is_noted_as_closed(timeless, way):
+    """The supervisor knows only the books. It would say after the trader that everything is closed."""
+    foreign(timeless, "EURUSD")
+    timeless.api._open[-1].magic = timeless.ctx.settings.broker.magic
+    send = timeless.api.order_send
+
+    def refused(order):
+        if order["symbol"] == "EURUSD":
+            timeless.api.script(retcode=10018)
+        return send(order)
+
+    timeless.api.order_send = refused
+    stop_or_fail(timeless, way)
+    assert timeless.held() == ["EURUSD"]
+    assert "NIE UDALO SIE zamknac pozycji: EURUSD" in timeless.alarms()[-1]
+    assert board.closed(timeless.db) == set()
+
+
+@pytest.mark.parametrize("closes", [True, False])
+def test_the_last_words_name_the_markets_that_may_be_open_apart(make, closes):
+    """By them the messenger tells old trouble from new trouble."""
+    rig = gold_and_a_doubt(make)
+    for _ in range(0 if closes else 40):
+        rig.api.script(retcode=10018)
+    rig.trader.abandon(RuntimeError("proba"))
+    last = rig.db.events(limit=1)[0]
+    assert last.payload["open"] == (["EURUSD"] if closes else ["EURUSD", "XAUUSD"])
 
 
 @pytest.mark.parametrize("way", ["leaving without the time", "a mistake"])
@@ -4330,6 +4390,94 @@ def test_a_farewell_tries_as_often_as_there_is_time_for(trading, way, code, time
     assert trading.held() == []
 
 
+@pytest.mark.parametrize("account", ["hedging", "netting", "simulation"])
+def test_a_farewell_beside_two_positions_that_do_not_close_is_over_in_time(make, monkeypatch, account):
+    """One of them was refused a second before, so from then on there is always one that has its turn."""
+    rig = make()
+    rig.api.account["margin_mode"] = 0 if account == "netting" else 2
+    rig.api.history("XAUUSD", still())
+    rig.api.history("EURUSD", still(1.1, 0.0001))
+    rig.study(
+        trial(Wish(at="10:00", hold="17:30"), name="a"),
+        trial(Wish(at="10:00", stop=0.002, hold="17:30"), name="b", market="EURUSD"),
+    )
+    if account != "simulation":
+        rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=1), every=1)
+    if account == "simulation":  # it closes nothing at old prices
+        rig.api.freeze("XAUUSD", "EURUSD")
+        rig.wait(90)
+    send, sleep, executor = rig.api.order_send, rig.clock.sleep, rig.trader._books.executor
+
+    def refused(order):
+        rig.api.script(retcode=10018)
+        rig.clock.advance(seconds=0.5)
+        return send(order)
+
+    def limited(seconds):
+        sleep(seconds)
+        assert lasted(rig, begun) < 60
+
+    monkeypatch.setattr(rig.api, "order_send", refused)
+    [euro] = [h for h in executor.holdings if h.symbol == "EURUSD"]
+    executor.close(euro, ExitReason.TIME)
+    rig.clock.advance(seconds=1)
+    begun = rig.clock.now()
+    monkeypatch.setattr(rig.clock, "sleep", limited)
+    end(rig)
+    assert lasted(rig, begun) < 15
+    last = rig.said("info")[-1]
+    assert "zostaje otwarte" in last if account == "simulation" else last == rig.alarms()[-1]
+    assert "XAUUSD" in last
+    assert "EURUSD" in last
+
+
+@pytest.mark.parametrize(("after", "refusals"), [(1, 1), (10, 50)], ids=["soon", "just before its end"])
+def test_a_stop_in_the_middle_of_a_farewell_does_not_break_it_off(make, monkeypatch, after, refusals):
+    """An error has ended the desk, and the supervisor or the owner asks it to stop while it closes."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    step, fails = Trader.step, T + timedelta(minutes=2)
+    alarm_clock(rig, fails + timedelta(seconds=after), interrupt)
+
+    def broken(self):
+        if rig.clock.now() >= fails:
+            for _ in range(refusals):
+                rig.api.script(retcode=10018)
+            raise RuntimeError("proba")
+        step(self)
+
+    monkeypatch.setattr(Trader, "step", broken)
+    with pytest.raises((RuntimeError, KeyboardInterrupt)) as ended:
+        trader.run(rig.ctx, rig.market())
+    assert ended.type is RuntimeError
+    assert rig.clock.now() - fails < timedelta(seconds=15)
+    assert rig.held() == ([] if refusals == 1 else ["XAUUSD"])
+    text = "nic nie jest otwarte" if refusals == 1 else "NIE UDALO SIE zamknac pozycji: XAUUSD"
+    assert f"trader zatrzymany przez blad RuntimeError: proba; {text}" in rig.alarms()[-1]
+
+
+@pytest.mark.parametrize("way", ["leaving without the time", "a mistake"])
+def test_who_leaves_does_not_believe_a_terminal_that_shows_nothing_for_some_seconds(rig, way):
+    """It has only just reached its broker, and its list of positions comes later."""
+    rig.until(T + timedelta(minutes=5))
+    if way == "leaving without the time":
+        a_wrong_clock(rig)
+    positions, looks = rig.api.positions_get, []
+
+    def later(**which):
+        looks.append(which)
+        return positions(**which) if len(looks) > 3 else ()
+
+    rig.api.kill()
+    rig.api.positions_get = later
+    stop_or_fail(rig, "leaving" if way == "leaving without the time" else way)
+    assert rig.held() == []
+    assert rig.said("info")[-1].endswith("nic nie jest otwarte")
+
+
 @pytest.mark.parametrize("lag", [0.0, 0.8])
 def test_what_is_closed_in_the_last_second_is_not_called_open(trading, lag):
     """The terminal finds its server again just in time, and shows a moment later what has been closed."""
@@ -4348,6 +4496,30 @@ def test_what_is_closed_in_the_last_second_is_not_called_open(trading, lag):
     assert trading.alarms() == []
     assert "nic nie jest otwarte" in trading.said("info")[-1]
     assert lasted(trading, begun) <= 14
+
+
+def test_an_empty_list_in_the_last_second_is_looked_at_again(rig):
+    """The terminal finds its server again just in time, and its list of positions comes a moment later."""
+    rig.until(T + timedelta(minutes=5))
+    info, positions, begun, empty = rig.api.terminal_info, rig.api.positions_get, rig.clock.now(), []
+
+    def found():
+        if lasted(rig, begun) >= 11.9:
+            rig.api.reconnect()
+        return info()
+
+    def later(**which):
+        if lasted(rig, begun) >= 11.9 and not empty:
+            empty.append(which)
+            return ()
+        return positions(**which)
+
+    rig.api.disconnect()
+    rig.api.terminal_info, rig.api.positions_get = found, later
+    rig.trader.abandon(RuntimeError("proba"))
+    assert empty
+    assert rig.held() == []
+    assert rig.alarms()[-1] == "trader zatrzymany przez blad RuntimeError: proba; nic nie jest otwarte"
 
 
 def test_a_closing_order_that_took_all_the_time_is_followed_by_another(trading, monkeypatch):

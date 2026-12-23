@@ -1,6 +1,8 @@
 """Operational database: append-only hash-chained journal, controls, unique trade intents."""
 
+import _thread
 import sqlite3
+import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -242,6 +244,36 @@ class Slow:
         return getattr(self.con, name)
 
 
+@pytest.mark.parametrize("what", ["writing", "reading"])
+def test_a_request_to_stop_is_heard_while_somebody_else_holds_the_file(tmp_path: Path, what):
+    """SQLite would wait to the end first, and by then the supervisor ends a trader that has positions."""
+    path = tmp_path / "desk.db"
+    with Database(path) as db, closing(sqlite3.connect(path, isolation_level=None)) as other:
+        other.execute("BEGIN EXCLUSIVE")
+        begun = time.monotonic()
+        threading.Timer(0.2, _thread.interrupt_main).start()
+        with pytest.raises(KeyboardInterrupt):
+            db.events() if what == "reading" else db.log("trader", "signal", {}, now=T0)
+        assert time.monotonic() - begun < 5
+        other.execute("ROLLBACK")
+        db.log("trader", "signal", {}, now=T0)
+        assert len(db.events()) == 1
+
+
+@pytest.mark.parametrize("what", ["opening it", "copying it"])
+def test_whoever_comes_while_somebody_else_holds_the_file_waits(tmp_path: Path, what):
+    path = tmp_path / "desk.db"
+    other = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    with Database(path) as db, closing(other):
+        db.log("trader", "signal", {}, now=T0)
+        other.execute("BEGIN EXCLUSIVE")
+        threading.Timer(0.5, lambda: other.execute("ROLLBACK")).start()
+        begun = time.monotonic()
+        with Database(path if what == "opening it" else db.backup(tmp_path / "copy.db")) as found:
+            assert time.monotonic() - begun > 0.4
+            assert len(found.events()) == 1
+
+
 @pytest.mark.parametrize("slow", [False, True], ids=["as it is here", "slow"])
 @pytest.mark.parametrize("what", ["writing", "reading", "one row", "finishing"])
 def test_whoever_is_in_a_hurry_goes_by_the_clock(tmp_path: Path, monkeypatch, what, slow):
@@ -258,7 +290,7 @@ def test_whoever_is_in_a_hurry_goes_by_the_clock(tmp_path: Path, monkeypatch, wh
         ask = {"reading": db.events, "one row": lambda: db.control("kill")}.get(
             what, lambda: db.set_control("kill", "on", actor="panel", now=T0)
         )
-        db.hurry(1)
+        db.patience = 1
         begun = time.monotonic()
         with pytest.raises(sqlite3.OperationalError, match="locked"):
             ask()
@@ -268,7 +300,7 @@ def test_whoever_is_in_a_hurry_goes_by_the_clock(tmp_path: Path, monkeypatch, wh
 
 
 def test_whoever_is_in_a_hurry_does_not_ask_again_after_a_mistake(db: Database):
-    db.hurry(3)
+    db.patience = 3
     begun = time.monotonic()
     with pytest.raises(sqlite3.OperationalError, match="no such table"):
         db.query("SELECT * FROM somewhere")
@@ -280,7 +312,7 @@ def test_whoever_is_in_a_hurry_goes_on_as_soon_as_the_others_are_done(tmp_path: 
     other = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
     with Database(path) as db, closing(other), ThreadPoolExecutor(1) as pool:
         other.execute("BEGIN EXCLUSIVE")
-        db.hurry(10)
+        db.patience = 10
         begun = time.monotonic()
         pool.submit(lambda: (time.sleep(0.5), other.execute("ROLLBACK")))
         db.set_control("kill", "on", actor="panel", now=T0)

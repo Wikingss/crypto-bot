@@ -116,47 +116,54 @@ class Alerts:
         """Last event that needs no sending any more; `None` until it was read."""
         self._sent: list[datetime] = []
         self._unsaved = False
-        self._deaths: dict[str, datetime] = {}
-        """Last words of the trader that the phone has rung for, and when it said them."""
+        self._deaths: list[Event] = []
+        """Ends of the trader that the phone has told since it last said something else of the positions."""
 
     def say(self, text: str, *, urgent: bool = False) -> bool:
         """Send at once, past the journal and the limit: for a moment in which the journal is out of reach."""
         return bool(self._phone.url) and not self._phone.call("POST", **self._message(text, urgent=urgent))
 
-    def flush(self, now: datetime, *, last: bool = False) -> None:
+    def flush(self, now: datetime, *, last: bool = False) -> bool:
         """Deliver what waits in the journal; cheap enough to be called every few seconds.
 
         The `last` time one message leaves in any case, because nobody would send it before the next start.
+        Returns whether nothing waits any more.
         """
         position = self._load()
         if self._unsaved:
             self._save(now)
         if self._phone.url and not self._free(now) and not last:
-            return
+            return False
         newest = int(self._db.query("SELECT COALESCE(MAX(id), 0) FROM events")[0][0])
         found = self._waiting(position, newest)
         if found and not self._phone.url:
             self._moved(newest, now)
-            return
+            return True
         while waiting := [event for event in found if not self._rung(event)]:
             # the last message that may leave speaks for all the others
             batch = waiting if self._free(now) <= 1 else waiting[:1]
-            text, urgent = _wording(batch, now)
+            text, urgent = _wording(batch, now, whole=last)
             if not self._phone.attempt(now, "POST", **self._message(text, urgent=urgent)):
-                return
+                return False
             self._sent.append(now)
-            rung = self._deaths | {describe(event): event.ts for event in batch if _is_death(event)}
-            self._deaths = {text: ts for text, ts in rung.items() if not passed(ts, batch[-1].ts, SAME)}
-            self._moved(batch[-1].id, now)
-            found = [event for event in found if event.id > batch[-1].id]
+            if _is_death(told := batch[-1]):  # of the others in a batch the owner has read only the number
+                self._deaths = [d for d in self._deaths if _alike(d, told)] + [told]
+            self._moved(told.id, now)
+            found = [event for event in found if event.id > told.id]
         if found:  # nor does the next supervisor ring for them
             self._moved(newest, now)
         self._position = newest
+        return True
 
     def _rung(self, event: Event) -> bool:
         """Has the phone rung a short time ago for a trader that has ended with the same words?"""
-        before = self._deaths.get(describe(event)) if _is_death(event) else None
-        return before is not None and not passed(before, event.ts, SAME)
+        return _is_death(event) and any(
+            describe(told) == describe(event) and _alike(told, event) for told in self._deaths
+        )
+
+    def forget(self) -> None:
+        """The trader works again. What it says when it ends the next time is news, whatever it is."""
+        self._deaths.clear()
 
     def _free(self, now: datetime) -> int:
         """How many messages may leave now."""
@@ -225,11 +232,22 @@ def _is_death(event: Event) -> bool:
     return "traceback" in event.payload
 
 
-def _wording(batch: Sequence[Event], now: datetime) -> tuple[str, bool]:
-    last = batch[-1]
-    text = describe(last)
-    if last.severity == "critical":
-        text = f"{local(last.ts, now)} {text}"
-    if len(batch) > 1:
+def _alike(told: Event, death: Event) -> bool:
+    """Has the trader ended a short time ago as well, and with the same markets open?"""
+    return told.payload.get("open") == death.payload.get("open") and not passed(told.ts, death.ts, SAME)
+
+
+def _wording(batch: Sequence[Event], now: datetime, *, whole: bool) -> tuple[str, bool]:
+    """One message for all of them, and whether it is urgent.
+
+    With `whole` it says everything, the newest first, because a long message is cut. Otherwise only the
+    newest is shown, and the others are counted.
+    """
+    texts = [
+        f"{local(e.ts, now)} {describe(e)}" if e.severity == "critical" else describe(e)
+        for e in reversed(batch)
+    ]
+    text = "\n".join(texts) if whole else texts[0]
+    if len(batch) > 1 and not whole:
         text = f"i {len(batch)} kolejnych, ostatni: {text}"
     return text, any(e.severity == "critical" for e in batch)

@@ -12,8 +12,8 @@ Stan na 22 grudnia 2026.
 |---|---|---|
 | Instalacja, aktualizacja, powrót do starej wersji | Windows Server 2022 i 2025 | |
 | Badanie strategii | notowania 13 rynków z lat 2010–2026 | |
-| Pętla handlowa: sygnały, limity, zamykanie na koniec dnia | 20 nagranych sesji, transakcje zgodne z badaniem | |
-| Połączenie z MetaTraderem | instalacja, start, zamknięcie i ponowny start terminala, odmowa bez zalogowania | rachunek, ceny, historia, zegar serwera |
+| Pętla handlowa: sygnały, limity, zamykanie na koniec dnia | rok nagranych notowań (257 sesji), transakcje zgodne z badaniem | |
+| Połączenie z MetaTraderem | instalacja, start, zamknięcie i ponowny start terminala, odmowa bez zalogowania, postać zleceń i pytań | rachunek, ceny, historia, zegar serwera |
 | Zlecenia: wysłanie, odmowa, brak odpowiedzi, uzgadnianie | | cała droga, razem z awariami |
 | Wyłącznik awaryjny: panel, polecenie, plik | cały system pracujący naraz | broker |
 | Limity ryzyka i blokady | nagrane sesje | losowe rynki i awarie |

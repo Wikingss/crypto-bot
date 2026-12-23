@@ -78,7 +78,7 @@ To warunki ze stron brokerów z grudnia 2026, niesprawdzone w terminalu.
 
 | Rynek | Dobra najmniejsza pozycja | Za duża |
 |---|---|---|
-| Złoto | 0,01 uncji: wszystkie sygnały | 0,1 uncji: 36%, od sierpnia 54% |
+| Złoto | 0,01 uncji: wszystkie sygnały | 0,1 uncji: 36%, od sierpnia 60% |
 | S&P 500 | 0,05 USD na punkt: 94% | 0,10 USD na punkt: 33% |
 | Nasdaq 100 | 0,01 USD na punkt: 84% | 0,02 USD na punkt: 27% |
 | DAX | 0,01 USD na punkt: 98% | 0,02 USD na punkt: 49% |
@@ -131,7 +131,7 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1
 
 Instalator pobiera Pythona i biblioteki, tworzy polecenie `desk` i zadanie, które uruchamia system po każdym zalogowaniu. Potem pokazuje listę kontroli. Za pierwszym razem część z nich ma `BLAD`, bo ustawień jeszcze nie ma. Na końcu włącza system i czeka do 3 minut, aż odezwie się każda jego część. System już wtedy działa, ale niczego nie wysyła.
 
-**Sprawdzenie:** ostatnie słowa to `GOTOWE. System dziala`, a na serwerze pod adresem <http://127.0.0.1:8000> otwiera się panel.
+**Sprawdzenie:** pod koniec widać `GOTOWE. System dziala`, a na serwerze pod adresem <http://127.0.0.1:8000> otwiera się panel.
 
 ## 5. Ustawienia
 
@@ -173,7 +173,7 @@ Tych plików nikomu nie wysyłaj i nie wklejaj klucza do czatów. Po każdej zmi
 powershell -ExecutionPolicy Bypass -File C:\desk\deploy\windows\install.ps1
 ```
 
-**Sprawdzenie:** instalator kończy się napisem `GOTOWE`, a na telefon przychodzi wiadomość `desk uruchomiony`. Jeśli nie przyszła, nazwa w pliku i w aplikacji ntfy różnią się choćby jedną literą. Program sam tego nie wykryje.
+**Sprawdzenie:** instalator pod koniec pisze `GOTOWE`, a na telefon przychodzi wiadomość `desk uruchomiony`. Jeśli nie przyszła, nazwa w pliku i w aplikacji ntfy różnią się choćby jedną literą. Program sam tego nie wykryje.
 
 ## 6. Kontrola
 

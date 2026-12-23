@@ -295,7 +295,8 @@ class _Exam:
     def calendar(self) -> str:
         if lacking := missing(official(), self._ctx.clock.now()):
             raise _Problem(f"brak terminow: {', '.join(lacking)}; zaktualizuj program")
-        return f"terminy publikacji znane do {official()[-1].time:%Y-%m-%d}"
+        last = {release.kind: release.time for release in official()}  # the latest of each kind
+        return f"terminy publikacji znane do {min(last.values()):%Y-%m-%d}, potem zaktualizuj program"
 
     def clock(self) -> str:
         error = self._probe.clock_error(self._ctx.clock)

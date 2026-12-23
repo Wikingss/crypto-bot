@@ -40,22 +40,25 @@ Testy nie potrzebują MetaTradera, internetu ani klucza API. Brokera udaje w nic
 
 ### Nagrane dni: system kontra badanie
 
-Cały system dostał 20 prawdziwych sesji (12 października – 6 listopada 2026) minuta po minucie i handlował na rachunku papierowym. Potem jego transakcje porównałem z transakcjami z badania.
+Cały system przeszedł rok prawdziwych notowań minuta po minucie: 257 sesji od 17 listopada 2025 do 13 listopada 2026. Handlował na rachunku papierowym, a potem każdą jego transakcję porównałem z badaniem. Stawka była celowo maleńka, a rachunek ogromny, żeby nie odmówił żaden limit kwotowy. Chodziło o sprawdzenie programu, a nie o pieniądze.
 
-| Rachunek | Transakcji w badaniu | W systemie | Takich samych | Średnia różnica wyniku |
-|---|---|---|---|---|
-| 1000 USD, złoto od 0,01 uncji | 99 | 24 | 24 | 0,006–0,009 R |
-| 5 000 000 USD (żeby zmieściła się każda) | 99 | 63 | 57 | 0,001–0,005 R |
+| Transakcje | Liczba |
+|---|---|
+| W badaniu | 1231 |
+| W systemie | 757 |
+| W obu | 722 |
+| Z tych 722: zamknięte w tej samej minucie i z tego samego powodu | 673 |
+| Zamknięte 5 minut wcześniej | 48 |
+| Niezamknięta | 1 |
 
-Skąd różnice:
+W tych 673 wynik różni się najwyżej o 0,015 R. Skąd reszta różnic:
 
-- **Limity.** Badanie liczy każdą strategię osobno. System nie bierze transakcji, na którą rachunek jest za mały (75 z 99 przy 1000 USD), ani drugiej grającej na to samo (42 z 99 przy dużym rachunku). Każda brakująca transakcja ma w dzienniku swoją odmowę. Gdy system odmówi pierwszej, może wziąć późniejszą, której badanie nie miało. Tak powstało 6 dodatkowych.
-- **Broker.** Próba na 1000 USD zakłada najmniejszy kontrakt, jaki znalazłem. U brokera z pozycją od 0,1 uncji z tych 99 sygnałów przeszłoby 19, od 1 uncji 3.
-- **Koniec dnia.** System zamyka pozycję 5 minut przed końcem dnia danego rynku. Na DAX-ie to 15:55 w Nowym Jorku zamiast 16:00. Trafiło na to 3 z 57 transakcji.
-- **Zaokrąglenie stopu.** Broker przyjmuje ceny z dokładnością do ułamka punktu. Dwie transakcje zamknęły się przez to 1 i 32 minuty później niż w badaniu.
-- **Kolejność w jednej minucie.** Badanie pozwala wejść od nowa w tej samej minucie, w której zadziałał poprzedni stop. System najpierw widzi, że pozycji już nie ma. Sygnał czeka na to do 60 sekund.
+- **Jedna pozycja na ten sam zakład.** Badanie liczy każdą strategię osobno, a system nie bierze drugiej transakcji, która gra na to samo co otwarta. Dlatego nie wziął 508 transakcji. Jednej odmówił, bo w tej sekundzie spread na złocie był ponad trzy razy większy niż zwykle. Każda z 509 odmów jest w dzienniku.
+- **Transakcje, których badanie nie miało (35).** Gdy system odmówi jednej, może wziąć późniejszą. Badanie było wtedy jeszcze zajęte tą pierwszą.
+- **Koniec dnia.** System zamyka pozycję 5 minut przed końcem dnia danego rynku. Na DAX-ie to 15:55 w Nowym Jorku zamiast 16:00. Stąd 48 wcześniejszych zamknięć i największe różnice wyniku, do 0,3 R w jedną albo drugą stronę.
+- **Dziura w nagraniu.** W piątek 5 grudnia 2025 ceny złota urywają się o 17:00 czasu polskiego i wracają dopiero w niedzielę. System nie miał po czym zamknąć pozycji i trzy razy wysłał alarm, tak jak powinien.
 
-Największa pojedyncza różnica to 0,074 R. Koszty 24 transakcji z rachunku 1000 USD wyszły o 15% niższe, niż zakładało badanie, bo spready były w te cztery tygodnie trochę mniejsze niż zwykle.
+@YEAR@
 
 ### Próby generalne z awariami
 
@@ -91,6 +94,7 @@ Osobno jeden dzień z czterema strategiami powtórzono setki razy. Za każdym ra
 | Co | Wynik |
 |---|---|
 | MetaTrader 5, wersja 6416, na Windows Server 2025 ([przebieg](https://github.com/Wikingss/crypto-bot/actions/runs/51143252511)) | Instaluje się bez pytań. Nadzorca zamyka go grzecznie w 2 sekundy, także gdy wiszą w nim okna, a program sam uruchamia go od nowa. Bez zalogowanego rachunku nie wpuszcza programu, a `desk doctor` mówi, co zrobić. |
+| Biblioteka MetaTrader5 5.0.6231 na Windows Server 2025, bez uruchomionego terminala | Przyjmuje zlecenia i pytania w takiej postaci, w jakiej wysyła je program, a błędne odrzuca tak samo jak udawany terminal. Odpowiedzi mają te same pola. |
 | Strony Fed, EBC, BEA i ForexFactory | Czytane poprawnie. Terminy posiedzeń Fed zgadzają się z tymi w programie. |
 | Wiadomości na telefon (ntfy) i zewnętrzny strażnik (healthchecks.io) | Działają, także polskie litery. |
 | Serwer Claude API | Tylko odmowa przy zmyślonym kluczu, rozpoznana poprawnie. Prawdziwej odpowiedzi modelu nie było. |

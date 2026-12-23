@@ -23,7 +23,7 @@ from typing import Any, Self
 
 SCHEMA_VERSION = 1
 SEVERITIES = ("debug", "info", "warning", "critical")
-#: Seconds between two questions of somebody who is in a hurry.
+#: Seconds between two questions while another process holds the file.
 _PAUSE = 0.02
 _GENESIS = "0" * 64
 
@@ -75,7 +75,7 @@ class Database:
     """Safe to share between threads: every thread gets its own connection."""
 
     def __init__(self, path: Path | str, *, patience: float = 15) -> None:
-        """`patience`: seconds to wait while another process holds the file."""
+        """`patience`: seconds to wait while another process holds the file. It can be changed at any time."""
         self.path, self.patience = Path(path), patience
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
@@ -92,9 +92,8 @@ class Database:
     def _connection(self) -> sqlite3.Connection:
         con: sqlite3.Connection | None = getattr(self._local, "con", None)
         if con is None:
-            con = sqlite3.connect(
-                self.path, timeout=self.patience, isolation_level=None, check_same_thread=False
-            )
+            # it never waits by itself: that is done by `_patiently`
+            con = sqlite3.connect(self.path, timeout=0, isolation_level=None, check_same_thread=False)
             con.row_factory = sqlite3.Row
             try:
                 con.execute("PRAGMA journal_mode = TRUNCATE")
@@ -116,17 +115,12 @@ class Database:
             self._all.clear()
         self._local = threading.local()
 
-    def hurry(self, seconds: float) -> None:
-        """From now on this thread waits only so long for whoever holds the file.
-
-        SQLite only adds up the pauses that it has asked for. On Windows each of them takes far longer, and
-        two seconds became five. So it waits no more by itself, and the clock says when it has been enough.
-        """
-        self.patience = seconds
-        self._connection().execute("PRAGMA busy_timeout = 0")
-
     def _patiently[T](self, ask: Callable[[], T]) -> T:
-        """Asks again until the time is up. Without a hurry it is, because SQLite has waited by itself."""
+        """Ask again while another process holds the file, until the patience is over.
+
+        SQLite could wait by itself, but then a request to stop would not be heard before the end. It also
+        only adds up the pauses that it has asked for: on Windows two seconds became five.
+        """
         end = time.monotonic() + self.patience
         while True:
             try:
@@ -146,7 +140,7 @@ class Database:
     @contextmanager
     def write(self) -> Iterator[sqlite3.Connection]:
         """One atomic change. The write lock is taken up front, so there is no upgrade deadlock."""
-        con = self._connection()
+        con = self._patiently(self._connection)
         try:
             # inside, because a stop signal is delivered right after it
             self._patiently(lambda: con.execute("BEGIN IMMEDIATE"))
@@ -182,15 +176,17 @@ class Database:
 
     def backup(self, target: Path) -> Path:
         """Consistent copy of the live database, safe while other processes write."""
+        end = time.monotonic() + self.patience
 
         def give_up(status: int, *_: int) -> None:  # without this it would try for ever
-            if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            busy = status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+            if busy and time.monotonic() >= end:
                 raise sqlite3.OperationalError("database is locked")
 
         target.parent.mkdir(parents=True, exist_ok=True)
         copy = sqlite3.connect(target)
         try:
-            self._connection().backup(copy, progress=give_up)
+            self._patiently(self._connection).backup(copy, progress=give_up)
         finally:
             copy.close()
         return target

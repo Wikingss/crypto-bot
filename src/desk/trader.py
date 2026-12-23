@@ -12,10 +12,11 @@ import os
 import re
 import sqlite3
 import traceback
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -844,7 +845,7 @@ class Trader:
         Without the database this raises, and `abandon` closes the positions without it.
         """
         self._until = end = self._clock.now() + _FAREWELL
-        self._db.hurry(_HURRY)
+        self._db.patience = _HURRY
         if not self._doubtful(Mode.DEMO):  # a simulated trade can wait for the books
             self._take_the_rest(self._until)
         looks, over, trouble = 0, False, ""
@@ -901,8 +902,9 @@ class Trader:
 
     def abandon(self, exc: Exception) -> None:
         """The program cannot go on. Nothing stays open, and what happened is written down if possible."""
-        # when this comes from `leave`, the farewell has already begun
-        text, closed = self._flatten(self._until or self._clock.now() + _FAREWELL)
+        # when this comes from `leave` or a second time, the farewell has already begun
+        self._until = self._until or self._clock.now() + _FAREWELL
+        text, closed = self._flatten(self._until)
         # a message to the phone has an end, and the positions matter more than a long error
         text = f"trader zatrzymany przez blad {type(exc).__name__}: {str(exc)[:300]}; {text}"
         trace = "".join(traceback.format_exception(exc))[-6000:]
@@ -920,8 +922,8 @@ class Trader:
         Says how that has ended. The second part tells the supervisor which trades it has to believe closed.
         """
         rows: list[sqlite3.Row] | None = None
+        self._db.patience = _HURRY
         with suppress(sqlite3.Error):
-            self._db.hurry(_HURRY)
             rows = self._doubtful(Mode.DEMO)  # an order is written down before it leaves
         left, trouble = dict[int, str](), ""
         if rows != [] and not isinstance(self._market, ReplayMarket):
@@ -944,13 +946,17 @@ class Trader:
             gone = set()
             with suppress(sqlite3.Error):
                 gone = self._gone(rows)
-        rows = [r for r in rows if r["id"] not in gone]
-        held, asked = _names(rows, unanswered=False), _names(rows, unanswered=True)
-        return _ended(last, trouble, held, asked), _note(gone)
+        rest = [r for r in rows if r["id"] not in gone]
+        if left and not rest:  # it is in no book, and the supervisor would say after that: all is closed
+            gone, rest = set(), rows
+        held, asked = _names(rest, unanswered=False), _names(rest, unanswered=True)
+        # the phone rings again for the same words when these markets have been others meanwhile
+        note = _note(gone) | {"open": sorted({r["symbol"] for r in rest})}
+        return _ended(last, trouble, held, asked), note
 
     def _take_the_rest(self, until: datetime) -> None:
         """Nothing is left to close, so the rest of the farewell belongs to the books and the last words."""
-        self._db.hurry(max(_AT_LEAST, (until - self._clock.now()).total_seconds()))
+        self._db.patience = max(_AT_LEAST, (until - self._clock.now()).total_seconds())
 
     # -- what others can see ---------------------------------------------------------------------
 
@@ -1275,7 +1281,8 @@ def _close_all(
     """Close every position of the desk without its books. Says what is left, or else why nobody knows it.
 
     A terminal that has only just reached its broker may not have the positions yet, so one empty list is
-    not enough. `wait` until the end for an order whose fate nobody knows: it may open something meanwhile.
+    not enough, and two are only when no time is left. `wait` until the end for an order whose fate nobody
+    knows: it may open something meanwhile.
     """
     looks = empty = 0
     while True:
@@ -1293,7 +1300,7 @@ def _close_all(
         if looks == 1:
             until = _once_more(until, clock.now())
         over = clock.now() >= until
-        if empty > 1 and (over or not wait):
+        if (over and empty > 1) or (empty >= _SURE and not wait):
             return {}, ""
         if not empty and over and looks >= _LAST_LOOKS:
             return left, trouble
@@ -1313,11 +1320,19 @@ def _ended(left: str, trouble: str, held: str = _UNKNOWN, asked: str = "") -> st
     return f"{_FLAT}, ale {_MAY}: {asked}" if asked else _FLAT
 
 
+def _to_the_end[T](farewell: Callable[[], T]) -> T:
+    """Somebody may ask the program to stop, once, while it does so by itself. That changes nothing."""
+    try:
+        return farewell()
+    except KeyboardInterrupt:
+        return farewell()
+
+
 def rescue(settings: Settings, clock: Clock) -> str:
     """For a desk whose database cannot be opened: nothing stays open. Says how that has ended."""
     with closing(_terminal(settings, clock)) as market:
-        way_out = Exit(market, settings.broker.magic, clock)
-        left, trouble = _close_all(way_out, market, clock, clock.now() + _FAREWELL)
+        way_out, until = Exit(market, settings.broker.magic, clock), clock.now() + _FAREWELL
+        left, trouble = _to_the_end(lambda: _close_all(way_out, market, clock, until))
         return _ended("; ".join(left.values()), trouble)
 
 
@@ -1334,7 +1349,7 @@ def run(ctx: Context, market: Broker | None = None) -> None:
             except KeyboardInterrupt:
                 desk.leave()
         except Exception as exc:
-            desk.abandon(exc)
+            _to_the_end(partial(desk.abandon, exc))
             raise
 
 

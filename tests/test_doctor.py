@@ -339,7 +339,8 @@ def test_a_study_that_the_register_refuses_is_a_fault(desk, monkeypatch):
 
 
 def test_a_calendar_that_runs_out_is_found_before_it_does(desk):
-    assert "2027-12" in desk.checks()["calendar"].detail
+    known = desk.checks()["calendar"].detail
+    assert "2027-11-17" in known  # the last meeting of the Fed on the list, although others are known longer
     desk.clock.time = datetime(2027, 12, 20, 15, 0, tzinfo=UTC)
     failed = desk.failures()
     assert list(failed) == ["calendar"]

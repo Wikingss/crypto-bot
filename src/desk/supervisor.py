@@ -60,8 +60,11 @@ SETTLED = timedelta(minutes=5)
 #: Many brokers service their servers at that time. So much longer the summary waits for a shut gate to open.
 SERVICE = timedelta(minutes=15)
 COPIES = 14
-#: Attempts at one daily copy. No more, because each one may fill the disk to the brim.
-TRIES = 3
+#: Attempts at one daily copy. No more, because each one may fill the disk to the brim. And attempts to say
+#: the last words, with a pause of `BREATH` seconds.
+TRIES, BREATH = 3, 2.0
+#: Seconds that a busy database gets when the desk ends, and from the second time on.
+LEAVING, AT_LEAST = 5.0, 1.0
 SPACE = 2 * 1024**3
 LOG_SIZE = 5_000_000
 
@@ -259,17 +262,18 @@ def spawn(command: Sequence[str], log: Path, cwd: Path) -> Child:
         )
 
 
-def left_behind(command: Sequence[str]) -> list[Child]:
-    """Processes that run exactly this command and that nobody looks after: survivors of a crash.
+def left_behind(*commands: Sequence[str]) -> list[Child]:
+    """Processes that run exactly one of these commands and that nobody looks after: survivors of a crash.
 
     The program itself is not compared. In a virtual environment on Windows it is a small launcher that
-    runs the real Python with the same arguments, and both have to go.
+    runs the real Python with the same arguments, and both have to go. Windows takes about a second to list
+    the commands of all processes, so whoever has several commands asks for them together.
     """
-    arguments = list(command[1:])
-    if not arguments:
+    wanted = [arguments for command in commands if (arguments := list(command[1:]))]
+    if not wanted:
         return []
     running = psutil.process_iter(["cmdline"])
-    return [_Found(p) for p in running if (p.info["cmdline"] or [])[1:] == arguments]
+    return [_Found(p) for p in running if (p.info["cmdline"] or [])[1:] in wanted]
 
 
 def end(children: Sequence[Child], clock: Clock) -> list[Child]:
@@ -510,7 +514,7 @@ class Supervisor:
 
         def sweep() -> None:
             # the system also knows a process whose start was interrupted half way
-            left.extend(end([c for w in self._workers for c in left_behind(w.command)], self._ctx.clock))
+            left.extend(end(left_behind(*(w.command for w in self._workers)), self._ctx.clock))
 
         end([w.life.child for w in self._workers if w.life is not None], self._ctx.clock)
         self._attempt([], "zatrzymywanie procesow", sweep)
@@ -603,6 +607,8 @@ class Supervisor:
 
     def _recovered(self, worker: _Worker) -> None:
         worker.backoff.reset()
+        if worker.name == "trader":
+            self._alerts.forget()
         if worker.alarmed:
             worker.alarmed = False
             self._tell("info", f"{worker.label}: znowu pracuje", ref=f"{PHONE}{worker.name}")
@@ -674,7 +680,7 @@ class Supervisor:
 
     # -- trouble -----------------------------------------------------------------------------
 
-    def _attempt(self, errors: list[sqlite3.Error], name: str, action: Callable[[], None]) -> bool:
+    def _attempt(self, errors: list[sqlite3.Error], name: str, action: Callable[[], object]) -> bool:
         """Do one part. Whatever goes wrong is told once, and the supervisor lives on."""
         try:
             action()
@@ -710,20 +716,27 @@ class Supervisor:
 
     def _farewell(self, left: int) -> None:
         """Nobody tries again before the next start, so without the journal the phone hears it directly."""
+        db = self._ctx.db
+        db.patience = LEAVING  # whoever stops the desk may end it by force
         words = [self._last_words()]
         if left:
             text = f"desk zatrzymany, ale liczba procesow, ktore nadal dzialaja: {left}"
             words.insert(0, ("critical", text))
         told = True
         for severity, text in words:
-            told &= self._tell(severity, text, ref="" if severity == "critical" else f"{PHONE}stop")
-        try:
-            self._alerts.flush(self._now(), last=True)
-        except sqlite3.Error:
-            told = False
-        if not told:
-            text = "; ".join(text for _, text in words)
-            self._alerts.say(text, urgent=any(severity == "critical" for severity, _ in words))
+            if not self._tell(severity, text, ref="" if severity == "critical" else f"{PHONE}stop"):
+                told, db.patience = False, AT_LEAST
+        text, urgent = "; ".join(text for _, text in words), any(s == "critical" for s, _ in words)
+        for attempt in range(TRIES):
+            if attempt:
+                self._ctx.clock.sleep(BREATH)
+            try:
+                arrived = self._alerts.flush(self._now(), last=True)
+            except sqlite3.Error:
+                arrived, told, db.patience = True, False, AT_LEAST
+            told = told or self._alerts.say(text, urgent=urgent)
+            if told and arrived:
+                break
 
     def _last_words(self) -> tuple[str, str]:
         """How urgent they are, and the words."""
@@ -731,8 +744,7 @@ class Supervisor:
             held, asked = self._left_open()
             booked = not unsettled(self._ctx.db, Mode.DEMO)
         except sqlite3.Error:
-            with contextlib.suppress(sqlite3.Error):
-                self._ctx.db.hurry(1)  # it was waited for long enough, and the desk may be ended by force
+            self._ctx.db.patience = AT_LEAST
             unknown = "nie wiadomo, czy cos jest otwarte na rachunku demo"
             return "critical", f"desk zatrzymany, a baza danych nie odpowiada: {unknown}"
         left_open = []

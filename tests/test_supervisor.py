@@ -28,7 +28,7 @@ from desk.domain import Mode
 from desk.store.db import Database, insert, iso
 from desk.supervisor import AlreadyRunning, Supervisor, exclusive, left_behind
 from tests.factories import equity, intent
-from tests.supervisor_doubles import ALERTS, Desk, FakeChild, FakeClock, RunningClock, until
+from tests.supervisor_doubles import ALERTS, REACHABLE, Desk, FakeChild, FakeClock, RunningClock, until
 
 NOW = datetime(2027, 1, 5, 15, 0, tzinfo=UTC)  # Tuesday, 10:00 in New York
 EVENING = datetime(2027, 1, 5, 22, 0, tzinfo=UTC)  # the trading day ends
@@ -119,6 +119,24 @@ def test_after_ten_quiet_minutes_the_next_pause_is_short_again(desk):
     assert desk.lives("trader") == lives + 1
     desk.run(700)
     assert len(desk.internet.messages) == messages  # one death is nothing to call anybody about
+
+
+def test_the_same_last_words_are_news_again_after_the_trader_has_worked(desk):
+    """Its position was closed, and later another one could not be. Nobody waits half an hour for that."""
+
+    def dies() -> None:
+        payload = {"message": "NIE UDALO SIE zamknac pozycji: XAUUSD", "traceback": "x", "open": ["XAUUSD"]}
+        desk.db.log("trader", "error", payload, now=desk.clock.now(), severity="critical")
+        desk["trader"].code = 1
+        desk.run(60)
+
+    desk.step()
+    dies()
+    dies()
+    assert len(desk.internet.messages) == 1
+    desk.run(660)
+    dies()
+    assert ["XAUUSD" in text for text in desk.internet.messages] == [True, True]
 
 
 def test_a_program_that_cannot_be_started_does_not_stop_the_others(desk):
@@ -247,7 +265,7 @@ def test_the_owner_hears_when_a_trader_that_could_not_be_stopped_has_a_working_s
 def test_a_predecessor_that_cannot_be_stopped_keeps_the_new_one_from_starting(desk, monkeypatch):
     old = FakeChild("trader", 7, NOW)
     old.polite, old.immortal = False, True
-    monkeypatch.setattr(supervisor, "left_behind", lambda command: [old] if command[-1] == "trader" else [])
+    monkeypatch.setattr(supervisor, "left_behind", lambda *words: [old] if words[0][-1] == "trader" else [])
     desk.run(120)
     assert old.killed
     assert desk.lives("trader") == 0  # two traders would double every order
@@ -358,7 +376,7 @@ def test_a_process_that_was_just_started_survives_a_clock_set_back(desk):
 @pytest.fixture
 def locked(desk, tmp_path):
     """Another program holds the database, so that nobody can read or write."""
-    desk.db.hurry(0.001)
+    desk.db.patience = 0.001
     other = sqlite3.connect(tmp_path / "desk.db", isolation_level=None)
     yield other
     other.close()
@@ -953,12 +971,101 @@ def test_the_words_about_an_open_position_reach_the_phone_also_after_a_flood(des
     """The owner has heard the alarms and stops the desk some minutes later."""
     desk.run(30)
     for number in range(20):
-        desk.db.log("trader", "error", {"message": f"{number}"}, now=desk.clock.now(), severity="critical")
+        alarm(desk, f"{number}")
         desk.step()
     intent(desk.db, mode="DEMO", state="CLOSING")
     desk.supervisor.stop()
     assert "otwarte pozycje: XAUUSD" in desk.internet.messages[-1]
     assert desk.internet.requests[-1].headers["priority"] == "urgent"
+
+
+def alarm(desk: Desk, text: str) -> None:
+    desk.db.log("trader", "error", {"message": text}, now=desk.clock.now(), severity="critical")
+
+
+def stubborn(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing can end the trader."""
+    child = desk["trader"]
+    child.polite, child.immortal = False, True
+    monkeypatch.setattr(supervisor, "left_behind", lambda *_: [child])
+
+
+def out_of_reach(monkeypatch: pytest.MonkeyPatch, times: int = 1000) -> None:
+    """The database takes nothing, so many times."""
+    write, left = Database.write, [times]
+
+    def broken(self: Database) -> Any:
+        if not left[0]:
+            return write(self)
+        left[0] -= 1
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(Database, "write", broken)
+
+
+@pytest.mark.parametrize("journal", ["the journal", "no journal"])
+def test_the_farewell_is_said_again_when_the_service_refuses_it(desk, monkeypatch, journal):
+    """Nobody else would say it before the next start."""
+    desk.run(30)
+    intent(desk.db, mode="DEMO")
+    if journal == "no journal":
+        out_of_reach(monkeypatch)
+    desk.internet.refusals = 2
+    begun = desk.clock.now()
+    desk.supervisor.stop()
+    [message] = desk.internet.messages
+    assert "otwarte pozycje: XAUUSD" in message
+    # it gets a moment each time, but whoever stops the desk may end it by force
+    assert timedelta(seconds=4) <= desk.clock.now() - begun < timedelta(seconds=10)
+
+
+@pytest.mark.parametrize("address", ["a dead address", "no address"])
+def test_the_farewell_does_not_try_for_ever(db, tmp_path, address):
+    desk = Desk(db, tmp_path, NOW, REACHABLE if address == "a dead address" else Secrets())
+    desk.run(30)
+    desk.internet.answer = 503
+    before, begun = len(desk.internet.requests), desk.clock.now()
+    desk.supervisor.stop()
+    assert len(desk.internet.requests) - before == (3 if address == "a dead address" else 0)
+    assert desk.clock.now() - begun < timedelta(seconds=10 if address == "a dead address" else 1)
+
+
+@pytest.mark.parametrize("flood", [False, True], ids=["quiet", "after a flood"])
+def test_the_farewell_hides_no_alarm_behind_another(desk, monkeypatch, flood):
+    """The trader has said what it could not close, and it still runs."""
+    desk.run(30)
+    for number in range(20 if flood else 0):
+        alarm(desk, f"{number}")
+        desk.step()
+    before = len(desk.internet.messages)
+    alarm(desk, "NIE UDALO SIE zamknac pozycji: EURUSD")
+    stubborn(desk, monkeypatch)
+    desk.supervisor.stop()
+    said = desk.internet.messages[before:]
+    assert len(said) == (1 if flood else 3)
+    for text in ("NIE UDALO SIE zamknac pozycji: EURUSD", "nadal dzialaja: 1", "desk zatrzymany"):
+        assert any(text in message for message in said)
+
+
+@pytest.mark.parametrize("times", [1, 1000], ids=["for a moment", "to the end"])
+def test_without_the_journal_the_phone_hears_everything_at_once(desk, monkeypatch, times):
+    desk.run(30)
+    intent(desk.db, mode="DEMO")
+    stubborn(desk, monkeypatch)
+    out_of_reach(monkeypatch, times)
+    desk.supervisor.stop()
+    last = desk.internet.messages[-1]
+    assert 0 <= last.index("nadal dzialaja: 1") < last.index("otwarte pozycje: XAUUSD")
+    assert desk.internet.requests[-1].headers["priority"] == "urgent"
+
+
+def test_the_farewell_names_every_market_once(desk):
+    desk.run(30)
+    for symbol in ("XAUUSD", "XAUUSD", "EURUSD"):
+        intent(desk.db, mode="DEMO", symbol=symbol)
+    desk.supervisor.stop()
+    [message] = desk.internet.messages
+    assert "otwarte pozycje: XAUUSD, EURUSD;" in message
 
 
 @pytest.mark.parametrize("readable", [True, False, None], ids=["readable", "not readable", "later readable"])
@@ -987,17 +1094,76 @@ def test_the_farewell_is_not_silent_beside_a_database_that_is_out_of_reach(
     assert desk.internet.requests[-1].headers["priority"] == "urgent"
 
 
-def test_the_farewell_does_not_wait_again_and_again_for_the_same_database(desk):
+def test_the_farewell_ends_every_survivor_after_one_look_at_the_processes(desk, monkeypatch):
+    """One look takes about a second on Windows, and whoever stops the desk may end it by force."""
+
+    class Running:
+        def __init__(self, command: list[str]) -> None:
+            self.pid, self.info, self.alive = 7, {"cmdline": command}, True
+
+        def is_running(self) -> bool:
+            return self.alive
+
+        def status(self) -> str:
+            return psutil.STATUS_RUNNING
+
+        def terminate(self) -> None:
+            self.alive = False
+
+    desk.run(30)
+    survivors = [Running(command) for command in desk.commands.values()]
+    stranger = Running([*desk.commands["trader"], "obcy"])
+    looks = []
+    monkeypatch.setattr(psutil, "process_iter", lambda *_: looks.append("look") or [stranger, *survivors])
+    desk.supervisor.stop()
+    assert looks == ["look"]
+    assert not any(p.alive for p in survivors)
+    assert stranger.alive
+
+
+class Waiting:
+    """Time passes for whoever waits for the database, and only then."""
+
+    seconds = 0.0
+
+    def monotonic(self) -> float:
+        return self.seconds
+
+    def sleep(self, seconds: float) -> None:
+        self.seconds += seconds
+
+
+@pytest.mark.parametrize("lock", ["IMMEDIATE", "EXCLUSIVE"])
+def test_the_farewell_does_not_wait_again_and_again_for_the_same_database(desk, monkeypatch, lock):
     """Whoever stops the desk may end it by force, and then nobody hears anything."""
     desk.run(30)
-    with contextlib.closing(sqlite3.connect(desk.db.path)) as other:
-        desk.db.hurry(2)
-        other.execute("BEGIN EXCLUSIVE")
-        started = time.monotonic()
+    intent(desk.db, mode="DEMO")
+    alarm(desk, "NIE UDALO SIE zamknac pozycji: XAUUSD")
+    monkeypatch.setattr("desk.store.db.time", waited := Waiting())
+    with contextlib.closing(sqlite3.connect(desk.db.path, isolation_level=None)) as other:
+        other.execute(f"BEGIN {lock}")  # with the first one it can still be read
         desk.supervisor.stop()
-        assert time.monotonic() - started < 5.5  # two seconds, then one and one
-    [message] = desk.internet.messages
-    assert "baza danych nie odpowiada" in message
+    assert waited.seconds < 8
+    assert ("nie odpowiada" if lock == "EXCLUSIVE" else "otwarte pozycje") in desk.internet.messages[-1]
+    assert len(desk.internet.messages) == (1 if lock == "EXCLUSIVE" else 2)
+
+
+def test_nor_does_it_when_the_database_is_lost_after_the_last_words(desk, monkeypatch):
+    desk.run(30)
+    desk.internet.refusals = 2
+    monkeypatch.setattr("desk.store.db.time", waited := Waiting())
+    with contextlib.closing(sqlite3.connect(desk.db.path, isolation_level=None)) as other:
+        written = desk.db.log
+
+        def lost(*args: object, **more: object) -> int:
+            number = written(*args, **more)
+            other.execute("BEGIN EXCLUSIVE")
+            return number
+
+        monkeypatch.setattr(desk.db, "log", lost)
+        desk.supervisor.stop()
+    assert waited.seconds < 8
+    assert len(desk.internet.messages) == 1
 
 
 @pytest.mark.parametrize("first", ["CLOSED", "OPEN"])
@@ -1025,7 +1191,7 @@ def test_an_open_position_is_mentioned_even_if_the_clock_was_set_back(desk):
 
 
 def test_an_open_position_is_mentioned_even_if_the_system_does_not_list_its_processes(desk, monkeypatch):
-    def broken(_: object) -> None:
+    def broken(*_: object) -> None:
         raise OSError("odmowa dostepu")
 
     desk.run(30)
@@ -1394,7 +1560,7 @@ def test_an_interrupted_supervisor_takes_its_processes_with_it(alone, worker, tm
     monkeypatch.setattr(supervisor, "PATIENCE", 1.0)
     with pytest.raises(KeyboardInterrupt):
         supervisor.run(alone)
-    assert left_behind(worker("polite")) + left_behind(worker("stubborn")) == []
+    assert left_behind(worker("polite"), worker("stubborn")) == []
     events = alone.db.events(kind="system")
     assert [e.payload["message"] for e in (events[-1], events[0])] == ["desk uruchomiony", "desk zatrzymany"]
     # quietly to the phone: it tells of every restart, and right after the installation that messages arrive

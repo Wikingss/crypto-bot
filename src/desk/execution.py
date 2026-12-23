@@ -182,7 +182,7 @@ class Executor:
         self._present: dict[str, tuple[_Trouble, str]] = {}
         self._attempts: dict[str, _Attempts] = {}
         self.closings = 0
-        """How many orders to close something have left."""
+        """How many orders to close something the broker has carried out."""
         self._unwritten: list[str] = []
         """Reasons to stop that the database has not taken yet. Nobody else knows them."""
         # the program has just started, so whatever the books say, nothing is being sent now
@@ -299,8 +299,8 @@ class Executor:
         before, hedging = self._attempts.get(name), self._broker.hedging
         if not hedging:  # whoever is stopped before the answer has an order that may be on its way
             self._attempts[name] = _Attempts.after(before, _BEGUN, self._clock.now(), hedging=hedging)
-        self.closings += 1
         answer = _ask(self._broker.send, request)
+        self.closings += answer.outcome is Outcome.FILLED
         self._attempts[name] = _Attempts.after(before, answer, self._clock.now(), hedging=hedging)
         self._judge(request, answer)
         self._note("close", request, answer)

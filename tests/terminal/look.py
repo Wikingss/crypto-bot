@@ -14,7 +14,6 @@ from ctypes import wintypes
 from pathlib import Path
 
 import MetaTrader5 as mt5
-import numpy as np
 import psutil
 
 from desk import supervisor
@@ -149,47 +148,7 @@ def configure(login=0, server=""):
     (ROOT / "config/desk.toml").write_text(text, encoding="utf-8")
 
 
-def package():
-    """What the package itself takes and gives. It reads an order before it looks for a terminal."""
-    say("offered:", *(n for n in dir(mt5) if not n.isupper()))
-    for kind in tuple.__subclasses__():
-        if hasattr(kind, "n_fields") and kind.__module__ not in ("sys", "time", "os", "posix", "nt"):
-            fields = [k for k, v in vars(kind).items() if type(v).__name__ == "member_descriptor"]
-            say(f"{kind.__module__}.{kind.__qualname__}", kind.n_fields, *fields)
-    order = {
-        "action": 1, "symbol": "XAUUSD", "type": 0, "volume": 0.02, "price": 3600.18, "deviation": 30,
-        "magic": 26122200, "comment": "t000123", "type_time": 0, "type_filling": 0,
-        "sl": 3590.0, "tp": 3620.0,
-    }  # fmt: skip
-    changes = (
-        {}, {"position": 5}, {"position": np.int64(5)}, {"type": np.int64(0)}, {"volume": 1}, {"price": 3600},
-        {"sl": 0}, {"magic": 1.0}, {"comment": "x" * 29}, {"comment": "x" * 30}, {"symbol": "x" * 29},
-        {"symbol": "x" * 30}, {"comment": None}, {"stop_loss": 3590.0}, {"price": np.float64(3600.5)},
-        {"volume": np.float32(0.5)}, {"deviation": -5}, {"magic": -1}, {"position": -1},
-    )  # fmt: skip
-    for change in changes:
-        timed(f"send {change}", lambda change=change: mt5.order_send(order | change))
-        timed(f"check {change}", lambda change=change: mt5.order_check(order | change))
-    now = int(time.time())
-    for name, *arguments in (
-        ("terminal_info",), ("account_info",), ("symbols_get",), ("positions_get",),
-        ("symbol_info", "XAUUSD"), ("symbol_info", 5), ("symbol_info", "x" * 30),
-        ("symbol_select", "XAUUSD", True),
-        ("symbol_info_tick", "XAUUSD"), ("symbol_info_tick", 5), ("history_deals_get", now - 9, now),
-        ("history_deals_get", "a", "b"), ("copy_rates_range", "XAUUSD", 1, now - 9, now),
-        ("copy_rates_range", "XAUUSD", 1), ("copy_rates_range", "XAUUSD", "1", now - 9, now),
-        ("order_calc_profit", 0, "XAUUSD", 0.02, 3600.0, 3590.0), ("order_calc_profit", 0, "XAUUSD"),
-        ("order_calc_margin", 0, "XAUUSD", 0.02, 3600.0), ("order_calc_margin", 0, 5, 0.02, 3600.0),
-    ):  # fmt: skip
-        timed(f"{name} {arguments}", lambda name=name, arguments=arguments: getattr(mt5, name)(*arguments))
-    nowhere = str(WORK / "nowhere" / "terminal64.exe")
-    timed("a path to nothing", lambda: mt5.initialize(path=nowhere, timeout=60000), limit=120)
-    timed("a timeout in words", lambda: mt5.initialize(path=nowhere, timeout="60000"), limit=120)
-    mt5.shutdown()
-
-
 def without_account():
-    package()
     timed("commands of all processes", lambda: supervisor.left_behind([sys.executable, "nobody runs this"]))
     connected = attempt("as it starts")
     picture("start")

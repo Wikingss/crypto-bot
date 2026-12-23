@@ -150,6 +150,7 @@ RATES = np.dtype(
 _BAR_FIELDS = ("open", "high", "low", "close", "tick_volume", "spread")
 _FLOATS = {"volume", "price", "stoplimit", "sl", "tp"}
 _TEXTS = {"symbol", "comment"}
+_NOT_BELOW_ZERO = {"deviation", "magic", "position"}
 _LONGEST_TEXT = 29
 
 
@@ -549,7 +550,7 @@ class FakeMt5:
         self._error = (1, ERRORS[1])
         code = self.broken.get(function)
         if not self._piped:
-            code = -10004
+            code = -5 if function == "symbols_get" else -10004
         elif not self._running:
             code, self._piped = -10001, False
         if code is not None:
@@ -583,6 +584,8 @@ class FakeMt5:
             kind = str if name in _TEXTS else float if name in _FLOATS else int
             if not isinstance(value, kind) or (name in _TEXTS and len(value) > _LONGEST_TEXT):
                 return self._fail(-2, f'Invalid "{name}" argument')
+            if name in _NOT_BELOW_ZERO and value < 0:
+                raise SystemError("<built-in function order_send> returned a result with an exception set")
             request[name] = value
         return request
 

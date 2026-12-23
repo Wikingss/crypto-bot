@@ -1,6 +1,6 @@
 # Audyt planu „Autonomous AI Trading Desk”
 
-Stan na 22 grudnia 2026. Audyt powstał przed napisaniem programu, a potem dopisałem do niego wyniki badania strategii na prawdziwych notowaniach.
+Stan na 23 grudnia 2026. Audyt powstawał tego samego dnia co pierwsze części programu, a nie przed nimi. Zasady badania strategii zapisałem przed pierwszym wynikiem, a wyniki dopisałem tutaj później.
 
 Jak czytać oznaczenia:
 
@@ -106,6 +106,10 @@ Do zmiany:
 | Handel tylko w reżimie, w którym strategia była sprawdzona | nie ma takiego filtra | Reżim jest pokazywany w panelu, ale niczego nie otwiera ani nie blokuje. Strategie były badane bez niego, a dopisanie go teraz byłoby nową, niesprawdzoną próbą. Wybicie i cofnięcie mają własny warunek na siłę trendu albo wąski zakres. |
 | Śledzenie wydarzeń geopolitycznych | nie ma | Agent czyta tylko źródła urzędowe: Fed, EBC i BEA. Darmowego i pewnego źródła takich wiadomości nie ma, a fałszywa wiadomość jest groźniejsza niż jej brak (W6). |
 | Testy Monte Carlo | są pod inną nazwą | Robią to losowania z wyników badania: bootstrap blokowy, test SPA i dziesięć losowań kolejności sygnałów na koncie. |
+| Ticki z MT5 | nie są zbierane | Program zapisuje świece minutowe z ceną kupna (bid) i spreadem, które podaje terminal. Strategie decydują na świecach 15-, 30- i 60-minutowych. |
+| Śledzenie dolara i rentowności obligacji | nie ma | Agent czyta komunikaty Fed, EBC i BEA. Kursu dolara i rentowności nikt nie śledzi i żadna strategia ich nie używa. |
+| Wymienny dostawca modelu AI | tylko Claude | Model wybiera się w ustawieniach, ale tylko spośród modeli Claude, których ceny program zna. Inny dostawca wymaga dopisania kodu. |
+| Program w MQL5 wewnątrz terminala | nie ma | Wszystko robi Python. Gdy padnie, pozycji pilnuje stop loss u brokera. |
 
 ## 3. Architektura po poprawkach
 
@@ -191,7 +195,7 @@ Co wpływa na wynik:
 - **Interwał:** im krótszy, tym więcej zjada spread (S5).
 - **Sesje:** najtaniej handluje się między 13 a 15 UTC, najdrożej o 4 rano i po 22 UTC (**pomiar**).
 - **Publikacje:** pozycje są zamykane przed NFP, CPI i FOMC (W9).
-- **Dolar i rentowności:** **fakt:** długookresowy związek złota z realną stopą 10-letnią [zniknął po 2022 roku](https://www.mdpi.com/2227-7099/15/1/1). Dlatego nie są filtrem transakcji, a jedynie wspólnym limitem ryzyka.
+- **Dolar i rentowności:** **fakt:** długookresowy związek złota z realną stopą 10-letnią [zniknął po 2022 roku](https://www.mdpi.com/2227-7099/15/1/1). Dlatego program ich nie używa: nie są filtrem transakcji i żaden agent ich nie śledzi. Wspólny limit dla dolara dotyczy tylko par walut, a na nich żadna strategia nie handluje.
 - **Zmiana reżimu:** **fakt:** wersja „tylko kupno” [zarabiała prawie wyłącznie w latach wzrostu](https://ripbacktest.com/posts/ttm-squeeze-strategy-gold/). Kierunek bierze się z trendu, a nie z założenia.
 
 ## 6. Market Scanner

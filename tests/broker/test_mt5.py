@@ -19,6 +19,7 @@ from desk.clock import SERVER_ZONES
 from desk.config import BrokerSettings
 from desk.data.schema import BAR_SCHEMA
 from desk.domain import OrderRequest, Outcome, Position, Side
+from tests.broker import fake_mt5
 from tests.broker.fake_mt5 import CHOSEN, CONSTANTS, FakeMt5, ManualClock, TradeRequest
 from tests.quant.market import random_market
 
@@ -116,10 +117,67 @@ PACKAGES = {"stand-in": FakeMt5(ManualClock(NOW))}
 if sys.platform == "win32":
     PACKAGES["real"] = importlib.import_module("MetaTrader5")
 
+    @pytest.mark.parametrize("name", [
+        "AccountInfo", "OrderCheckResult", "OrderSendResult", "TerminalInfo", "Tick", "TradeDeal",
+        "TradePosition", "TradeRequest",
+    ])  # fmt: skip
+    def test_the_answers_of_the_stand_in_have_the_fields_of_the_package(name):
+        assert getattr(fake_mt5, name)._fields == getattr(PACKAGES["real"], name).__match_args__
+
+    def test_what_the_stand_in_says_about_a_symbol_the_package_says_too():
+        assert {*fake_mt5.SymbolInfo._fields} < {*PACKAGES["real"].SymbolInfo.__match_args__}
+
 
 @pytest.mark.parametrize("package", PACKAGES.values(), ids=PACKAGES.keys())
 def test_the_numbers_in_the_file_are_those_of_the_package(package):
     assert {name: getattr(package, name) for name in CONSTANTS} == CONSTANTS
+
+
+class Listening:
+    """The stand-in, and word for word everything that it is asked."""
+
+    def __init__(self, api: FakeMt5) -> None:
+        self.api, self.asked = api, []
+
+    def __getattr__(self, name: str):
+        found = getattr(self.api, name)
+        if name.isupper():
+            return found
+
+        def ask(*args, **kwargs):
+            self.asked.append((name, args, kwargs))
+            return found(*args, **kwargs)
+
+        return ask
+
+
+@pytest.fixture(params=PACKAGES.values(), ids=PACKAGES.keys())
+def package(request):
+    """Without a terminal. Nobody may connect it here: on a server that would be the one of the desk."""
+    assert request.param.terminal_info() is None
+    assert request.param.last_error() == (-10004, "No IPC connection")
+    return request.param
+
+
+def test_the_package_takes_every_question_in_the_form_in_which_the_desk_asks_it(package, api):
+    """It reads what it is asked before it looks for the terminal, so this needs no account."""
+    listening = Listening(api)
+    broker = Mt5Broker(CHOSEN, api.clock, listening)
+    broker.connect()
+    for question in QUESTIONS.values():
+        question(broker)
+    assert broker.check(order()).code == 0
+    assert broker.send(order()).outcome is Outcome.FILLED
+    [position] = broker.positions()
+    assert broker.send(closing(position)).outcome is Outcome.FILLED
+    asked = [question for question in listening.asked if question[0] not in ("initialize", "shutdown")]
+    assert {name for name, *_ in asked} == {*READ, "copy_rates_range"} | {
+        "order_calc_profit", "order_calc_margin", "order_check", "order_send",
+    }  # fmt: skip
+    for name, args, kwargs in asked:
+        assert not getattr(package, name)(*args, **kwargs)
+        # only the list of symbols answers with something else when there is no terminal
+        assert package.last_error()[0] == (-5 if name == "symbols_get" else -10004), (name, args)
 
 
 def test_the_adapter_uses_the_numbers_of_the_package():
@@ -1930,16 +1988,41 @@ def test_the_adapter_has_the_whole_interface_of_a_broker():
 RAW = {"action": 1, "symbol": "XAUUSD", "type": 0, "volume": 0.02, "price": 3600.18, "sl": 3590.0}
 
 
+@pytest.mark.parametrize("function", ["order_send", "order_check"])
 @pytest.mark.parametrize(
     ("name", "value"),
-    [("type", np.int64(0)), ("volume", 1), ("sl", 3590), ("comment", "x" * 30), ("magic", 1.0)],
+    [
+        ("type", np.int64(0)),
+        ("position", np.int64(5)),
+        ("magic", 1.0),
+        ("volume", 1),
+        ("volume", np.float32(0.5)),
+        ("price", 3600),
+        ("sl", 0),
+        ("comment", None),
+        ("comment", "x" * 30),
+        ("symbol", "x" * 30),
+    ],
 )
-def test_the_stand_in_refuses_the_arguments_that_the_package_refuses(api, name, value):
+def test_the_stand_in_refuses_the_arguments_that_the_package_refuses(package, function, name, value):
     """If it were more generous than the package, the tests above would prove nothing."""
-    api.initialize()
-    assert api.order_send(RAW | {name: value}) is None
-    assert api.last_error() == (-2, f'Invalid "{name}" argument')
-    assert api.sent == []
+    assert getattr(package, function)(RAW | {name: value}) is None
+    assert package.last_error() == (-2, f'Invalid "{name}" argument')
+
+
+@pytest.mark.parametrize("name", ["deviation", "magic", "position"])
+def test_the_package_breaks_on_a_number_below_zero(package, name):
+    with pytest.raises(SystemError):
+        package.order_send(RAW | {name: -1})
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("comment", "x" * 29), ("symbol", "x" * 29), ("price", np.float64(3600.5)), ("stop_loss", 3590.0)],
+)
+def test_the_package_takes_the_longest_text_and_says_nothing_about_a_misspelt_key(package, name, value):
+    assert package.order_send(RAW | {name: value}) is None
+    assert package.last_error() == (-10004, "No IPC connection")
 
 
 def test_the_stand_in_is_as_silent_about_a_misspelt_key_as_the_package(api):

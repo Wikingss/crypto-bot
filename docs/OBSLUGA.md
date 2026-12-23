@@ -81,7 +81,7 @@ Alarmy i ostrzeżenia są też w panelu, na stronie Alerty. Nie ma tam podsumowa
 | `… BROKER: … zamkniete poza systemem (SO)` | Broker sam zamknął pozycję, bo na rachunku zabrakło depozytu. | Naciśnij wyłącznik i sprawdź rachunek w terminalu. Przy ustawionych limitach to się nie powinno zdarzyć. |
 | `baza danych nie odpowiada` | Coś blokuje plik bazy. Po 2 minutach program sam zamyka pozycje. | Zamknij programy, które otwierają `desk.db`. Gdy to nie one, uruchom serwer ponownie. |
 | `baza danych jest uszkodzona` albo `dziennik zmieniony poza programem` | Baza danych nie przeszła codziennej kontroli. | [Przywróć kopię](#kopie-i-przywracanie). |
-| `… nie daje znaku zycia i nie daje sie zatrzymac` | Część programu wisi i nie da się jej uruchomić od nowa. | Uruchom serwer ponownie, a pozycje sprawdź w telefonie. |
+| `… proces nie daje znaku zycia i nie daje sie zatrzymac` albo `poprzedni proces nie daje sie zatrzymac` | Część programu wisi i nie da się jej uruchomić od nowa. | Uruchom serwer ponownie, a pozycje sprawdź w telefonie. |
 | `… nie da sie uruchomic (…)` | Windows nie pozwala uruchomić części programu, najczęściej przez program antywirusowy albo brak miejsca. | Sprawdź wolne miejsce i historię programu antywirusowego, potem uruchom `install.ps1`. Pozycje sprawdź w telefonie. |
 | Alarm z healthchecks.io | Milczy cały serwer albo internet, albo system jest zatrzymany. | Połącz się przez Tailscale. Gdy się nie da, użyj konsoli dostawcy serwera, a pozycje sprawdź w telefonie. |
 
@@ -305,5 +305,7 @@ Jeden miesiąc odpowiada na pytanie, czy system działa. Na pytanie, czy zarabia
 | Czy to się opłaca? | wynik minus serwer i API | patrz [liczby z badania](BADANIE.md) |
 
 Ujemny miesiąc nie znaczy, że system jest zepsuty, a dodatni nie znaczy, że zarabia. Do oceny wyniku potrzeba co najmniej 120 dni i 200 transakcji. W tempie z 2026 roku 200 transakcji na koncie 1000 USD zbiera się około 7 miesięcy przy złocie od 0,01 uncji, ponad rok przy 0,1 uncji i dwa lata przy 1 uncji.
+
+Kończysz próbę? [Wyłącz system](#zmiana-ustawień-aktualizacja-wyłączenie) i wypowiedz serwer u dostawcy. Dostawca zwykle liczy opłatę także za wyłączony serwer.
 
 Ten program nie obsługuje prawdziwych pieniędzy i odmówi pracy na takim rachunku. Zanim ktokolwiek zacznie o tym myśleć, przeczytaj [co musi się stać przed prawdziwymi pieniędzmi](STAN.md#zanim-ktoś-wpłaci-prawdziwe-pieniądze) i [czego badanie nie mówi](BADANIE.md#czego-to-badanie-nie-mówi).

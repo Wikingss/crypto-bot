@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -41,7 +42,7 @@ def critical(db: Database, text: str, now: datetime = NOW, *, kind: str = "error
 def death(db: Database, end: str, now: datetime) -> int:
     """Last words of a trader that has ended by an error of the program."""
     text = f"trader zatrzymany przez blad RuntimeError: proba; {end}"
-    payload = {"message": text, "traceback": f"Traceback {now}"}
+    payload = {"message": text, "traceback": f"Traceback {now}", "open": re.findall("XAUUSD|EURUSD", end)}
     return db.log("trader", "error", payload, now=now, severity="critical")
 
 
@@ -207,10 +208,51 @@ def test_a_trader_that_keeps_dying_rings_with_the_same_words_every_half_an_hour(
         now += timedelta(seconds=20)
         death(db, end, now)
         alerts.flush(now)
-    assert [m[:5] for m in internet.messages] == ["16:00", "16:30", "16:58"]  # only what is new
+    # what was said half an hour ago is news again after an all-clear
+    assert [m[:5] for m in internet.messages] == ["16:00", "16:30", "16:58", "16:58"]
     with internet.client() as http:
         Alerts(db, http, ALERTS).flush(now)
-    assert len(internet.messages) == 3
+    assert len(internet.messages) == 4
+
+
+def test_a_clock_that_was_set_back_does_not_silence_the_trader(db, internet, alerts):
+    for now in (NOW, NOW - timedelta(hours=3)):
+        death(db, "NIE UDALO SIE zamknac pozycji: XAUUSD 0.5", now)
+        alerts.flush(now)
+    assert len(internet.messages) == 2
+
+
+def test_two_reasons_by_turns_ring_no_more_often_than_one(db, internet, alerts):
+    """The same position does not close, and only what the broker says to it is another time different."""
+    for minute in range(29):
+        now, why = NOW + timedelta(minutes=minute), ("rynek zamkniety", "brak ceny")[minute % 2]
+        death(db, f"NIE UDALO SIE zamknac pozycji: XAUUSD 0.5: {why}", now)
+        alerts.flush(now)
+    assert [m[:5] for m in internet.messages] == ["16:00", "16:01"]
+
+
+@pytest.mark.parametrize("last", ["an alarm", "another end"])
+def test_only_words_that_were_shown_are_known(db, internet, alerts, last):
+    """The last message of a flood only counts the others, so the owner has not read those."""
+    known, counted = "terminal nie odpowiada: XAUUSD", "NIE UDALO SIE zamknac pozycji: XAUUSD 0.5"
+    death(db, known, NOW)
+    for number in range(LIMIT - 2):
+        critical(db, f"awaria numer {number}")
+    alerts.flush(NOW)
+    death(db, counted, NOW)
+    if last == "an alarm":
+        critical(db, "handel: proces zakonczyl sie sam")
+    else:
+        death(db, "brak pamieci: XAUUSD", NOW)
+    alerts.flush(NOW)
+    assert "i 2 kolejnych, ostatni" in internet.messages[LIMIT - 1]
+    assert counted not in internet.messages[LIMIT - 1]
+    later = NOW + WINDOW
+    for end in (known, counted):
+        death(db, end, later)
+        alerts.flush(later)
+    assert len(internet.messages) == LIMIT + 1
+    assert counted in internet.messages[LIMIT]
 
 
 def test_a_death_that_could_not_be_told_is_not_forgotten(db, internet, alerts):
@@ -234,8 +276,8 @@ def test_any_other_alarm_rings_again_although_the_words_are_the_same(db, interne
 
 
 @pytest.mark.parametrize("trouble", ["a flood", "a dead address"])
-def test_the_last_message_of_all_waits_for_nothing(db, internet, alerts, trouble):
-    """Nobody sends anything after it before the next start."""
+def test_the_last_message_of_all_waits_for_nothing_and_says_everything(db, internet, alerts, trouble):
+    """Nobody sends anything after it before the next start. The newest words come first: it has an end."""
     if trouble == "a flood":
         for number in range(LIMIT):
             critical(db, f"awaria numer {number}")
@@ -247,9 +289,23 @@ def test_the_last_message_of_all_waits_for_nothing(db, internet, alerts, trouble
     now, before = NOW + timedelta(seconds=1), len(internet.messages)
     critical(db, "trader zatrzymany", now)
     critical(db, "na rachunku demo sa otwarte pozycje", now)
-    alerts.flush(now, last=True)
+    assert alerts.flush(now, last=True)
     [message] = internet.messages[before:]
-    assert message.endswith("ostatni: 16:00 na rachunku demo sa otwarte pozycje")
+    said = ["na rachunku demo sa otwarte pozycje", "trader zatrzymany"]
+    if trouble == "a dead address":
+        said.append("awaria numer 9")
+    assert message.splitlines() == [f"16:00 {text}" for text in said]
+
+
+def test_the_last_words_say_whether_they_have_left(db, internet, alerts):
+    critical(db, "na rachunku demo sa otwarte pozycje")
+    internet.answer = 503
+    assert not alerts.flush(NOW, last=True)
+    internet.answer = 200
+    assert alerts.flush(NOW, last=True)
+    assert len(internet.messages) == 1
+    assert alerts.flush(NOW, last=True)  # nothing waits any more
+    assert len(internet.messages) == 1
 
 
 def test_the_limit_survives_a_restart(db, internet, alerts):
@@ -278,7 +334,7 @@ def test_without_an_address_nothing_is_sent_and_old_events_do_not_come_back_late
     critical(db, "sprzed wpisania adresu")
     with internet.client() as http:
         silent = Alerts(db, http, "")
-        silent.flush(NOW)
+        assert silent.flush(NOW)
         assert silent.say("cokolwiek") is False
         assert internet.requests == []
         critical(db, "swieze")
@@ -316,7 +372,7 @@ def test_a_database_that_refuses_writing_does_not_repeat_messages(
         internet.answer = 500
         alerts.flush(NOW - timedelta(minutes=1))
         internet.answer = 200
-    db.hurry(0.01)
+    db.patience = 0.01
     other = sqlite3.connect(tmp_path / "desk.db", isolation_level=None)
     other.execute("BEGIN IMMEDIATE")
     try:

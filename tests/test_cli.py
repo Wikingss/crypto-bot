@@ -1398,6 +1398,24 @@ def test_whoever_stops_a_desk_that_waits_for_its_database_leaves_nothing_open(de
     assert [p.magic for p in left_open(orphan)] == [0]
 
 
+def test_a_stop_while_the_positions_are_closed_without_the_database_changes_nothing(
+    desk, orphan, monkeypatch
+):
+    spoil(monkeypatch, "damaged", orphan.clock)
+    orphan.script(retcode=10018)
+    sleep = orphan.clock.sleep
+
+    def asked(seconds: float) -> None:
+        sleep(seconds)
+        if seconds < 5:  # a pause between two orders, and not between two tries of the database
+            signal.raise_signal(signal.SIGTERM)
+
+    monkeypatch.setattr(orphan.clock, "sleep", asked)
+    answer = desk("run", clock=orphan.clock)
+    assert [p.magic for p in left_open(orphan)] == [0]
+    assert "nic nie jest otwarte" in answer.err
+
+
 @pytest.mark.parametrize("command", ["collect", "agents", "serve"])
 def test_who_holds_nothing_does_not_touch_the_terminal(desk, orphan, monkeypatch, command):
     tried = spoil(monkeypatch, "damaged", orphan.clock)
