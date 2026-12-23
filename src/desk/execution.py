@@ -11,7 +11,7 @@ import hashlib
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -112,9 +112,13 @@ class _Attempts:
     doubtful: bool = False
     """The last order may still be on its way."""
 
+    def seen(self, now: datetime) -> _Attempts:
+        """Their time by the clock of today. If that was set back, the pause must not take an hour."""
+        return self if self.last <= now else replace(self, last=now)
+
     def due(self, now: datetime) -> bool:
-        """Is it time for the next one? A clock that was set back must not turn a minute into an hour."""
-        return not timedelta() <= now - self.last < self.pause
+        """Is it time for the next one?"""
+        return now - self.last >= self.pause
 
     def hurried(self) -> _Attempts:
         """As after the first order, unless the last one is in doubt."""
@@ -257,6 +261,17 @@ class Executor:
         """The program is about to end, so what was refused does not wait until its turn comes."""
         self._attempts = {name: attempts.hurried() for name, attempts in self._attempts.items()}
 
+    def learn(self, way_out: Exit) -> None:
+        """Take over what this process has tried without the books.
+
+        That was because nobody knew the time of the server, and perhaps somebody has set the clock right
+        since then. So the pause after an order in doubt begins now.
+        """
+        now = self._clock.now()
+        for row in self._rows("OPEN", "CLOSING"):
+            if (tried := way_out.tried(row["position_ticket"])) is not None:
+                self._attempts[row["id"]] = replace(tried, last=now) if tried.doubtful else tried
+
     def unsure(self, name: str) -> bool:
         """The last order to close this trade may still be on its way, as far as this process can tell."""
         attempts = self._attempts.get(name)
@@ -267,8 +282,10 @@ class Executor:
         request = _closing(name, position, self._magic)
         self._busy(f"zlecenie {request.symbol}")
         self._set(name, state="CLOSING", **values)
-        answer, before = _ask(self._broker.send, request), self._attempts.get(name)
-        hedging = self._broker.hedging
+        before, hedging = self._attempts.get(name), self._broker.hedging
+        if not hedging:  # whoever is stopped before the answer has an order that may be on its way
+            self._attempts[name] = _Attempts.after(before, _BEGUN, self._clock.now(), hedging=hedging)
+        answer = _ask(self._broker.send, request)
         self._attempts[name] = _Attempts.after(before, answer, self._clock.now(), hedging=hedging)
         self._judge(request, answer)
         self._note("close", request, answer)
@@ -393,8 +410,9 @@ class Executor:
         if row["state"] == "CLOSING":
             text = f"pozycja {size} nie jest jeszcze zamknieta"  # its own doubt: `_settle` counts an hour
             self._doubt(name + "c", text, now, alarm=_SLOW, hint=self._by_hand)
-            before = _Attempts.of_others(parse(row["updated"]), hedging=self._broker.hedging)
-            if self._attempts.get(name, before).due(now):
+            others = _Attempts.of_others(parse(row["updated"]), hedging=self._broker.hedging)
+            self._attempts[name] = self._attempts.get(name, others).seen(now)
+            if self._attempts[name].due(now):
                 self._leave(name, position)
         elif not position.sl:
             self._halt(f"pozycja {size} nie ma stop lossa u brokera, zamykam ja")
@@ -625,6 +643,9 @@ class Exit:
         """As in `Executor`."""
         self._tried = {ticket: (a.hurried(), answer) for ticket, (a, answer) in self._tried.items()}
 
+    def tried(self, ticket: int) -> _Attempts | None:
+        return self._tried[ticket][0] if ticket in self._tried else None
+
     def step(self) -> list[str]:
         """Try every position whose turn it is, and name those still open with the last answer to each."""
         online(self._broker)  # else the list is an old one or empty, and the next try would come late
@@ -641,12 +662,15 @@ class Exit:
 
     def _try(self, position: Position) -> OrderResult:
         """Send the closing order if its turn has come. Returns the last answer."""
-        ticket, hedging = position.identifier, self._broker.hedging
+        ticket, hedging, now = position.identifier, self._broker.hedging, self._clock.now()
         before, answer = self._tried.get(ticket, (None, _BEGUN))
         if before is None and (last := self._begun.get(ticket)):
             before = _Attempts.of_others(last, hedging=hedging)
-        if before is not None and not before.due(self._clock.now()):
-            return answer
+        if before is not None:
+            before = before.seen(now)
+            self._tried[ticket] = before, answer
+            if not before.due(now):
+                return answer
         request = _closing(f"p{ticket}", position, self._magic)
         self._heard(request, None)
         # whoever is stopped before the answer has an order that may be on its way

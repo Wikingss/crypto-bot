@@ -58,19 +58,52 @@ def test_all_processes_start_at_once(desk):
     assert len(desk.born) == 4
 
 
-def test_a_process_that_keeps_dying_is_restarted_with_growing_pauses(desk):
-    desk.step()
-    pauses = []
-    for _ in range(9):
-        dead = desk["trader"]
+def pauses(desk, name: str, times: int) -> list[float]:
+    """How long this process stays away each time it dies."""
+    found = []
+    for _ in range(times):
+        dead = desk[name]
         dead.code = 1
         desk.step(1)
         died = desk.clock.now()
-        while desk["trader"] is dead:
+        while desk[name] is dead:
             desk.step(1)
-        pauses.append((desk["trader"].born - died).total_seconds())
-    assert pauses == [5, 10, 20, 40, 80, 160, 300, 300, 300]
+        found.append((desk[name].born - died).total_seconds())
+    return found
+
+
+def test_a_process_that_keeps_dying_is_restarted_with_growing_pauses(desk):
+    desk.step()
+    assert pauses(desk, "trader", 9) == [5, 10, 20, 40, 80, 160, 300, 300, 300]
     assert desk.lives("api") == 1
+
+
+@pytest.mark.parametrize("state", ["CLOSING", "UNKNOWN"])
+def test_a_trader_that_keeps_dying_comes_back_to_an_open_position_within_a_minute(desk, state):
+    """Only the stop loss at the broker looks after it meanwhile, and nobody ends it in time."""
+    held = intent(desk.db, mode="DEMO", state=state)
+    desk.step()
+    assert pauses(desk, "api", 7)[-1] == 300
+    assert pauses(desk, "trader", 7) == [5, 10, 20, 40, 60, 60, 60]
+    with desk.db.write() as con:
+        con.execute("UPDATE intents SET state = 'CLOSED' WHERE id = ?", (held,))
+    assert pauses(desk, "trader", 1) == [300]
+
+
+def test_a_position_that_the_trader_has_closed_before_it_went_needs_nobody(desk):
+    held = intent(desk.db, mode="DEMO")
+    desk.db.log("trader", "error", {"trades": [held]}, now=desk.clock.now(), ref=board.CLOSED)
+    desk.step()
+    assert pauses(desk, "trader", 7)[-1] == 300
+
+
+def test_a_trader_comes_back_soon_while_nobody_can_say_whether_something_is_open(desk, monkeypatch):
+    def broken(*_):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(supervisor, "unsettled", broken)
+    desk.step()
+    assert pauses(desk, "trader", 7)[-1] == 60
 
 
 def test_after_ten_quiet_minutes_the_next_pause_is_short_again(desk):
@@ -909,7 +942,7 @@ def test_stopping_asks_all_at_once_and_kills_who_does_not_listen(desk):
 
 def test_stopping_with_an_open_position_on_the_demo_account_reaches_the_phone(desk):
     desk.run(30)
-    intent(desk.db, mode="DEMO", state="UNKNOWN")  # left from before the simulation was chosen
+    intent(desk.db, mode="DEMO", state="CLOSING")  # left from before the simulation was chosen
     desk.supervisor.stop()
     (message,) = desk.internet.messages
     assert "otwarte pozycje: 1" in message
@@ -972,6 +1005,30 @@ def test_a_position_that_is_closed_but_not_yet_booked_is_not_called_open(desk, m
         assert "priority" not in desk.internet.requests[-1].headers
     else:
         assert "otwarte pozycje: 1;" in message
+
+
+@pytest.mark.parametrize("state", ["SENT", "UNKNOWN"])
+@pytest.mark.parametrize("closed", [True, False], ids=["gold is closed", "gold is open"])
+def test_an_order_without_an_answer_is_not_called_a_position(desk, monkeypatch, state, closed):
+    """The owner would look for it in the terminal in vain, or not once more when it comes."""
+    switches.set_mode(desk.db, Mode.DEMO, actor="cli", now=NOW, reason="x")
+    desk.run(30)
+    trader, gold = desk["trader"], intent(desk.db, mode="DEMO")
+    intent(desk.db, mode="DEMO", state=state, symbol="EURUSD")
+
+    def leave() -> None:
+        if closed:
+            payload = {"message": "nic nie jest otwarte, ale zlecenie bez odpowiedzi", "trades": [gold]}
+            desk.db.log("trader", "system", payload, now=desk.clock.now(), ref=board.CLOSED)
+        trader.code = 0
+
+    monkeypatch.setattr(trader, "ask", leave)
+    desk.supervisor.stop()
+    [message] = desk.internet.messages
+    assert "zlecenie bez odpowiedzi moglo otworzyc pozycje" in message
+    assert ("otwarte pozycje" in message) is not closed
+    assert "otwarte pozycje: 2" not in message
+    assert desk.internet.requests[-1].headers["priority"] == "urgent"
 
 
 def test_a_process_that_nothing_can_stop_is_counted_once(real, desk, worker, tmp_path, monkeypatch):

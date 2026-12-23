@@ -260,6 +260,8 @@ class PaperBroker:
         if not _reaching(self.minutes(request.symbol, minute, now), side, request.sl, request.tp).is_empty():
             # it was there before the entry, and later nobody can tell whether it has come back
             minute += timedelta(minutes=1)
+        if why := request.called_off():  # perhaps while all this was asked
+            raise BrokerError(f"nie wyslano, {why}")
         return {
             "symbol": request.symbol,
             "side": int(side),

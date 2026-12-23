@@ -298,7 +298,7 @@ Zgoda dotyczy tylko tego jednego rachunku. Gdy chcesz grać na innym demo, zacho
 
 1. Wpisz `desk mode dry`. System zamyka swoje pozycje na starym rachunku i wraca do symulacji.
 2. Zatrzymaj system tak jak w [punkcie 9](#9-próba-generalna), z dopiskiem `-Stop`. Gdy skrypt odmówi, bo coś jest jeszcze otwarte, poczekaj i powtórz.
-3. Zaloguj terminal na nowy rachunek i zaznacz zapisanie hasła.
+3. Zaloguj terminal na nowy rachunek i zaznacz zapisanie hasła. Na ten sam rachunek zaloguj aplikację MetaTrader 5 na telefonie, bo w niej zamyka się pozycje, gdy serwer nie działa.
 4. Wpisz numer i serwer w `desk.toml` i uruchom `install.ps1` bez `-Stop`.
 5. Powtórz `desk try-order` i `desk mode demo`.
 

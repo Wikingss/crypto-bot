@@ -160,6 +160,22 @@ def test_a_purchase_pays_the_ask_and_a_quarter_of_the_spread(world):
     assert (deal.is_entry, deal.position_id, deal.profit) == (True, position.identifier, 0.0)
 
 
+@pytest.mark.parametrize("question", ["account", "minutes"])
+def test_an_entry_that_is_called_off_during_the_last_questions_is_not_made(world, question):
+    """As by the real one, which asks for that last of all."""
+    w = world([FLAT] * 5)
+    order, pressed, ask = w.order(), [], getattr(w.broker, question)
+
+    def slow(*args):
+        pressed.append(True)
+        return ask(*args)
+
+    setattr(w.broker, question, slow)
+    answer = w.broker.send(replace(order, called_off=lambda: "wylacznik" if pressed else ""))
+    assert (answer.outcome, answer.message) == (Outcome.REJECTED, "nie wyslano, wylacznik")
+    assert w.broker.positions() == []
+
+
 @pytest.mark.parametrize(
     ("side", "stop", "row", "out"),
     [

@@ -494,6 +494,32 @@ def test_a_second_payment_hides_a_loss_no_longer_than_the_first(db):
     assert second == 700
 
 
+@pytest.mark.parametrize("paid", [50.0, 5000.0])
+def test_a_payment_that_is_recognised_late_is_no_loss(db, paid):
+    """It has been there for longer than unexplained money hides a loss, and now it belongs to the account."""
+    b = book(db)
+    settled(b, 1000.0)
+    for minute in range(2, 17):  # somebody holds a position by hand
+        b.update(1000.0 + paid, 1000.0 + paid, NOW + timedelta(minutes=minute))
+    settled(b, 1000.0 + paid, NOW + timedelta(minutes=17))
+    state = b.state(())
+    assert (state.over, state.halted, state.day_start) == ("", "", 1000.0 + paid)
+
+
+def test_a_profit_that_comes_during_a_restart_does_not_end_the_day(db):
+    """The new process has never seen the account without it, and the books hear of it a moment later."""
+    b = book(db)
+    settled(b, 1000.0)
+    ended(db, -12.0)
+    b.update(988.0, 994.0, NOW + timedelta(minutes=2))
+    b = book(db)
+    b.update(994.0, 994.0, NOW + timedelta(minutes=3))
+    assert b.state(()).over == ""
+    ended(db, 6.0)
+    b.update(994.0, 994.0, NOW + timedelta(minutes=3, seconds=2))
+    assert (b.state(()).over, b.state(()).equity) == ("", 994.0)
+
+
 def test_a_profit_that_the_books_learn_of_late_does_not_count_and_does_no_harm(db):
     b = book(db)
     settled(b, 1000.0)

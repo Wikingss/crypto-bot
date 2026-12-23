@@ -1,6 +1,6 @@
 # Raport z testów
 
-Stan na 22 grudnia 2026. Co z tego wynika dla właściciela i czego nikt jeszcze nie sprawdził, mówi [STAN.md](STAN.md).
+Stan na 23 grudnia 2026. Co z tego wynika dla właściciela i czego nikt jeszcze nie sprawdził, mówi [STAN.md](STAN.md).
 
 ## Wynik
 
@@ -20,19 +20,19 @@ Testy nie potrzebują MetaTradera, internetu ani klucza API. Brokera udaje w nic
 
 | Część | Testów | Przykłady |
 |---|---|---|
-| Połączenie z MetaTraderem | 559 | złe i puste odpowiedzi, utrata połączenia, zegar serwera, rachunek prawdziwy zamiast demo |
+| Połączenie z MetaTraderem | 565 | złe i puste odpowiedzi, utrata połączenia, zegar serwera, rachunek prawdziwy zamiast demo |
 | Dane, kalendarz, wybór rynków | 495 | dziury i błędne ceny w notowaniach, zmiana czasu, święta, inny termin publikacji |
 | Model językowy | 461 | odpowiedzi zepsute, sprzeczne i zmyślone, limity kosztów, ponowienia |
 | Serwer panelu | 391 | każda liczba ma źródło i czas, wyłącznik awaryjny, setki milczących połączeń |
-| Strategie i laboratorium | 312 | żadna strategia nie widzi przyszłości, koszty, statystyka, sfałszowana ocena strategii |
-| Kontrola przed startem i zlecenie próbne | 234 | co zatrzymuje, a co tylko ostrzega, za drogi broker |
-| Pętla handlowa | 228 | te same transakcje co w badaniu, restart w dowolnej chwili, limity |
-| Polecenia `desk` | 172 | każde polecenie i każda odmowa |
-| Nadzorca i alarmy | 149 | procesy, które padły, zawisły albo nie chcą się skończyć |
-| Zlecenia | 124 | podwójne wysłanie, częściowa realizacja, brak odpowiedzi, spóźniona cena |
-| Limity ryzyka i bramka | 118 | każdy warunek osobno i losowe ciągi transakcji |
-| Rachunek papierowy i odtwarzanie | 96 | te same zasady co na demo, sygnały obok dziennika |
-| Reszta | 345 | baza, dziennik, raporty, ustawienia, granice między częściami |
+| Strategie i laboratorium | 327 | żadna strategia nie widzi przyszłości, koszty, statystyka, sfałszowana ocena strategii |
+| Kontrola przed startem i zlecenie próbne | 248 | co zatrzymuje, a co tylko ostrzega, za drogi broker |
+| Pętla handlowa | 339 | te same transakcje co w badaniu, restart w dowolnej chwili, limity |
+| Polecenia `desk` | 177 | każde polecenie i każda odmowa |
+| Nadzorca i alarmy | 154 | procesy, które padły, zawisły albo nie chcą się skończyć |
+| Zlecenia | 156 | podwójne wysłanie, częściowa realizacja, brak odpowiedzi, spóźniona cena |
+| Limity ryzyka i bramka | 137 | każdy warunek osobno i losowe ciągi transakcji |
+| Rachunek papierowy i odtwarzanie | 103 | te same zasady co na demo, sygnały obok dziennika |
+| Reszta | 360 | baza, dziennik, raporty, ustawienia, granice między częściami |
 
 **Czy te testy coś łapią?** Sprawdzałem to, psując program celowo na kilkaset sposobów, na przykład zmieniając „mniej” na „nie więcej” albo usuwając jeden warunek. Tam, gdzie testy niczego nie zauważyły, dopisałem brakujące.
 
@@ -61,18 +61,20 @@ Największa pojedyncza różnica to 0,074 R. Koszty 24 transakcji z rachunku 100
 
 Cały system, ze wszystkimi procesami, pracował w trybie demo ze sztucznym terminalem, a osobny program psuł mu otoczenie. Trzeci program, niezależny, co 5 sekund porównywał zapisy systemu z tym, co ma broker.
 
-| | Pierwsza próba | Druga próba | Trzecia próba | Czwarta próba, gotowa wersja |
-|---|---|---|---|---|
-| Czas | 95 minut | 91 minut | 97 minut | @T4@ |
-| Zakłócenia | 57 | 44 | 40 | @N4@ |
-| Zlecenia | 30 | 70 | 78 | @O4@ |
-| Naruszenia: podwójne zlecenie, pozycja bez stopu, przekroczony limit, pozycja nieznana systemowi | 0 | 0 | 0 | @V4@ |
+| | Pierwsza próba | Druga | Trzecia | Czwarta | Piąta, gotowa wersja |
+|---|---|---|---|---|---|
+| Czas | 95 minut | 91 minut | 97 minut | 97 minut | @T5@ |
+| Zakłócenia | 57 | 44 | 40 | 28 | @N5@ |
+| Zlecenia | 30 | 70 | 78 | 54 | @O5@ |
+| Naruszenia: podwójne zlecenie, pozycja bez stopu, przekroczony limit, pozycja nieznana systemowi | 0 | 0 | 0 | 0 | @V5@ |
 
-Zakłócenia to: procesy zabijane i zamrażane, terminal zawieszony, zamknięty albo taki, który nikogo nie wpuszcza, brak połączenia, stojące ceny, zablokowana baza, zgubione i spóźnione odpowiedzi brokera, wyłącznik awaryjny z panelu i z pliku. Od trzeciej próby terminal pokazuje też nowe pozycje dopiero po chwili, tak jak prawdziwy.
+Zakłócenia to: procesy zabijane i zamrażane, terminal zawieszony, zamknięty albo taki, który nikogo nie wpuszcza, brak połączenia, stojące ceny, zablokowana baza, zgubione i spóźnione odpowiedzi brokera, wyłącznik awaryjny z panelu i z pliku. Od trzeciej próby terminal pokazuje też nowe pozycje dopiero po chwili, tak jak prawdziwy. W piątej program był też zatrzymywany w najgorszych chwilach: przy zablokowanej bazie, bez połączenia i zaraz po zleceniu, na które nikt nie odpowiedział.
 
 W trzeciej próbie zdarzyło się też coś, czego nie planowałem: zrestartował się cały komputer, na którym to działało, z dwiema otwartymi pozycjami. Baza przetrwała nienaruszona, a system 16 sekund po starcie zamknął obie, bo ich czas już minął.
 
 W pierwszej próbie strata doszła do limitu dnia i system odmówił wszystkich 41 następnych wejść. Raz zatrzymał się sam, bo spóźnione zlecenie zamykające otworzyło pozycję w drugą stronę: rozpoznał ją, zamknął w sekundę i wysłał alarm.
+
+Czwarta próba znalazła błąd w treści alarmu. Zlecenie przepadło przy braku połączenia, a telefon napisał, że została otwarta pozycja. Teraz system odróżnia pozycję od zlecenia bez odpowiedzi.
 
 Sygnały w tych próbach były losowe, żeby było ich dużo. Wynik w dolarach niczego więc nie mówi o strategiach.
 

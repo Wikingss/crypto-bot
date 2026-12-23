@@ -99,7 +99,7 @@ Niektórzy brokerzy zastępują komentarz własnym, dlatego uzgadnianie zna też
 | Baza zablokowana, także od samego startu | trader próbuje dalej; po 2 minutach zamyka pozycje bezpośrednio u brokera i kończy pracę |
 | Baza zablokowana, wciśnięty wyłącznik w pliku | to samo od razu |
 | Błąd w strategii | ta strategia zostaje wstrzymana, reszta działa |
-| Błąd w traderze | zamyka pozycje, zapisuje ślad błędu, nadzorca uruchamia go ponownie |
+| Błąd w traderze | zamyka pozycje, zapisuje ślad błędu, nadzorca uruchamia go ponownie; gdy błąd się powtarza, przerwy rosną od 5 sekund do 5 minut, a dopóki na demo może być coś otwarte, najwyżej do minuty |
 | Zanik prądu | po starcie uzgodnienie zamiarów z pozycjami, potem dalsza praca |
 | Brak internetu dla AI albo kłopot u dostawcy modelu | najwyżej trzy ponowne próby, co 15 minut i w godzinach danej roli; gdy się nie uda, nie ma przeglądu, handel działa |
 | Wyczerpany limit AI | nie ma przeglądu, handel działa |

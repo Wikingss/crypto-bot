@@ -252,12 +252,14 @@ def halted(db: Database, mode: Mode) -> str:
     return str(row["halted"]) if row else ""
 
 
-def unsettled(db: Database, mode: Mode, before: datetime | None = None) -> set[str]:
-    """Ids of the trades which are open or in doubt: all of them, or those begun before a moment."""
-    sql = "SELECT id FROM intents WHERE mode = ? AND state IN ('SENT', 'UNKNOWN', 'OPEN', 'CLOSING')"
+def unsettled(db: Database, mode: Mode, before: datetime | None = None) -> dict[str, str]:
+    """States of the trades which are open or in doubt: all of them, or those begun before a moment."""
+    sql = "SELECT id, state FROM intents WHERE mode = ? AND state IN ('SENT', 'UNKNOWN', 'OPEN', 'CLOSING')"
     if before is None:
-        return {row["id"] for row in db.query(sql, (mode.value,))}
-    return {row["id"] for row in db.query(f"{sql} AND created < ?", (mode.value, iso(before)))}
+        rows = db.query(sql, (mode.value,))
+    else:
+        rows = db.query(f"{sql} AND created < ?", (mode.value, iso(before)))
+    return {row["id"]: row["state"] for row in rows}
 
 
 def problems(db: Database, start: datetime, end: datetime) -> Iterator[Event]:

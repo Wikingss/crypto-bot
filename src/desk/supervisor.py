@@ -48,6 +48,8 @@ GLANCE = timedelta(seconds=15)
 QUIET = timedelta(minutes=10)
 #: Deaths in a row, without quiet minutes in between, that wake the owner.
 ALARM = 3
+#: So long at most a trader that keeps dying stays away from open positions, which only their stops guard.
+ALONE = timedelta(minutes=1)
 HANGS = timedelta(hours=1)
 #: A request of the trader to close the terminal is forgotten after this long.
 REQUEST = timedelta(minutes=5)
@@ -554,10 +556,19 @@ class Supervisor:
     def _ended(self, worker: _Worker, what: str, *, alarm: bool = False) -> None:
         worker.life = None
         worker.backoff.failed(self._now())
+        if worker.name == "trader" and worker.backoff.pause > ALONE and self._may_hold():
+            worker.backoff.pause = ALONE
         words = _last_words(worker.log)
         quote = f"; ostatni komunikat: {words}" if words else ""
         again = f"; ponowny start za {worker.backoff.pause.total_seconds():.0f} s"
         self._complain(worker, f"{what}{quote}{again}", alarm=alarm or worker.backoff.failures >= ALARM)
+
+    def _may_hold(self) -> bool:
+        """Is something open at the broker? Yes, as long as nobody can say."""
+        try:
+            return any(self._left_open())
+        except sqlite3.Error:
+            return True
 
     def _complain(self, worker: _Worker, what: str, *, alarm: bool) -> None:
         """One alarm for one trouble: the next words after it are that the process works again."""
@@ -700,17 +711,31 @@ class Supervisor:
     def _farewell(self, left: int) -> None:
         if left:
             self._tell("critical", f"desk zatrzymany, ale liczba procesow, ktore nadal dzialaja: {left}")
-        # the trader closes everything before it leaves, unless it hung, was dead or had no connection
-        last = self._ctx.db.events(ref=board.CLOSED, limit=1)
-        closed = set(last[0].payload["trades"]) if last else set[str]()
-        trades = unsettled(self._ctx.db, Mode.DEMO)
-        if count := len(trades - closed):
-            text = f"desk zatrzymany, a na rachunku demo sa otwarte pozycje: {count}"
-            self._tell("critical", f"{text}; pilnuje ich tylko stop loss u brokera")
+        held, asked = self._left_open()
+        left_open = []
+        if held:
+            text = f"na rachunku demo sa otwarte pozycje: {held}; pilnuje ich tylko stop loss u brokera"
+            left_open.append(text)
+        if asked:
+            left_open.append("zlecenie bez odpowiedzi moglo otworzyc pozycje albo jeszcze to zrobi")
+        if left_open:
+            self._tell("critical", f"desk zatrzymany, a {'; '.join(left_open)}")
         else:
-            text = "; pozycje sa zamkniete, wynik trafi do zapisow przy nastepnym starcie" if trades else ""
+            booked = not unsettled(self._ctx.db, Mode.DEMO)
+            text = "" if booked else "; pozycje sa zamkniete, wynik trafi do zapisow przy nastepnym starcie"
             self._tell("info", f"desk zatrzymany{text}", ref=f"{PHONE}stop")
         self._alerts.flush(self._now())
+
+    def _left_open(self) -> tuple[int, int]:
+        """How many trades are open at the broker, and how many orders have had no answer.
+
+        The trader closes everything before it leaves, unless it hung, was dead or had no connection.
+        """
+        last = self._ctx.db.events(ref=board.CLOSED, limit=1)
+        closed = last[0].payload["trades"] if last else ()
+        left = [state for name, state in unsettled(self._ctx.db, Mode.DEMO).items() if name not in closed]
+        asked = sum(state in ("SENT", "UNKNOWN") for state in left)
+        return len(left) - asked, asked
 
     def _tell(self, severity: str, text: str, *, kind: str = "system", ref: str = "") -> bool:
         """False if the journal is out of reach. The log file has it then, and the outage is told apart."""

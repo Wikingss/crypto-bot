@@ -45,17 +45,14 @@ class Backoff:
 
     failures: int = 0
     last: datetime | None = None
+    pause: timedelta = timedelta()
 
     def failed(self, now: datetime) -> None:
         self.failures += 1
-        self.last = now
+        self.last, self.pause = now, timedelta(seconds=min(5 * 2 ** (self.failures - 1), 300))
 
     def reset(self) -> None:
-        self.failures, self.last = 0, None
-
-    @property
-    def pause(self) -> timedelta:
-        return timedelta(seconds=min(5 * 2 ** (self.failures - 1), 300) if self.failures else 0)
+        self.failures, self.last, self.pause = 0, None, timedelta()
 
     def ready(self, now: datetime) -> bool:
         return self.last is None or passed(self.last, now, self.pause)

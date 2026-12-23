@@ -74,7 +74,7 @@ Cztery procesy: `trader`, `collector`, `agents`, `api`. Uruchamia je i pilnuje `
 7. Terminal jest pytany, czy to na pewno rachunek demo z ustawień. Zlecenie wychodzi raz, razem ze stopem i celem.
 8. Odpowiedź jest zapisywana, a stan porównywany z pozycjami u brokera.
 9. Pozycja zamyka się przez stop, cel, sygnał, koniec czasu, koniec dnia albo zabezpieczenie.
-10. Gdy broker odmawia zamknięcia, program próbuje dalej: po 2, 5, 10 i 30 sekundach, potem co minutę. Po minucie dzwoni na telefon. Gdy ma się właśnie zatrzymać, nie czeka na swoją kolej, tylko próbuje od razu. Na rachunku typu netting po odpowiedzi, z której nic nie wynika, zawsze czeka minutę, także po ponownym uruchomieniu, bo spóźnione pierwsze zlecenie i drugie razem otworzyłyby pozycję odwrotną. Dlatego zlecenie zamknięcia jest zapisywane, zanim wyjdzie. Tylko awaryjne zamykanie nie czeka na zablokowaną bazę dłużej niż 2 sekundy.
+10. Gdy broker odmawia zamknięcia, program próbuje dalej: po 2, 5, 10 i 30 sekundach, potem co minutę. Po minucie dzwoni na telefon. Gdy ma się właśnie zatrzymać, nie czeka na swoją kolej, tylko próbuje od razu. Na rachunku typu netting po odpowiedzi, z której nic nie wynika, zawsze czeka minutę, także po ponownym uruchomieniu, bo spóźnione pierwsze zlecenie i drugie razem otworzyłyby pozycję odwrotną. Dlatego zlecenie zamknięcia jest zapisywane, zanim wyjdzie. Przy zatrzymywaniu programu zamykanie nie czeka na zablokowaną bazę dłużej niż 2 sekundy naraz. Na zapisy i ostatnią wiadomość zostaje reszta z 12 sekund, gdy nie ma już nic do zamknięcia.
 
 ## 6. Warunki wejścia (Trade Gate)
 
@@ -131,7 +131,7 @@ Gdy strategii brakuje historii tylko na części rynków, nie szuka ona tam sygn
 - Na ten sam ruch (metale, indeksy, dolar, jen) otwarta jest najwyżej jedna pozycja w danym kierunku.
 - Limity są w ustawieniach, a górne granice w kodzie. Plik ustawień z większą wartością nie uruchomi programu.
 - Dzień, w którym strata doszła do limitu, jest skończony. Nie otworzy go z powrotem ani powrót kursu, ani restart, ani wpłata, ani zmiana rachunku, ani przestawiony zegar.
-- Wpłata nie jest zyskiem: o tyle samo rosną początek dnia i szczyt. Terminal pokazuje nowe saldo i koniec transakcji jedno po drugim, więc pieniądze, których nie tłumaczy żadna transakcja, są wpłatą dopiero po minucie, w której nic się nie zmieniło, a zapisy zgadzały się z brokerem. Do tego czasu program ich w ogóle nie liczy. Gdy zapisy dłużej się nie zgadzają, niewyjaśnione pieniądze zasłaniają stratę najwyżej przez 5 minut.
+- Wpłata nie jest zyskiem: o tyle samo rosną początek dnia i szczyt. Terminal pokazuje nowe saldo i koniec transakcji jedno po drugim, więc pieniądze, których nie tłumaczy żadna transakcja, są wpłatą dopiero po minucie, w której nic się nie zmieniło, a zapisy zgadzały się z brokerem. Do tego czasu program ich w ogóle nie liczy. Gdy zapisy dłużej się nie zgadzają, niewyjaśnione pieniądze zasłaniają stratę najwyżej przez 5 minut od wpłaty albo od zamknięcia ostatniej stratnej transakcji.
 - Pieniądze, które znikły poza transakcjami, liczą się jako strata.
 - Inny rachunek liczy limity od swojego kapitału. Trwająca blokada zostaje.
 
