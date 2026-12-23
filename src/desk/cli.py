@@ -251,7 +251,11 @@ def _unkill(args: argparse.Namespace) -> None:
         if not switches.killed(ctx.db, ctx.state_dir):
             print("Wylacznik awaryjny nie jest wcisniety.")
             return
-        switches.release(ctx.db, ctx.state_dir, actor="cli", now=ctx.clock.now(), reason=_reason(args))
+        reason = _reason(args)
+        try:
+            switches.release(ctx.db, ctx.state_dir, actor="cli", now=ctx.clock.now(), reason=reason)
+        except ValueError as exc:
+            raise _Refused(str(exc)) from exc
         print("Wylacznik awaryjny zwolniony.")
         if why := halted(ctx.db, switches.mode(ctx.db)):
             print(f"Dziala jeszcze blokada ryzyka: {why}. Zdejmuje ja: desk resume --reason ...")
@@ -281,7 +285,7 @@ def _examined(ctx: Context, *, for_demo: bool) -> bool:
     """Print every check. True when there are any and all of them hold."""
     from desk import doctor
 
-    print("Sprawdzam, to moze potrwac do 2 minut.", flush=True)
+    print("Sprawdzam, to moze potrwac kilka minut.", flush=True)
     with _broker(ctx) as broker:
         checks = doctor.examine(ctx, broker, for_demo=for_demo)
     for check in checks:
@@ -345,10 +349,15 @@ def _allow_demo(ctx: Context) -> None:
     """The only way to orders at a broker: every check holds and a person types the number of the account."""
     from desk.broker.mt5 import masked
 
+    broker = ctx.settings.broker
+    shown, account = masked(broker.login, broker.server), switches.mark(broker.login, broker.server)
+    if _works_with_another(ctx, account):
+        raise _Refused(
+            "system pracuje jeszcze na poprzednim rachunku: uruchom system ponownie (install.ps1)"
+            " i powtorz desk mode demo; tryb bez zmian"
+        )
     if not _examined(ctx, for_demo=True):
         raise _Refused("popraw to, co oznaczono BLAD; tryb bez zmian")
-    broker = ctx.settings.broker
-    shown = masked(broker.login, broker.server)
     print(f"\nSystem bedzie sam skladal zlecenia na rachunku demo {shown}.")
     try:
         typed = input("Przepisz caly numer tego rachunku, zeby potwierdzic: ").strip()
@@ -356,12 +365,25 @@ def _allow_demo(ctx: Context) -> None:
         typed = ""
     if not broker.login or typed != str(broker.login):
         raise _Refused("to nie jest numer tego rachunku; tryb bez zmian")
-    reason, account = f"po kontroli, {shown}", switches.mark(broker.login, broker.server)
+    reason = f"po kontroli, {shown}"
     switches.set_mode(ctx.db, Mode.DEMO, actor="cli", now=ctx.clock.now(), reason=reason, account=account)
     print("Tryb: RACHUNEK DEMO (DEMO). Powrot do symulacji: desk mode dry")
     print("Zmiany w pliku ustawien dzialaja dopiero po ponownym uruchomieniu systemu.")
     if why := switches.killed(ctx.db, ctx.state_dir):
         print(f"Uwaga: handel jest nadal zatrzymany, {why}")
+
+
+def _works_with_another(ctx: Context, account: str) -> bool:
+    """A trader from before a change of the settings would take the consent for a mistake and undo it."""
+    from desk import board
+
+    trader, known = board.beats(ctx.db).get("trader"), board.read(ctx.db, board.SettingsView)
+    return (
+        trader is not None
+        and trader.alive(ctx.clock.now())
+        and known is not None
+        and (known.value.account != account)
+    )
 
 
 def _experiments(args: argparse.Namespace) -> None:

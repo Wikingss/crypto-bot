@@ -55,6 +55,8 @@ PING = timedelta(seconds=60)
 OUTAGE = timedelta(seconds=30)
 #: The last trades of a day are settled within minutes after its end.
 SETTLED = timedelta(minutes=5)
+#: Many brokers service their servers at that time. So much longer the summary waits for a shut gate to open.
+SERVICE = timedelta(minutes=15)
 COPIES = 14
 #: Attempts at one daily copy. No more, because each one may fill the disk to the brim.
 TRIES = 3
@@ -625,6 +627,9 @@ class Supervisor:
     def _summarise(self) -> None:
         now, db = self._now(), self._ctx.db
         if (day := last_session(now - SETTLED)) == self._summed:
+            return
+        gate, end = board.read(db, board.GateView), performance.opening(day + timedelta(days=1))
+        if gate and not gate.value.open and now < end + SETTLED + SERVICE:
             return
         mode, ref = switches.mode(db), f"{SUMMARY}{day}"
         if performance.days(db, mode, day, 1) and not db.events(ref=ref, limit=1):

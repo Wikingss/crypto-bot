@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from desk.domain import Mode
-from desk.store.db import Database
+from desk.store.db import Database, set_control
 
 KILL_FILE = "KILL"
 #: Name of the control with the mark of the account on which orders are allowed.
@@ -67,11 +67,19 @@ def kill(db: Database, state_dir: Path, *, actor: str, now: datetime, reason: st
 
 
 def release(db: Database, state_dir: Path, *, actor: str, now: datetime, reason: str) -> None:
+    """All or nothing: while a file still holds the switch, nobody may read that it is released."""
     if not reason.strip():
         raise ValueError("podaj powod wznowienia")
-    db.set_control("kill", "off", actor=actor, now=now, reason=reason)
-    for file in kill_files(state_dir):
-        file.unlink(missing_ok=True)
+    with db.write() as con:
+        set_control(con, "kill", "off", actor=actor, now=now, reason=reason)
+        for file in kill_files(state_dir):
+            try:
+                if file.is_dir():
+                    file.rmdir()
+                else:
+                    file.unlink(missing_ok=True)
+            except OSError as exc:
+                raise ValueError(f"wylacznik jest nadal wcisniety, usun recznie: {file}") from exc
 
 
 def experiments(db: Database) -> bool:

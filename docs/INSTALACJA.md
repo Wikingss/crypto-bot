@@ -169,7 +169,7 @@ Zrób ją, gdy złoto jest w obrocie: od poniedziałku 0:00 do piątku 23:00, po
 desk doctor
 ```
 
-Program sprawdza 22 rzeczy: rachunek, zegar serwera brokera, kwoty, spread, historię, klucz API (bez kosztów), wyłączone serwery AI i całą resztę. Trwa to do 2 minut. Przy każdej pisze `ok` albo `BLAD` z podpowiedzią.
+Program sprawdza 22 rzeczy: rachunek, zegar serwera brokera, kwoty, spread, historię, klucz API (bez kosztów), wyłączone serwery AI i całą resztę. Za pierwszym razem może to potrwać kilka minut, bo terminal dopiero pobiera historię. Przy każdej pisze `ok` albo `BLAD` z podpowiedzią.
 
 Przeczytaj też linie z `uwaga`. Najważniejsza jest `symbols`. Mówi, jaka część sygnałów z badania mieści się na Twoim koncie u tego brokera, osobno dla każdego rynku:
 
@@ -290,7 +290,7 @@ Włącz zlecenia. Program powtórzy wszystkie kontrole i poprosi o przepisanie n
 desk mode demo
 ```
 
-Zgoda dotyczy tylko tego rachunku. Gdy wpiszesz w `desk.toml` inny, system sam wróci do symulacji i trzeba powtórzyć `desk try-order` oraz `desk mode demo`.
+Zgoda dotyczy tylko tego rachunku. Gdy wpiszesz w `desk.toml` inny, uruchom najpierw `install.ps1`: system wróci do symulacji. Potem powtórz `desk try-order` i `desk mode demo`.
 
 **Sprawdzenie:** `desk status` pokazuje tryb `DEMO`. Co dalej, jest w [OBSLUGA.md](OBSLUGA.md).
 
@@ -302,7 +302,7 @@ Zgoda dotyczy tylko tego rachunku. Gdy wpiszesz w `desk.toml` inny, system sam w
 | `terminal`: handel automatyczny jest wyłączony | Przycisk Algo Trading ma być zielony, a opcja „Disable automatic trading through the external Python API” odznaczona. |
 | `build`: terminal za stary | Zostaw terminal zalogowany, sam pobierze aktualizację, potem uruchom go ponownie. |
 | `account`: to nie jest konto demo | Zaloguj terminal na demo. Na innym rachunku system nie działa i nie da się tego zmienić. |
-| `history`: za mało dni | **Max. bars in chart** ustaw na Unlimited, uruchom terminal ponownie, otwórz wykres M1 złota i odczekaj kilka minut. |
+| `history`: za mało dni złota albo innego rynku | **Max. bars in chart** ustaw na Unlimited, uruchom terminal ponownie, otwórz wykres M1 tego rynku i odczekaj kilka minut. |
 | `symbols`: broker nie ma złota pod znaną nazwą | W Market Watch znajdź nazwę złota i wpisz ją w `desk.toml`: `[symbols]`, `XAUUSD = "nazwa"`. Indeksy: [punkt 6](#6-kontrola). |
 | `clock`: zegar się spóźnia albo serwer czasu nie odpowiada | Uruchom `harden.ps1`. Zapora musi przepuszczać wychodzący UDP 123. |
 | `mcp_ports`: działa serwer AI | Wyłącz „Enable internal server” w terminalu i zamknij MetaEditor. |

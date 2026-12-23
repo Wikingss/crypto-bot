@@ -67,8 +67,11 @@ def daily(db: Database, mode: Mode, day: date, *, now: datetime | None = None) -
         lines.append(_costs(costs, currency))
     if not _watched(db, mode, start, end):
         lines.append("Uwaga: brak zapisow rachunku z tego dnia, desk mogl nie pracowac")
-    signals = [e for e in _during(db, start, end, kind="gate") if e.payload.get("mode") == mode.value]
-    taken = sum(e.payload.get("ok") is True for e in signals)
+    signals = dict[str, bool]()
+    for e in _during(db, start, end, kind="gate"):
+        if e.payload.get("mode") == mode.value:  # when it was asked twice about one, the last answer holds
+            signals.setdefault(e.ref, e.payload.get("ok") is True)
+    taken = sum(signals.values())
     lines.append(f"Sygnaly: {len(signals)}, przyjete: {taken}" if signals else "Sygnaly: brak")
     gate = _last_view(db, board.GateView)
     if now and gate and _fresh(gate.time, now) and not gate.value.open:

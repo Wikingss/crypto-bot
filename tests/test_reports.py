@@ -109,8 +109,9 @@ def test_the_costs_of_the_broker_stand_beside_those_of_the_study(db):
     assert "Koszty" not in reports.daily(db, Mode.DEMO, TUESDAY)
 
 
-def signal(db: Database, now: datetime, ok: bool, mode: str = "DRY_RUN") -> None:
-    db.log("bramka", "gate", {"ok": ok, "mode": mode, "checks": []}, now=now, ref="x")
+def signal(db: Database, now: datetime, ok: bool, mode: str = "DRY_RUN", name: str = "") -> None:
+    known = name or f"d{len(db.events(kind='gate'))}"
+    db.log("bramka", "gate", {"ok": ok, "mode": mode, "checks": []}, now=now, ref=known)
 
 
 def test_the_signals_of_the_day_are_counted_with_those_that_were_taken(db):
@@ -125,6 +126,17 @@ def test_the_signals_of_the_day_are_counted_with_those_that_were_taken(db):
     text = reports.daily(db, Mode.DRY_RUN, TUESDAY)
     assert "Sygnaly: 5, przyjete: 2" in text.splitlines()
     assert "Sygnaly: 1, przyjete: 1" in reports.daily(db, Mode.DRY_RUN, date(2027, 1, 4)).splitlines()
+
+
+def test_a_signal_that_was_decided_twice_is_one_signal(db):
+    """The database was busy before the order could leave, so the gate was asked again a second later."""
+    equity(db, NOW, 1000)
+    signal(db, NOW, True, name="da")
+    signal(db, NOW + timedelta(seconds=1), True, name="da")
+    signal(db, NOW, True, name="db")
+    signal(db, NOW + timedelta(seconds=1), False, name="db")  # the price had run away by then
+    text = reports.daily(db, Mode.DRY_RUN, TUESDAY)
+    assert "Sygnaly: 2, przyjete: 1" in text.splitlines()
 
 
 def gate(*why: str, is_open: bool = False) -> board.GateView:

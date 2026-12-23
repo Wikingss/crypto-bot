@@ -655,6 +655,35 @@ def test_after_the_session_the_owner_gets_one_summary(desk):
     assert "Priority" not in request.headers  # nobody has to get up for it
 
 
+def gate(desk: Desk, *blocked_by: str) -> None:
+    view = board.GateView(mode="DRY_RUN", open=not blocked_by, blocked_by=list(blocked_by))
+    board.post(desk.db, view, desk.clock.now())
+
+
+def test_a_short_break_at_the_midnight_of_the_broker_does_not_get_into_the_summary(desk):
+    """Many of them service their servers when the trading day ends, and it would be told every evening."""
+    equity(desk.db, NOW, 1000)
+    desk.clock.time = EVENING + timedelta(minutes=5)
+    for _ in range(10):
+        gate(desk, "terminal nie ma polaczenia z serwerem brokera")
+        desk.run(60)
+    assert desk.internet.messages == []
+    gate(desk)
+    desk.run(30)
+    (message,) = desk.internet.messages
+    assert "WSTRZYMANE" not in message
+
+
+def test_a_longer_trouble_is_told_in_the_summary(desk):
+    equity(desk.db, NOW, 1000)
+    desk.clock.time = EVENING + timedelta(minutes=5)
+    for _ in range(20):
+        gate(desk, "terminal nie ma polaczenia z serwerem brokera")
+        desk.run(60)
+    (message,) = desk.internet.messages
+    assert "WSTRZYMANE: terminal nie ma polaczenia z serwerem brokera" in message
+
+
 def test_a_day_that_the_trader_ended_early_is_summed_up_as_well(desk):
     equity(desk.db, NOW, 1000)
     lost = {"message": "strata dnia 2 procent, dzis nic juz nie otworze"}

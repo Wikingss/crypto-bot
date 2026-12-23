@@ -418,6 +418,17 @@ def test_unkill_releases_with_a_reason_and_names_what_still_blocks(desk, home, d
     assert (entry.payload["value"], entry.payload["reason"]) == ("off", "sprawdzone")
 
 
+def test_unkill_says_what_to_delete_when_it_cannot(desk, home, db):
+    kept = home / "var" / "KILL"
+    (kept / "notatki").mkdir(parents=True)
+    answer = desk("unkill", "--reason", "sprawdzone")
+    assert answer.code == 1
+    assert "nadal wcisniety" in answer.err
+    assert str(kept) in answer.err.replace("\n", "")
+    assert "Traceback" not in answer.err
+    assert switches.killed(db, home / "var")
+
+
 def test_unkill_without_a_kill_changes_nothing(desk, db):
     answer = desk("unkill", "--reason", "na wszelki wypadek")
     assert answer.code == 0
@@ -531,6 +542,33 @@ def test_the_demo_mode_does_not_release_the_kill_switch(desk, home, db, monkeypa
     assert answer.code == 0
     assert "handel jest nadal zatrzymany" in answer.out
     assert "przerwa" in switches.killed(db, home / "var")
+
+
+def test_the_demo_mode_waits_for_a_trader_that_still_works_with_another_account(desk, db, monkeypatch):
+    """It would take the consent for a mistake, go back to the simulation and close what is open."""
+    seen = Examination(monkeypatch, *GOOD)
+    other = board.SettingsView(account=switches.mark(7_654_321, "Broker-Demo"))
+    board.post(db, other, NOW)
+    board.beat(db, "trader", NOW)
+    types(monkeypatch, f"{LOGIN}\n")
+    answer = desk("mode", "demo")
+    assert answer.code == 1
+    assert "uruchom system ponownie" in answer.err
+    assert seen.asked == []  # nobody has to wait two minutes for this answer
+    assert switches.mode(db) is Mode.DRY_RUN
+    assert db.events() == []
+
+
+@pytest.mark.parametrize("case", ["the same account", "not running", "never started"])
+def test_a_trader_that_cannot_object_is_no_obstacle_to_the_demo_mode(desk, db, monkeypatch, case):
+    Examination(monkeypatch, *GOOD)
+    if case != "never started":
+        login = int(LOGIN) if case == "the same account" else 7_654_321
+        board.post(db, board.SettingsView(account=switches.mark(login, "Broker-Demo")), NOW)
+        board.beat(db, "trader", NOW if case == "the same account" else NOW - timedelta(hours=1))
+    types(monkeypatch, f"{LOGIN}\n")
+    assert desk("mode", "demo").code == 0
+    assert switches.mode(db) is Mode.DEMO
 
 
 @pytest.mark.parametrize("typed", ["51234568\n", "\n", "", "tak\n", "***67\n"])

@@ -232,14 +232,7 @@ class Database:
 
     def set_control(self, key: str, value: str, *, actor: str, now: datetime, reason: str = "") -> None:
         with self.write() as con:
-            con.execute(
-                "INSERT INTO controls(key, value, ts, actor) VALUES (?, ?, ?, ?)"
-                " ON CONFLICT(key) DO UPDATE SET"
-                " value = excluded.value, ts = excluded.ts, actor = excluded.actor",
-                (key, value, iso(now), actor),
-            )
-            payload = {"key": key, "value": value, "reason": reason}
-            log(con, actor, "control", payload, now=now, ref=key, severity="warning")
+            set_control(con, key, value, actor=actor, now=now, reason=reason)
 
     def control(self, key: str) -> Control | None:
         row = self.one("SELECT * FROM controls WHERE key = ?", (key,))
@@ -254,6 +247,20 @@ def insert(con: sqlite3.Connection, table: str, row: Mapping[str, Any]) -> int:
     columns, marks = ", ".join(row), ", ".join("?" * len(row))
     cursor = con.execute(f"INSERT INTO {table} ({columns}) VALUES ({marks})", tuple(row.values()))  # noqa: S608
     return cursor.lastrowid or 0
+
+
+def set_control(
+    con: sqlite3.Connection, key: str, value: str, *, actor: str, now: datetime, reason: str
+) -> None:
+    """Turn an operator switch inside an open transaction, and write down who did it."""
+    con.execute(
+        "INSERT INTO controls(key, value, ts, actor) VALUES (?, ?, ?, ?)"
+        " ON CONFLICT(key) DO UPDATE SET"
+        " value = excluded.value, ts = excluded.ts, actor = excluded.actor",
+        (key, value, iso(now), actor),
+    )
+    payload = {"key": key, "value": value, "reason": reason}
+    log(con, actor, "control", payload, now=now, ref=key, severity="warning")
 
 
 def log(

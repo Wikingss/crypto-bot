@@ -137,6 +137,8 @@ class Trader:
         """What the calendar lacks, looked up once an hour."""
         self._commission: dict[str, float] = {}
         self._books: _Books | None = None
+        self._introduced = False
+        """The board says with which account this process works."""
         self._settled = False
         """The last comparison of the books with the broker has left nothing open to doubt."""
         self._day: _Day | None = None
@@ -149,6 +151,7 @@ class Trader:
         self._mute: datetime | None = None
         """Since when the terminal has not answered, if it runs at all."""
         self._asked: datetime | None = None
+        """When this process has last asked for a new start of the terminal."""
         self._lost: datetime | None = None
         self._lost_told = False
         self._gate: tuple[bool | None, datetime] = None, datetime.min.replace(tzinfo=UTC)
@@ -251,10 +254,11 @@ class Trader:
 
     def _mind_the_account(self, now: datetime) -> None:
         """Orders are allowed on the account that a person has checked and typed in, and on no other."""
-        chosen = self._settings.broker
-        if self._mode() is Mode.DEMO and not switches.confirmed(
-            self._db, switches.mark(chosen.login, chosen.server)
-        ):
+        chosen = switches.mark(self._settings.broker.login, self._settings.broker.server)
+        if not self._introduced:
+            board.post(self._db, board.SettingsView(account=chosen), now)
+            self._introduced = True
+        if self._mode() is Mode.DEMO and not switches.confirmed(self._db, chosen):
             text = "inny rachunek niz ten, na ktorym wlaczono zlecenia: wracam do symulacji"
             self._say("risk", f"{text}. Najpierw desk try-order, potem desk mode demo", severity="critical")
             switches.set_mode(self._db, Mode.DRY_RUN, actor="trader", now=now, reason=text)
@@ -540,7 +544,9 @@ class Trader:
             return True
         if now < signal.bar_close:
             return False  # the clock has been corrected a little
-        young, unheard = now - signal.bar_close <= gate.SIGNAL_AGE, day.signals.unheard
+        young = now - signal.bar_close <= gate.SIGNAL_AGE
+        # a replay looks once a minute, and with the next look this signal would be too old
+        unheard = () if isinstance(self._market, ReplayMarket) else day.signals.unheard
         if any((h.strategy_id, h.market) == (entry.id, wish.market) for h in executor.holdings):
             return not young  # as in the lab, it counts if the trade before ends within the minute
         if young and any(
@@ -669,10 +675,12 @@ class Trader:
         One that has never answered yet is left alone: its owner may be logging in there right now.
         """
         self._mute = (self._mute or now) if exc.code <= _NO_TERMINAL or exc.code in _NO_ANSWER else None
-        if self._mute is None or (self._asked and now - self._asked < _MUTE_AGAIN):
-            return
-        lasts = now - self._mute
+        lasts = now - (self._mute or now)
         if lasts < (_MUTE_HOLDING if self._unfinished(Mode.DEMO) else _MUTE):
+            return
+        # the trader before may have asked for the same
+        asked = [self._asked] if self._asked else [e.ts for e in self._db.events(ref=board.MUTE, limit=1)]
+        if any(timedelta() <= now - t < _MUTE_AGAIN for t in asked):
             return
         if self._used or self._db.one("SELECT 1 FROM instruments LIMIT 1"):
             minutes = f"{lasts.total_seconds() / 60:.0f} min"
@@ -682,9 +690,11 @@ class Trader:
 
     def _watch(self, trouble: str, now: datetime) -> None:
         """Wake the owner when nobody has been able to look after the desk for too long."""
-        if trouble and is_market_open(now):
+        held = self._unfinished(Mode.DEMO) if trouble and not self._gone else []
+        # on Christmas many brokers switch their servers off, and that matters only to a position left over
+        if trouble and (is_market_open(now) if held else _trading(now)):
             self._lost = self._lost or now
-            held, lasts = [] if self._gone else self._unfinished(Mode.DEMO), now - self._lost
+            lasts = now - self._lost
             if not self._lost_told and lasts >= (_ALARM_HOLDING if held else _ALARM):
                 text = f"od {lasts.total_seconds() / 60:.0f} min nie ma polaczenia z brokerem: {trouble}"
                 if held:

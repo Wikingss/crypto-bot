@@ -293,6 +293,14 @@ def test_on_another_account_the_orders_have_to_be_allowed_again(make, login):
     assert len(rig.alarms()) == 1
 
 
+def test_the_board_tells_from_the_first_look_on_with_which_account_the_desk_works(make):
+    """`desk mode demo` asks for it, also while the terminal does not let anybody in."""
+    rig = make()
+    rig.api.start_error = -10005
+    rig.start()
+    assert rig.view(board.SettingsView).account == switches.mark(LOGIN, SERVER)
+
+
 def test_a_desk_that_still_runs_with_the_old_settings_does_not_take_orders_for_another_account(make):
     rig = make()
     rig.study(trial(Wish(at="10:00")))
@@ -1702,6 +1710,27 @@ def test_at_the_weekend_a_silent_broker_is_no_alarm(rig):
     assert rig.beat.status == "degraded"
 
 
+def test_on_christmas_a_silent_broker_wakes_nobody_who_holds_nothing(make):
+    """Many of them switch their servers off on a day on which nothing is traded."""
+    rig = make()
+    rig.clock.time = datetime(2026, 12, 25, 9, tzinfo=UTC)
+    rig.start()
+    rig.wait(60, every=5)
+    rig.api.disconnect()
+    rig.wait(3600, every=60)
+    assert rig.alarms() == []
+    assert rig.beat.status == "degraded"
+
+
+def test_a_position_that_was_left_over_is_worth_an_alarm_on_christmas_too(rig):
+    rig.until(T + timedelta(minutes=5))
+    rig.api.disconnect()
+    rig.clock.time = datetime(2026, 12, 25, 9, tzinfo=UTC)
+    rig.wait(180, every=10)
+    [alarm] = rig.alarms()
+    assert "XAUUSD" in alarm
+
+
 def test_a_terminal_that_died_is_started_again(rig):
     rig.until(T + timedelta(minutes=5))
     rig.api.kill()
@@ -1846,6 +1875,19 @@ def test_a_terminal_that_stays_mute_has_to_be_started_anew(rig):
     rig.wait(50 * 60, every=10)
     assert len(requests(rig)) == 1
     rig.wait(10 * 60, every=10)
+    assert len(requests(rig)) == 2
+
+
+def test_a_new_trader_does_not_ask_for_the_same_within_the_hour(rig):
+    """It has no memory of its own, and every start of the terminal costs the desk a minute or two."""
+    collected(rig)
+    mute(rig)
+    rig.wait(11 * 60, every=10)
+    assert len(requests(rig)) == 1
+    rig.start()
+    rig.wait(45 * 60, every=10)
+    assert len(requests(rig)) == 1
+    rig.wait(17 * 60, every=10)
     assert len(requests(rig)) == 2
 
 
@@ -2905,6 +2947,28 @@ def test_the_desk_makes_exactly_the_trades_of_the_lab(recorded, monkeypatch):
     seen = board.read(recorded.db, board.AccountView)
     assert seen is not None
     assert seen.value.server == "symulacja 100000.00 USD"
+
+
+def test_a_short_hole_in_one_market_costs_a_replay_no_signal_of_another(recorded, monkeypatch):
+    """The desk waits some seconds for what a held market says of the same bar. A replay looks once a minute,
+    and by then the signal would be too old.
+    """
+    euro = trial(Wish(at="10:00", hold="15:00", stop=0.05), name="euro", market="EURUSD")
+    gold = trial(Wish(at="11:00", hold="15:00"), name="gold")
+    monkeypatch.setattr(registry, "trials", lambda: (euro, gold))
+    published(dict.fromkeys((euro, gold), "APPROVED"), recorded.settings.home)
+    eleven = datetime(2026, 10, 13, 15, tzinfo=UTC)  # by the clocks of New York
+    hole = pl.col("t").is_between(eleven - timedelta(minutes=2), eleven + timedelta(minutes=2))
+    prices = recorded.store.load("histdata", "XAUUSD").with_columns(pl.col("^[ab][ohlc]$") / 3000)
+    recorded.store.write(MARKETS["EURUSD"].feed, "EURUSD", prices.filter(~hole))
+    limits = RiskLimits(capital=100_000, per_trade=0.001)  # room for both of them at once
+    settings = recorded.settings.model_copy(update={"risk": limits})
+    play(replace(recorded, settings=settings), eleven.date(), 1)
+    taken = recorded.db.query("SELECT market, signal_time FROM intents ORDER BY signal_time")
+    assert [(r["market"], r["signal_time"][11:16]) for r in taken] == [
+        ("EURUSD", "14:00"),
+        ("XAUUSD", "15:00"),
+    ]
 
 
 def test_a_replay_can_be_told_from_real_trading_and_leaves_nothing_open(recorded, monkeypatch):

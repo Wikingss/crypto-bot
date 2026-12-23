@@ -41,11 +41,11 @@ Najpierw ustal, co się stało (`desk status`, strona **Alerty** w panelu). Pote
 desk unkill --reason "co bylo przyczyna"
 ```
 
-Wyłącznika nie da się zwolnić z panelu. Po sposobie 4 włącz też z powrotem przycisk **Algo Trading**.
+Wyłącznika nie da się zwolnić z panelu. Plik `KILL` polecenie usuwa samo, a gdy nie może, mówi, który plik usunąć ręcznie. Po sposobie 4 włącz też z powrotem przycisk **Algo Trading**.
 
 ## Codziennie
 
-Po każdej sesji, krótko po 23:00 czasu polskiego, na telefon przychodzi podsumowanie dnia. Jeśli przyszło, w wierszu `Problemy` stoi `brak` i nie ma wiersza `Nowe pozycje: WSTRZYMANE`, nic nie musisz robić.
+Po każdej sesji, między 23:05 a 23:25 czasu polskiego, na telefon przychodzi podsumowanie dnia. Jeśli przyszło, w wierszu `Problemy` stoi `brak` i nie ma wiersza `Nowe pozycje: WSTRZYMANE`, nic nie musisz robić.
 
 Gdy są problemy, podsumowanie wymienia najwyżej pięć: najpierw alarmy, potem najnowsze ostrzeżenia. Znajdź je w tabelach niżej. Wszystkie są w panelu, na stronie Alerty. Poniedziałkowe podsumowanie obejmuje też weekend.
 
@@ -96,7 +96,7 @@ Alarmy i ostrzeżenia są też w panelu, na stronie Alerty. Nie ma tam podsumowa
 | `zlecenie … bez odpowiedzi brokera od … s` albo `pozycja … zniknela, a broker nie pokazuje jej zamkniecia` | Broker długo nie odpowiada. Program pyta dalej i sam to wyjaśnia. | Jeśli wiadomość się powtarza, porównaj pozycje w telefonie z `desk status`. |
 | `nie ma u brokera czynnego instrumentu dla rynku …` | Strategie na tym rynku nie handlują. | Jeśli broker nazywa go inaczej, wpisz tę nazwę w `desk.toml`, część `[symbols]`. |
 | `broker zmienil warunki kontraktu` | Zmieniła się na przykład wielkość kontraktu albo najmniejsza pozycja. | Uruchom `desk doctor`. |
-| `koszty sa … raza wieksze niz w badaniu …` | Ostatnie transakcje kosztowały o ponad połowę więcej, niż zakładało badanie. Z takimi kosztami strategie głównie tracą. Wiadomość przychodzi najwyżej raz w miesiącu. | Otwórz w panelu stronę Wyniki, część Koszty. Jeśli winny jest spread, poszukaj tańszego brokera. |
+| `koszty sa … raza wieksze niz w badaniu …` albo `spread jest … raza wiekszy niz w badaniu …` | Ostatnie transakcje kosztowały o ponad połowę więcej, niż zakładało badanie. Z takimi kosztami strategie głównie tracą. W drugiej wiadomości drogi jest tylko spread: demo często wykonuje zlecenia bez poślizgu, a na prawdziwym rachunku poślizg do niego dojdzie. Przychodzi najwyżej raz w miesiącu. | Otwórz w panelu stronę Wyniki, część Koszty. Jeśli winny jest spread, poszukaj tańszego brokera. |
 | `nowe badanie dopuscilo strategie: …` | Nowe wyniki badania dopuściły te strategie. Handlują na demo także przy wyłączonych eksperymentach. | Jeśli to nie Ty powtórzyłeś badanie ani nie zaktualizowałeś programu, naciśnij wyłącznik i sprawdź, kto ma dostęp do serwera. |
 | `W kalendarzu programu brakuje` albo `Rozne terminy` | Nie wiadomo, kiedy jest ważna publikacja. W tym czasie system nie otwiera pozycji. | Zaktualizuj program. Terminy sięgają listopada 2027. |
 | `dysk jest prawie pelny` | Zostało mniej niż 2 GB. | Usuń zbędne pliki z serwera. |
@@ -166,7 +166,7 @@ Limitów nie da się podnieść powyżej granic zapisanych w kodzie. Możesz je 
 |---|---|
 | `desk status` | stan systemu na jednym ekranie |
 | `desk report` | podsumowanie ostatniej sesji, z `--day 2027-01-15` wybranego dnia; na końcu, czy notowania z tej sesji są w komplecie |
-| `desk doctor` | kontrola całości, do 2 minut |
+| `desk doctor` | kontrola całości, do kilku minut |
 | `desk try-order` | kupuje i od razu zamyka najmniejszą pozycję na demo; potrzebne raz na każdym rachunku, przed włączeniem zleceń |
 | `desk kill`, `desk unkill --reason "…"` | wyłącznik awaryjny i jego zwolnienie |
 | `desk resume --reason "…"` | zdjęcie [blokady handlu](#blokady-handlu) |

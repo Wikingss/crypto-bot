@@ -271,7 +271,7 @@ try {
     }
 
     # before the start, because the doctor and the desk would open MetaTrader at the same moment
-    Write-Step 'Sprawdzenie calosci (desk doctor, do 2 minut)'
+    Write-Step 'Sprawdzenie calosci (desk doctor, kilka minut)'
     Invoke-Program $python @('-m', 'desk', '--config', $config, 'doctor') -ShowOutput -Accept 0, 1
     $healthy = $WhatIfPreference -or $LASTEXITCODE -eq 0
 

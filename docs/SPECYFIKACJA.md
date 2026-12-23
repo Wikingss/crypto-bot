@@ -159,7 +159,7 @@ Gdy historii brakuje tylko na części rynków, strategie nie szukają tam sygna
 - Strategia to osobna klasa z numerem wersji i parametrami. Zmiana kodu unieważnia dopuszczenie do czasu nowego badania.
 - Badanie ma zasady spisane przed wynikami, rejestr wszystkich prób i dane odłożone, których otwarcie zapisuje program.
 - Stany: `APPROVED` (spełnia wszystkie warunki), `EXPERIMENT` (najlepsze z niesprawdzonych), `REJECTED`, `SUSPENDED`.
-- Program przyjmuje wyniki badania tylko wtedy, gdy ocena każdej strategii wynika z liczb zapisanych obok niej. Dopisanie `APPROVED` w pliku niczego nie dopuści: zostają poprzednie wyniki i ostrzeżenie w dzienniku. O nowo dopuszczonej strategii program pisze na telefon.
+- Program przyjmuje wyniki badania tylko wtedy, gdy ocena każdej strategii wynika z liczb zapisanych obok niej. Samo dopisanie `APPROVED` w pliku niczego nie dopuści: zostają poprzednie wyniki i ostrzeżenie w dzienniku. To chroni przed pomyłką, a nie przed kimś, kto zna program i przerobi w pliku także uzasadnienia. O nowo dopuszczonej strategii program pisze na telefon.
 - Co kwartał ta sama reguła wybiera najwyżej cztery próby z wyników badania.
 - Zawieszenie: po co najmniej 20 transakcjach, gdy suma wyników jest niższa od obietnicy badania o więcej niż 2,5 odchylenia. Wraca tylko ręcznie.
 - Słowa „potwierdzona” wolno użyć dopiero po co najmniej 120 dniach i 200 transakcjach na demo, ocenionych w terminie wyznaczonym z góry.

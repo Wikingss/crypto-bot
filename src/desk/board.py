@@ -167,6 +167,13 @@ class GateView(_View):
     """Reasons in words, ready to be shown."""
 
 
+class SettingsView(_View):
+    """With what the trader works until it is started anew, whatever its settings file says by now."""
+
+    account: str
+    """`switches.mark` of the broker's account."""
+
+
 @dataclass(frozen=True, slots=True)
 class Posted[T]:
     value: T

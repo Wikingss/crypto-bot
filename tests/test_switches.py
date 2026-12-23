@@ -95,6 +95,28 @@ def test_release_needs_a_reason_and_clears_both(db, tmp_path):
     assert kinds == [("cli", "kill", "off"), ("panel", "kill", "on")]
 
 
+def test_an_empty_folder_stops_the_desk_and_is_released_like_a_file(db, tmp_path):
+    (tmp_path / "KILL").mkdir()
+    assert "KILL" in switches.killed(db, tmp_path)
+    switches.release(db, tmp_path, actor="cli", now=NOW, reason="sprawdzone")
+    assert switches.killed(db, tmp_path) == ""
+    assert not (tmp_path / "KILL").exists()
+
+
+def test_a_file_that_stays_keeps_the_switch_and_is_named(db, tmp_path):
+    """Nothing may say that the switch is released while the desk still stands."""
+    switches.kill(db, tmp_path, actor="panel", now=NOW, reason="x")
+    folder = tmp_path / "Kill.stop"
+    folder.mkdir()
+    (folder / "czyjs plik.txt").touch()
+    with pytest.raises(ValueError, match="nadal wcisniety, usun recznie") as refused:
+        switches.release(db, tmp_path, actor="cli", now=NOW, reason="sprawdzone")
+    assert str(folder) in str(refused.value)
+    assert (folder / "czyjs plik.txt").exists()  # what somebody has put there is not ours
+    assert switches.killed(db, tmp_path) != ""
+    assert [e.payload["value"] for e in db.events(kind="control")] == ["on"]
+
+
 def test_an_unreadable_kill_state_counts_as_killed(db, tmp_path):
     db.set_control("kill", "moze", actor="ktos", now=NOW)
     assert switches.killed(db, tmp_path) != ""
