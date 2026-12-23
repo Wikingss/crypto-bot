@@ -292,7 +292,7 @@ def slow_reader(ctx: Context) -> Iterator[None]:
 
 def test_a_write_that_gives_up_shuts_nobody_out(ctx: Context, running: httpx.Client):
     # an open transaction of the panel would keep even the trader from reading, until the panel is stopped
-    ctx.db.query("PRAGMA busy_timeout = 20")
+    ctx.db.hurry(0.02)
     with slow_reader(ctx):
         answer = running.post("/api/kill", json={"reason": "stop"}, headers=KILL)
         with pytest.raises(sqlite3.OperationalError):

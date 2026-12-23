@@ -316,7 +316,7 @@ def test_a_database_that_refuses_writing_does_not_repeat_messages(
         internet.answer = 500
         alerts.flush(NOW - timedelta(minutes=1))
         internet.answer = 200
-    db.query("PRAGMA busy_timeout = 10")
+    db.hurry(0.01)
     other = sqlite3.connect(tmp_path / "desk.db", isolation_level=None)
     other.execute("BEGIN IMMEDIATE")
     try:

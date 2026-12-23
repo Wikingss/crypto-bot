@@ -358,7 +358,7 @@ def test_a_process_that_was_just_started_survives_a_clock_set_back(desk):
 @pytest.fixture
 def locked(desk, tmp_path):
     """Another program holds the database, so that nobody can read or write."""
-    desk.db.query("PRAGMA busy_timeout = 1")
+    desk.db.hurry(0.001)
     other = sqlite3.connect(tmp_path / "desk.db", isolation_level=None)
     yield other
     other.close()
@@ -995,7 +995,7 @@ def test_the_farewell_does_not_wait_again_and_again_for_the_same_database(desk):
         other.execute("BEGIN EXCLUSIVE")
         started = time.monotonic()
         desk.supervisor.stop()
-        assert time.monotonic() - started < 6
+        assert time.monotonic() - started < 5.5  # two seconds, then one and one
     [message] = desk.internet.messages
     assert "baza danych nie odpowiada" in message
 

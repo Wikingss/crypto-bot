@@ -847,10 +847,6 @@ class Trader:
         self._db.hurry(_HURRY)
         if not self._doubtful(Mode.DEMO):  # a simulated trade can wait for the books
             self._take_the_rest(self._until)
-        if self._exit is not None:
-            self._exit.hurry()
-        if self._books is not None:
-            self._books.executor.hurry()
         looks, over, trouble = 0, False, ""
         while not over and (self._unfinished(Mode.DEMO) or self._unfinished(Mode.DRY_RUN)):
             if looks == 1:
@@ -862,6 +858,7 @@ class Trader:
                 self._write_answers()  # before the books decide what has to be sent
                 books = self._account_side()
                 executor, closings = books.executor, books.executor.closings
+                executor.hurry()
                 self._compare(books)
                 for holding in executor.holdings:
                     executor.close(holding, ExitReason.KILL)
@@ -929,7 +926,6 @@ class Trader:
         left, trouble = dict[int, str](), ""
         if rows != [] and not isinstance(self._market, ReplayMarket):
             self._exit = self._exit or self._way_out(self._market, rows or ())
-            self._exit.hurry()
             # whoever cannot read the books does not know whether an order has had no answer
             wait = rows is None or bool(_names(rows, unanswered=True))
             left, trouble = _close_all(self._exit, self._market, self._clock, until, wait=wait)
@@ -1284,6 +1280,7 @@ def _close_all(
     looks = empty = 0
     while True:
         left, trouble = dict[int, str](), ""
+        way_out.hurry()
         try:
             left = way_out.step()
         except Offline as exc:

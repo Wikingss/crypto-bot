@@ -597,7 +597,7 @@ class FakeMt5:
 
     def _quote(self, name: str) -> tuple[float, float]:
         """Zeros, as in the package, while the terminal has no quote of the symbol."""
-        arrived = self.clock.now() >= self._awaited.get(name, self.clock.now())
+        arrived = name not in self._awaited or self.clock.now() >= self._awaited[name]
         return self._quotes[name] if self.symbols[name]["select"] and arrived else (0.0, 0.0)
 
     def _info(self, name: str) -> Any:

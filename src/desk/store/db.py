@@ -12,7 +12,8 @@ import hashlib
 import json
 import sqlite3
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -22,6 +23,8 @@ from typing import Any, Self
 
 SCHEMA_VERSION = 1
 SEVERITIES = ("debug", "info", "warning", "critical")
+#: Seconds between two questions of somebody who is in a hurry.
+_PAUSE = 0.02
 _GENESIS = "0" * 64
 
 
@@ -114,9 +117,25 @@ class Database:
         self._local = threading.local()
 
     def hurry(self, seconds: float) -> None:
-        """From now on this thread waits only so long for whoever holds the file."""
+        """From now on this thread waits only so long for whoever holds the file.
+
+        SQLite only adds up the pauses that it has asked for. On Windows each of them takes far longer, and
+        two seconds became five. So it waits no more by itself, and the clock says when it has been enough.
+        """
         self.patience = seconds
-        self._connection().execute(f"PRAGMA busy_timeout = {round(seconds * 1000)}")
+        self._connection().execute("PRAGMA busy_timeout = 0")
+
+    def _patiently[T](self, ask: Callable[[], T]) -> T:
+        """Asks again until the time is up. Without a hurry it is, because SQLite has waited by itself."""
+        end = time.monotonic() + self.patience
+        while True:
+            try:
+                return ask()
+            except sqlite3.OperationalError as exc:
+                busy = getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_BUSY
+                if not busy or time.monotonic() >= end:
+                    raise
+                time.sleep(_PAUSE)
 
     def __enter__(self) -> Self:
         return self
@@ -129,9 +148,10 @@ class Database:
         """One atomic change. The write lock is taken up front, so there is no upgrade deadlock."""
         con = self._connection()
         try:
-            con.execute("BEGIN IMMEDIATE")  # inside, because a stop signal is delivered right after it
+            # inside, because a stop signal is delivered right after it
+            self._patiently(lambda: con.execute("BEGIN IMMEDIATE"))
             yield con
-            con.execute("COMMIT")
+            self._patiently(lambda: con.execute("COMMIT"))
         except BaseException:
             # a commit fails too, when somebody reads for too long, and an open transaction would shut
             # out every other process; after some errors SQLite has already taken the change back
@@ -140,10 +160,10 @@ class Database:
             raise
 
     def query(self, sql: str, args: Sequence[Any] | Mapping[str, Any] = ()) -> list[sqlite3.Row]:
-        return self._connection().execute(sql, args).fetchall()
+        return self._patiently(lambda: self._connection().execute(sql, args).fetchall())
 
     def one(self, sql: str, args: Sequence[Any] | Mapping[str, Any] = ()) -> sqlite3.Row | None:
-        row: sqlite3.Row | None = self._connection().execute(sql, args).fetchone()
+        row: sqlite3.Row | None = self._patiently(lambda: self._connection().execute(sql, args).fetchone())
         return row
 
     def insert(self, table: str, row: Mapping[str, Any]) -> int:

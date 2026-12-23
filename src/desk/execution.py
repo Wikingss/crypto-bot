@@ -262,7 +262,10 @@ class Executor:
             self._leave(holding.id, holding.position, exit_reason=reason.value)
 
     def hurry(self) -> None:
-        """The program is about to end, so what was refused does not wait until its turn comes."""
+        """The program is about to end, so what was refused does not wait until its turn comes.
+
+        To be said before every look, because every refusal makes the next pause longer.
+        """
         hedging = self._broker.hedging
         self._attempts = {name: a.hurried(hedging=hedging) for name, a in self._attempts.items()}
 

@@ -231,7 +231,11 @@ def test_the_time_comes_from_the_clock_of_the_desk():
         "time.sleep",
     }
     found = where("now", "today", "utcnow", "time", "sleep")
-    assert {module for module, texts in found.items() if texts & real} == {"desk.clock", "desk.broker.replay"}
+    assert {module for module, texts in found.items() if texts & real} == {
+        "desk.clock",
+        "desk.broker.replay",
+        "desk.store.db",  # who holds the file is another process, and that one lives in the real time
+    }
 
 
 @pytest.mark.parametrize(

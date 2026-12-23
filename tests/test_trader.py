@@ -3,8 +3,9 @@
 import itertools
 import json
 import sqlite3
+import time
 from collections.abc import Callable
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
@@ -1869,6 +1870,29 @@ def test_who_leaves_does_not_wait_long_for_a_busy_database(rig, monkeypatch):
 
 def lasted(rig: Rig, begun: datetime) -> float:
     return (rig.clock.now() - begun).total_seconds()
+
+
+@pytest.mark.parametrize("lock", ["IMMEDIATE", "EXCLUSIVE"])
+def test_a_file_that_is_really_locked_leaves_enough_time_to_close(rig, monkeypatch, lock):
+    """With a real lock and real seconds, because every system waits for a file in its own way."""
+    rig.until(T + timedelta(minutes=5))
+    sent, send, moment, begun = [], rig.api.order_send, rig.clock.now(), time.monotonic()
+
+    def timed(order):
+        sent.append(time.monotonic() - begun)
+        return send(order)
+
+    monkeypatch.setattr(rig.clock, "now", lambda: moment + timedelta(seconds=time.monotonic() - begun))
+    monkeypatch.setattr(rig.clock, "sleep", time.sleep)
+    rig.api.order_send = timed
+    with closing(sqlite3.connect(rig.db.path, isolation_level=None)) as other:
+        other.execute(f"BEGIN {lock}")
+        end(rig)
+        took = time.monotonic() - begun
+        other.execute("ROLLBACK")
+    assert rig.held() == []
+    assert sent[0] < 9
+    assert took < 15  # by then the supervisor would have ended it by force
 
 
 def test_a_simulation_that_is_stopped_waits_for_a_busy_database(make, monkeypatch):
@@ -4294,6 +4318,16 @@ def test_who_leaves_right_when_the_time_is_back_closes_at_once(timeless, code):
     timeless.trader.leave()
     assert timeless.held() == []
     assert "nic nie jest otwarte" in timeless.said("info")[-1]
+
+
+@pytest.mark.parametrize("way", ["leaving", "a mistake"])
+@pytest.mark.parametrize(("code", "times"), [(10018, 5), (10012, 4)], ids=["refused", "no answer"])
+def test_a_farewell_tries_as_often_as_there_is_time_for(trading, way, code, times):
+    """Between two tries of a running program the pauses grow. The account is a hedging one."""
+    for _ in range(times):
+        trading.api.script(retcode=code)
+    stop_or_fail(trading, way)
+    assert trading.held() == []
 
 
 @pytest.mark.parametrize("lag", [0.0, 0.8])
