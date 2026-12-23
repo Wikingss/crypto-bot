@@ -61,14 +61,14 @@ Największa pojedyncza różnica to 0,074 R. Koszty 24 transakcji z rachunku 100
 
 Cały system, ze wszystkimi procesami, pracował w trybie demo ze sztucznym terminalem, a osobny program psuł mu otoczenie. Trzeci program, niezależny, co 5 sekund porównywał zapisy systemu z tym, co ma broker.
 
-| | Pierwsza próba | Druga próba | Trzecia próba, gotowa wersja |
-|---|---|---|---|
-| Czas | 95 minut | 91 minut | @T3@ |
-| Zakłócenia | 57 | 44 | @N3@ |
-| Zlecenia | 30 | 70 | @O3@ |
-| Naruszenia: podwójne zlecenie, pozycja bez stopu, przekroczony limit, pozycja nieznana systemowi | 0 | 0 | @V3@ |
+| | Pierwsza próba | Druga próba | Trzecia próba | Czwarta próba, gotowa wersja |
+|---|---|---|---|---|
+| Czas | 95 minut | 91 minut | 97 minut | @T4@ |
+| Zakłócenia | 57 | 44 | 40 | @N4@ |
+| Zlecenia | 30 | 70 | 78 | @O4@ |
+| Naruszenia: podwójne zlecenie, pozycja bez stopu, przekroczony limit, pozycja nieznana systemowi | 0 | 0 | 0 | @V4@ |
 
-Zakłócenia to: procesy zabijane i zamrażane, terminal zawieszony, zamknięty albo taki, który nikogo nie wpuszcza, brak połączenia, stojące ceny, zablokowana baza, zgubione i spóźnione odpowiedzi brokera, wyłącznik awaryjny z panelu i z pliku. W trzeciej próbie terminal pokazywał też nowe pozycje dopiero po chwili, tak jak prawdziwy.
+Zakłócenia to: procesy zabijane i zamrażane, terminal zawieszony, zamknięty albo taki, który nikogo nie wpuszcza, brak połączenia, stojące ceny, zablokowana baza, zgubione i spóźnione odpowiedzi brokera, wyłącznik awaryjny z panelu i z pliku. Od trzeciej próby terminal pokazuje też nowe pozycje dopiero po chwili, tak jak prawdziwy.
 
 W trzeciej próbie zdarzyło się też coś, czego nie planowałem: zrestartował się cały komputer, na którym to działało, z dwiema otwartymi pozycjami. Baza przetrwała nienaruszona, a system 16 sekund po starcie zamknął obie, bo ich czas już minął.
 

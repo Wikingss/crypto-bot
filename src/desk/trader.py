@@ -394,13 +394,16 @@ class Trader:
             self._say("system", text, ref=ref, severity="warning")
 
     def _load_history(self, day: _Day) -> None:
-        """One piece in every look, because the terminal may need a minute for it."""
-        now = self._clock.now()
+        """One piece in every look, because the terminal may need a minute for it. A replay has it at once."""
+        now, replayed = self._clock.now(), isinstance(self._market, ReplayMarket)
         for market in [m for m in day.unread if now >= day.again.get(m, now)]:
             self._busy(f"historia {market}")
             tape = day.unread[market]
             try:
-                if tape.load(now):
+                whole = tape.load(now)
+                while replayed and not whole:
+                    whole = tape.load(now)
+                if whole:
                     if market not in day.tapes:
                         day.tapes[market] = tape
                         day.signals.troubles.pop(market, None)
@@ -413,7 +416,7 @@ class Trader:
                 failures = day.failures.get(market, 0)
                 day.signals.troubles[market], day.failures[market] = str(exc), failures + 1
                 day.again[market] = self._clock.now() + _pause(_HISTORY_RETRIES, failures)
-            if not isinstance(self._market, ReplayMarket):
+            if not replayed:
                 return
 
     # -- closing ---------------------------------------------------------------------------------

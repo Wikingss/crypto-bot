@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 import polars as pl
 import pytest
 
-from desk import board, calendar_feed, performance, registry, riskbook, switches, trader
+from desk import board, calendar_feed, history, performance, registry, riskbook, switches, trader
 from desk.broker import paper
 from desk.broker.base import BrokerError
 from desk.broker.mt5 import Mt5Broker
@@ -2902,6 +2902,12 @@ def recorded(tmp_path, monkeypatch):
     db.close()
 
 
+def euro(store: BarStore, *filters: pl.Expr) -> None:
+    """The same ten weeks as euros, so that there is a second market."""
+    prices = store.load("histdata", "XAUUSD").with_columns(pl.col("^[ab][ohlc]$") / 3000)
+    store.write(MARKETS["EURUSD"].feed, "EURUSD", prices.filter(*filters))
+
+
 def play(ctx, start, days):
     recording = trader.prepare(ctx, start=start, days=days)
     trader.replay(ctx, recording, speed=0)
@@ -2953,14 +2959,13 @@ def test_a_short_hole_in_one_market_costs_a_replay_no_signal_of_another(recorded
     """The desk waits some seconds for what a held market says of the same bar. A replay looks once a minute,
     and by then the signal would be too old.
     """
-    euro = trial(Wish(at="10:00", hold="15:00", stop=0.05), name="euro", market="EURUSD")
-    gold = trial(Wish(at="11:00", hold="15:00"), name="gold")
-    monkeypatch.setattr(registry, "trials", lambda: (euro, gold))
-    published(dict.fromkeys((euro, gold), "APPROVED"), recorded.settings.home)
+    early = trial(Wish(at="10:00", hold="15:00", stop=0.05), name="early", market="EURUSD")
+    late = trial(Wish(at="11:00", hold="15:00"), name="late")
+    monkeypatch.setattr(registry, "trials", lambda: (early, late))
+    published(dict.fromkeys((early, late), "APPROVED"), recorded.settings.home)
     eleven = datetime(2026, 10, 13, 15, tzinfo=UTC)  # by the clocks of New York
     hole = pl.col("t").is_between(eleven - timedelta(minutes=2), eleven + timedelta(minutes=2))
-    prices = recorded.store.load("histdata", "XAUUSD").with_columns(pl.col("^[ab][ohlc]$") / 3000)
-    recorded.store.write(MARKETS["EURUSD"].feed, "EURUSD", prices.filter(~hole))
+    euro(recorded.store, ~hole)
     limits = RiskLimits(capital=100_000, per_trade=0.001)  # room for both of them at once
     settings = recorded.settings.model_copy(update={"risk": limits})
     play(replace(recorded, settings=settings), eleven.date(), 1)
@@ -2969,6 +2974,17 @@ def test_a_short_hole_in_one_market_costs_a_replay_no_signal_of_another(recorded
         ("EURUSD", "14:00"),
         ("XAUUSD", "15:00"),
     ]
+
+
+def test_a_replay_has_its_whole_history_at_once(recorded, monkeypatch):
+    """A terminal may need a minute for each piece of it. The looks of a replay are further apart."""
+    monkeypatch.setattr(history, "_PIECE", timedelta(days=7))
+    long, short = trial(Wish(memory=60), name="long"), trial(Wish(memory=10), name="short", market="EURUSD")
+    monkeypatch.setattr(registry, "trials", lambda: (long, short))
+    published(dict.fromkeys((long, short), "APPROVED"), recorded.settings.home)
+    euro(recorded.store)
+    play(recorded, date(2026, 10, 20), 1)
+    assert recorded.db.events(ref="phone:history") == []
 
 
 def test_a_replay_can_be_told_from_real_trading_and_leaves_nothing_open(recorded, monkeypatch):

@@ -49,6 +49,7 @@ Liczby i sposób sprawdzania: [TESTY.md](TESTY.md).
 - Na 1000 USD przechodzi tylko część transakcji, u zwykłego brokera około 13% i żadna na złocie. Dlatego wybór brokera jest ważniejszy niż wszystko inne w tym projekcie: [INSTALACJA.md](INSTALACJA.md#wybór-brokera).
 - Miesiąc pokaże, czy system działa bez awarii. Nie pokaże, czy strategia zarabia: [BADANIE.md](BADANIE.md#czego-można-się-spodziewać-na-demo).
 - Prowizja brokera nie wchodzi do limitu jednej transakcji. Na złocie dodaje do straty około 0,7%, na walutach do 5%.
+- Gdy terminal pokaże nowe saldo o chwilę wcześniej niż koniec pozycji, ta sama strata liczy się przez moment dwa razy. Limit dnia może wtedy zadziałać trochę za wcześnie, nigdy za późno.
 
 **Rynek**
 
