@@ -44,6 +44,8 @@ _GONE = "pozycja jest juz zamknieta"
 
 
 class PaperBroker:
+    hedging = True
+
     def __init__(
         self,
         market: Market,
@@ -113,7 +115,7 @@ class PaperBroker:
             balance=balance,
             equity=equity,
             margin_free=equity - blocked,
-            hedging=True,
+            hedging=self.hedging,
             trade_allowed=True,
         )
 

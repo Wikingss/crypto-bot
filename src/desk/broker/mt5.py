@@ -167,7 +167,8 @@ _LISTEN_SECONDS = 10
 _FIRST_QUOTE_SECONDS = 5
 #: How often an entry is prepared, the seconds in between, and how long its answers may take.
 _TRIES, _TRY_PAUSE, _QUICK = 5, 0.5, timedelta(seconds=3)
-#: The list of positions can lag behind a confirmed order. After this time it is believed again.
+#: The list of positions can lag behind an order, and the order behind its answer. After this time what
+#: the list shows is believed again.
 _LIST_DELAY = timedelta(minutes=1)
 #: Largest disagreement at which the broker's own tick value is still believed.
 _TICK_VALUE_TOLERANCE = 0.05
@@ -195,8 +196,8 @@ class Mt5Broker:
         self._settings, self._clock, self._gold = settings, clock, gold
         self._api: Any = api
         self._identity: tuple[int, str] | None = (settings.login, settings.server) if settings.login else None
-        self._confirmed: dict[tuple[int, float], datetime] = {}
-        """When a closing order was confirmed, by ticket and volume of the position before it."""
+        self._under_way: dict[tuple[int, float], tuple[datetime, Outcome]] = {}
+        """Closing orders that were not refused, by ticket and volume of the position before them."""
         self._reset()
 
     def _reset(self) -> None:
@@ -428,8 +429,8 @@ class Mt5Broker:
             result = self._read(self._api.order_send(order))
         except Exception as exc:  # noqa: BLE001 - from here on the order may exist, whatever went wrong
             return OrderResult(Outcome.UNKNOWN, 0, f"blad przy wysylaniu: {type(exc).__name__}: {exc}")
-        if target and result.outcome in (Outcome.FILLED, Outcome.PARTIAL):
-            self._confirmed[target] = self._clock.now()
+        if target and result.outcome is not Outcome.REJECTED:
+            self._under_way[target] = self._clock.now(), result.outcome
         return result
 
     def _target(self, request: OrderRequest) -> tuple[int, float] | None:
@@ -438,7 +439,7 @@ class Mt5Broker:
         None when nobody has to look, because the server of a hedging account knows the ticket. A netting
         account finds the position by its symbol, whatever ticket the order names. An order that comes too
         late, because the stop was faster, would open an opposite position there, without a stop. So it is
-        refused, like a second order while the list does not show what the first one has changed.
+        refused, like a second order while the list may not yet show what the first one has changed.
         """
         if request.close_ticket is None or self.hedging:
             return None
@@ -447,11 +448,12 @@ class Mt5Broker:
         if found is None:
             raise _refused(10036)
         listed = (request.close_ticket, found.volume)
-        confirmed = self._confirmed.get(listed)
-        if confirmed and self._clock.now() - confirmed < _LIST_DELAY:
-            raise BrokerError(
-                "broker potwierdzil juz zamkniecie, lista pozycji jeszcze go nie pokazuje", 10036
-            )
+        sent, outcome = self._under_way.get(listed, (None, None))
+        if sent and timedelta() <= self._clock.now() - sent < _LIST_DELAY:
+            if outcome is Outcome.UNKNOWN:
+                raise BrokerError("poprzednie zlecenie zamkniecia moze byc jeszcze w drodze")
+            text = "broker potwierdzil juz zamkniecie, lista pozycji jeszcze go nie pokazuje"
+            raise BrokerError(text, 10036)
         if _POSITION_SIDES.get(found.type) is not request.side.opposite:
             raise _refused(10013)
         if request.volume > found.volume + 1e-9:

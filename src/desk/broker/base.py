@@ -58,6 +58,10 @@ class Market(Protocol):
 class Broker(Market, Protocol):
     """The full interface, including the account."""
 
+    hedging: bool
+    """The account can hold several positions in one symbol. On any other a second closing order that
+    comes too late opens an opposite position."""
+
     def account(self) -> Account: ...
 
     def positions(self, *, to_close: bool = False) -> list[Position]:

@@ -14,7 +14,7 @@ from desk.clock import SERVER_ZONES
 from desk.config import BrokerSettings
 from desk.context import Context, open_context
 from desk.domain import Check, Mode
-from desk.execution import Executor
+from desk.execution import Executor, Exit
 from desk.store.db import Database
 from tests.broker.fake_mt5 import FakeMt5, ManualClock
 from tests.factories import intent
@@ -598,7 +598,7 @@ def test_a_program_that_died_in_the_middle_is_made_up_for(trial, monkeypatch):
 
     trial.broker.connect()
     monkeypatch.setattr(Executor, "close", die)
-    monkeypatch.setattr(tryout, "flatten", die)
+    monkeypatch.setattr(Exit, "step", die)
     with pytest.raises(SystemExit):
         trial()
     assert len(trial.positions) == 1

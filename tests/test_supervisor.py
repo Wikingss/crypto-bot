@@ -923,6 +923,28 @@ def test_a_position_that_the_trader_closes_while_leaving_wakes_nobody(desk, monk
     assert "priority" not in desk.internet.requests[-1].headers
 
 
+@pytest.mark.parametrize("open_trades", [1, 2])
+def test_a_position_that_is_closed_but_not_yet_booked_is_not_called_open(desk, monkeypatch, open_trades):
+    """The trader could close it and not read its result, because it did not know the time of the server."""
+    switches.set_mode(desk.db, Mode.DEMO, actor="cli", now=NOW, reason="x")
+    desk.run(30)
+    trader, trades = desk["trader"], [intent(desk.db, mode="DEMO") for _ in range(open_trades)]
+
+    def leave() -> None:
+        payload = {"message": "trader zatrzymany, nic nie jest otwarte", "trades": trades[:1]}
+        desk.db.log("trader", "system", payload, now=desk.clock.now(), ref=board.CLOSED)
+        trader.code = 0
+
+    monkeypatch.setattr(trader, "ask", leave)
+    desk.supervisor.stop()
+    [message] = desk.internet.messages
+    if open_trades == 1:
+        assert "przy nastepnym starcie" in message
+        assert "priority" not in desk.internet.requests[-1].headers
+    else:
+        assert "otwarte pozycje: 1;" in message
+
+
 def test_a_process_that_nothing_can_stop_is_counted_once(real, desk, worker, tmp_path, monkeypatch):
     monkeypatch.setattr(supervisor, "PATIENCE", 0.4)
     command, started = worker("stubborn"), []

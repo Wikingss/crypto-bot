@@ -337,7 +337,7 @@ def _mode(args: argparse.Namespace) -> None:
             return
         switches.set_mode(ctx.db, Mode.DRY_RUN, actor="cli", now=ctx.clock.now(), reason="desk mode dry")
         print("Tryb: SYMULACJA (DRY_RUN). Zlecenia nie trafiaja do brokera.")
-        if count := unsettled(ctx.db, Mode.DEMO):
+        if count := len(unsettled(ctx.db, Mode.DEMO)):
             print(f"Uwaga: niezamkniete transakcje na rachunku demo: {count}. {_CLOSING}")
 
 

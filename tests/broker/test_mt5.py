@@ -1110,11 +1110,31 @@ def test_the_rest_of_a_position_is_closed_when_the_list_has_caught_up(owner, clo
     [{"error": -10002}, {"retcode": 10012}, {"retcode": 10004}, {"raises": OSError("pipe")}],
     ids=str,
 )
-def test_a_closing_that_nobody_has_confirmed_can_be_repeated(owner, answer):
+def test_a_closing_that_nobody_has_confirmed_can_be_repeated(owner, clock, answer):
     api, broker, position = owner
     api.script(**answer)
-    assert broker.send(closing(position)).outcome in (Outcome.UNKNOWN, Outcome.REJECTED)
+    first = broker.send(closing(position)).outcome
+    assert first in (Outcome.UNKNOWN, Outcome.REJECTED)
+    if first is Outcome.UNKNOWN and not broker.hedging:
+        clock.advance(minutes=1)
     assert broker.send(closing(position)).outcome is Outcome.FILLED
+    assert broker.positions() == []
+
+
+def test_a_closing_in_doubt_may_still_be_on_its_way_to_a_netting_account(clock):
+    """Two of them would leave an opposite position, and that one would have no stop."""
+    api = FakeMt5(clock, hedging=False)
+    api.account["balance"] = 5000.0
+    broker = connected(api)
+    broker.send(order(volume=0.03))
+    [position] = broker.positions()
+    api.script(retcode=10012, fills_after=40)
+    assert broker.send(closing(position)).outcome is Outcome.UNKNOWN
+    clock.advance(seconds=30)
+    again = broker.send(closing(position))
+    assert (again.outcome, again.code) == (Outcome.REJECTED, 0)
+    assert "w drodze" in again.message
+    clock.advance(seconds=20)
     assert broker.positions() == []
 
 

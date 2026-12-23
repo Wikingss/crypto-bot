@@ -60,7 +60,7 @@ def daily(db: Database, mode: Mode, day: date, *, now: datetime | None = None) -
 
     start, end = performance.opening(day), performance.opening(day + timedelta(days=1))
     result = f"Wynik dnia: {_result(period[-1], currency)}"
-    if count := unsettled(db, mode, end):
+    if count := len(unsettled(db, mode, end)):
         result += f", nierozliczone: {count} (wynik niepelny)"
     lines = [head, result, f"Srednio na sesje: {_average(period, performance.WINDOWS[0], currency)}"]
     if costs := performance.costs(db, mode, day, performance.WINDOWS[0]):
@@ -249,12 +249,12 @@ def halted(db: Database, mode: Mode) -> str:
     return str(row["halted"]) if row else ""
 
 
-def unsettled(db: Database, mode: Mode, before: datetime | None = None) -> int:
-    """Trades which are open or in doubt: all of them, or those begun before a moment."""
-    sql = "SELECT COUNT(*) FROM intents WHERE mode = ? AND state IN ('SENT', 'UNKNOWN', 'OPEN', 'CLOSING')"
+def unsettled(db: Database, mode: Mode, before: datetime | None = None) -> set[str]:
+    """Ids of the trades which are open or in doubt: all of them, or those begun before a moment."""
+    sql = "SELECT id FROM intents WHERE mode = ? AND state IN ('SENT', 'UNKNOWN', 'OPEN', 'CLOSING')"
     if before is None:
-        return int(db.query(sql, (mode.value,))[0][0])
-    return int(db.query(f"{sql} AND created < ?", (mode.value, iso(before)))[0][0])
+        return {row["id"] for row in db.query(sql, (mode.value,))}
+    return {row["id"] for row in db.query(f"{sql} AND created < ?", (mode.value, iso(before)))}
 
 
 def problems(db: Database, start: datetime, end: datetime) -> Iterator[Event]:

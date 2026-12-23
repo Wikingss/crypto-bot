@@ -1167,10 +1167,12 @@ def test_the_owner_hears_of_a_position_that_does_not_go_without_the_time_of_the_
     (timeless.ctx.state_dir / "KILL").touch()
     timeless.wait(120)
     assert len([m for m in timeless.said("warning") if "zamykam" in m]) == 1
-    [alarm] = timeless.alarms()
-    assert "XAUUSD" in alarm
+    [link, by_hand] = sorted(timeless.alarms())
+    assert "Otwarte pozycje: XAUUSD" in link
+    assert "zamknij ja teraz" in by_hand
+    assert "XAUUSD" in by_hand
     del timeless.api.broken[function]
-    timeless.wait(5)
+    timeless.wait(61)
     assert timeless.held() == []
 
 
@@ -1182,6 +1184,77 @@ def test_nobody_else_loses_a_position_when_the_time_of_the_server_is_unknown(tim
     assert [p.magic for p in timeless.api._open] == [0]
 
 
+def test_a_refused_closing_is_repeated_as_slowly_as_with_the_time(timeless):
+    """An order in every second helps nobody, and the owner has to hear that it does not work."""
+    for _ in range(4000):
+        timeless.api.script(retcode=10018)
+    sent = len(timeless.api.sent)
+    (timeless.ctx.state_dir / "KILL").touch()
+    timeless.wait(3600)
+    orders = len(timeless.api.sent) - sent
+    assert 55 <= orders <= 70
+    noted = [e.payload for e in timeless.db.events(kind="order", limit=500)]
+    assert len([p for p in noted if p["action"] == "close" and p["code"] == 10018]) == orders
+    by_hand = [text for text in timeless.alarms() if "zamknij ja teraz" in text]
+    assert len(by_hand) == 3  # after a minute, and then ever more rarely
+    assert all("XAUUSD" in text for text in by_hand)
+
+
+@pytest.mark.parametrize("kind", ["hedging", "netting"])
+def test_a_closing_that_comes_late_is_not_doubled_without_the_time(make, kind):
+    """On a netting account a second order would open an opposite position, which has no stop."""
+    rig = make()
+    rig.api.account["margin_mode"] = 2 if kind == "hedging" else 0
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=5))
+
+    def shown() -> tuple:
+        return tuple((p.type, p.volume) for p in rig.api.positions_get())
+
+    held = shown()
+    assert len(held) == 1
+    a_wrong_clock(rig)
+    rig.api.kill()
+    rig.wait(20)
+    for _ in range(20):
+        rig.api.script(retcode=10012, fills_after=25)
+    (rig.ctx.state_dir / "KILL").touch()
+    seen = set()
+    for _ in range(150):
+        rig.wait(1)
+        seen.add(shown())
+    assert seen == {held, ()}
+
+
+def test_an_answer_that_nobody_understands_stops_the_desk_also_without_the_time(timeless):
+    timeless.api.script(retcode=10099, fills_after=0)
+    (timeless.ctx.state_dir / "KILL").touch()
+    timeless.wait(5)
+    assert timeless.held() == []
+    assert "nierozpoznana odpowiedz" in RiskBook(timeless.db, RiskLimits(), Mode.DEMO).state(()).halted
+
+
+def test_a_closing_that_had_begun_goes_on_without_the_time(make):
+    """The strategy has told the trade to leave, the broker refused once, and then the terminal died."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00", leave="10:15")))
+    rig.demo()
+    rig.start()
+    rig.until(at("10:14"))
+    rig.api.script(retcode=10021)
+    while rig.trade["state"] != "CLOSING":
+        rig.wait(1)
+    a_wrong_clock(rig)
+    rig.api.kill()
+    rig.wait(60)
+    assert rig.held() == []
+    heal(rig)
+    rig.wait(90)
+    assert (rig.trade["state"], rig.trade["exit_reason"]) == ("CLOSED", "SIGNAL")
+
+
 def test_who_leaves_without_the_time_of_the_server_leaves_nothing_open(timeless):
     begun = timeless.clock.now()
     timeless.trader.leave()
@@ -1189,6 +1262,34 @@ def test_who_leaves_without_the_time_of_the_server_leaves_nothing_open(timeless)
     assert timeless.clock.now() - begun <= timedelta(seconds=12)
     assert "nic nie jest otwarte" in timeless.said("info")[-1]
     assert timeless.alarms() == []
+    [note] = timeless.db.events(ref=board.CLOSED)  # the books do not know it before the next start
+    assert note.payload["trades"] == [timeless.trade["id"]]
+
+
+@pytest.mark.parametrize("why", ["no time", "no terminal"])
+def test_a_simulated_trade_that_stays_open_is_no_alarm(make, why):
+    """Nobody can close it in the terminal, and it goes on with the next start."""
+    rig = dry(make, {})
+    rig.until(T + timedelta(minutes=5))
+    assert rig.trade["state"] == "OPEN"
+    a_wrong_clock(rig)
+    rig.api.kill()
+    if why == "no terminal":
+        rig.api.start_error = -10003
+    rig.wait(60)
+    rig.trader.leave()
+    assert rig.said("info")[-1] == "trader zatrzymany, w symulacji zostaje otwarte: XAUUSD"
+    assert rig.alarms() == []
+
+
+def test_a_new_process_that_never_learned_the_time_knows_the_open_simulated_trade(make):
+    rig = dry(make, {})
+    rig.until(T + timedelta(minutes=5))
+    a_wrong_clock(rig)
+    rig.api.kill()
+    rig.start()
+    rig.trader.leave()
+    assert rig.said("info")[-1] == "trader zatrzymany, w symulacji zostaje otwarte: XAUUSD"
 
 
 def test_the_owner_hears_of_it_when_nothing_can_be_closed_on_leaving(timeless):

@@ -44,7 +44,10 @@ _MARKET = {10004, 10006, 10018, 10020, 10021, 10024, 10029}
 _POSITION_CLOSED = 10036
 #: Seconds between attempts to close a position; the last one repeats.
 _PAUSES = (2, 5, 10, 30, 60)
-_PAUSE_IN_DOUBT = 10
+#: The least when the last order may still be on its way: with a hedging account, and with any other.
+_PAUSE_IN_DOUBT = {True: 10, False: 60}
+#: A closing that takes longer than this needs a person.
+_SLOW = timedelta(minutes=1)
 #: Slippage, in points, that is accepted when a position has to go.
 _ANY_PRICE = 10_000
 #: What the owner can do about a position that does not close. Its market may end within minutes.
@@ -93,6 +96,11 @@ class _Trouble:
     """The phone rings when it lasts this long, and then ever more rarely. None: only a warning."""
     asked: datetime | None = None
 
+    def ring(self, now: datetime, call: Callable[[], None]) -> None:
+        if self.alarm is not None and now - self.since >= self.alarm:
+            call()
+            self.alarm *= 6  # not before: the database may be busy
+
 
 @dataclass(frozen=True, slots=True)
 class _Attempts:
@@ -103,6 +111,16 @@ class _Attempts:
     def due(self, now: datetime) -> bool:
         """Is it time for the next one? A clock that was set back must not turn a minute into an hour."""
         return not timedelta() <= now - self.last < self.pause
+
+    @classmethod
+    def after(
+        cls, before: _Attempts | None, answer: OrderResult, now: datetime, *, hedging: bool
+    ) -> _Attempts:
+        count = before.count if before else 0
+        pause = _PAUSES[min(count, len(_PAUSES) - 1)]
+        if answer.outcome is Outcome.UNKNOWN:
+            pause = max(pause, _PAUSE_IN_DOUBT[hedging])
+        return cls(count + 1, now, timedelta(seconds=pause))
 
 
 def intent_id(mode: Mode, signal: Signal) -> str:
@@ -184,7 +202,7 @@ class Executor:
         answer = self._check(request)
         if answer.outcome is Outcome.FILLED:
             self._set(name, state="SENT")
-            answer = self._ask(self._broker.send, request)
+            answer = _ask(self._broker.send, request)
             self._judge(request, answer)
         said = {"code": answer.code, "message": answer.message, "broker_order": answer.order or None}
         if answer.outcome is Outcome.REJECTED:
@@ -201,13 +219,13 @@ class Executor:
 
     def _check(self, request: OrderRequest) -> OrderResult:
         """What the broker thinks of an order. Nothing leaves here, so silence is simply asked again."""
-        answer = self._ask(self._broker.check, request)
+        answer = _ask(self._broker.check, request)
         for _ in range(_LOOKS):
             silent = answer.code < 0  # it was the terminal that did not answer, not the broker who refused
             if not silent or (request.expires and self._clock.now() > request.expires):
                 break
             self._clock.sleep(_LOOK_PAUSE)
-            answer = self._ask(self._broker.check, request)
+            answer = _ask(self._broker.check, request)
         return answer
 
     def close(self, holding: Holding, reason: ExitReason) -> None:
@@ -219,12 +237,9 @@ class Executor:
     def _leave(self, name: str, position: Position) -> None:
         request = _closing(name, position, self._magic)
         self._busy(f"zlecenie {request.symbol}")
-        answer = self._ask(self._broker.send, request)
-        count = self._attempts[name].count if name in self._attempts else 0
-        pause = _PAUSES[min(count, len(_PAUSES) - 1)]
-        if answer.outcome is Outcome.UNKNOWN:  # the last order may still be on its way
-            pause = max(pause, _PAUSE_IN_DOUBT)
-        self._attempts[name] = _Attempts(count + 1, self._clock.now(), timedelta(seconds=pause))
+        answer, before = _ask(self._broker.send, request), self._attempts.get(name)
+        hedging = self._broker.hedging
+        self._attempts[name] = _Attempts.after(before, answer, self._clock.now(), hedging=hedging)
         self._judge(request, answer)
         self._note("close", request, answer)
 
@@ -236,38 +251,13 @@ class Executor:
                 return
             self._clock.sleep(_LOOK_PAUSE)
 
-    def _ask(self, call: Callable[[OrderRequest], OrderResult], request: OrderRequest) -> OrderResult:
-        try:
-            return call(request)
-        except BrokerError as exc:  # by contract only for a senseless request, which has not left
-            return OrderResult(Outcome.REJECTED, exc.code, str(exc))
-
     def _judge(self, request: OrderRequest, answer: OrderResult) -> None:
-        """An answer that nobody understands stops the desk until a person has read it.
-
-        This is the first thing to be written down after an answer, because nobody comes back to it.
-        """
-        if answer.outcome is Outcome.UNKNOWN and answer.code >= 0 and answer.code not in _WAITING:
-            self._halt(f"nierozpoznana odpowiedz brokera na zlecenie {request.symbol}: {answer.message}")
+        """This is the first thing to be written down after an answer, because nobody comes back to it."""
+        if why := riddle(request, answer):
+            self._halt(why)
 
     def _note(self, action: str, request: OrderRequest, answer: OrderResult) -> None:
-        code, severity = answer.code, "info"
-        if answer.outcome is Outcome.UNKNOWN:
-            severity = "warning"
-        elif answer.outcome is Outcome.REJECTED and code != _POSITION_CLOSED:
-            wrong = action == "open" and code > 0 and code not in _MARKET
-            severity = "critical" if wrong else "warning"
-        payload = {
-            "action": action,
-            "intent": request.intent_id,
-            "symbol": request.symbol,
-            "outcome": answer.outcome.value,
-            "code": code,
-            "message": answer.message,
-            "price": answer.price,
-            "volume": answer.volume,
-        }
-        self._log("order", payload, ref=request.intent_id, severity=severity)
+        note(self._db, action, request, answer, self._clock.now())
 
     # -- books against broker --------------------------------------------------------------------
 
@@ -372,7 +362,7 @@ class Executor:
             self._set(name, fill_volume=position.volume, risk_money=risk)
         if row["state"] == "CLOSING":
             text = f"pozycja {size} nie jest jeszcze zamknieta"
-            self._doubt(name, text, now, alarm=timedelta(minutes=1), hint=self._by_hand)
+            self._doubt(name, text, now, alarm=_SLOW, hint=self._by_hand)
             if name not in self._attempts or self._attempts[name].due(now):
                 self._leave(name, position)
         elif not position.sl:
@@ -460,8 +450,8 @@ class Executor:
             return
         last = exits[-1]
         reason = _EXITS.get(last.reason, ExitReason.BROKER)
-        if last.reason == "EXPERT" and row["exit_reason"]:
-            reason = ExitReason(row["exit_reason"])
+        if last.reason == "EXPERT" and (row["exit_reason"] or last.magic == self._magic):
+            reason = ExitReason(row["exit_reason"] or ExitReason.KILL)  # by an `Exit`, without the books
         gross, costs = (round(sum(getattr(d, k) for d in deals), 6) for k in ("profit", "costs"))
         net, risk = gross + costs, row["risk_money"] * entered / row["fill_volume"]
         r = net / risk if risk else 0.0
@@ -522,9 +512,8 @@ class Executor:
             trouble = _Trouble(now, alarm)
             if alarm is None:
                 self._log("books", {"message": text}, severity="warning")
-        elif trouble.alarm is not None and now - trouble.since >= trouble.alarm:
-            self._log("books", {"message": text + hint}, severity="critical")
-            trouble.alarm *= 6
+        else:
+            trouble.ring(now, lambda: self._log("books", {"message": text + hint}, severity="critical"))
         self._present[key] = (trouble, text)
 
     def _halt(self, reason: str) -> None:
@@ -579,18 +568,83 @@ class Executor:
         )
 
 
-def flatten(broker: Broker, magic: int) -> list[str]:
-    """Close all positions of the desk without the books, for the moment when these cannot be written.
+class Exit:
+    """Closes all positions of the desk without the books: these cannot be written, or not be compared.
 
-    Every position is tried once. The answer lists what is still open; its stops remain at the broker.
+    A list of positions is all it needs. The stops of what is still open remain at the broker.
     """
-    left = []
-    for position in broker.positions(to_close=True):
-        if position.magic == magic:
-            answer = broker.send(_closing(f"p{position.identifier}", position, magic))
+
+    def __init__(
+        self,
+        broker: Broker,
+        magic: int,
+        clock: Clock,
+        heard: Callable[[OrderRequest, OrderResult], None] = lambda *_: None,
+    ) -> None:
+        """`heard` gets every answer of the broker."""
+        self._broker, self._magic, self._clock, self._heard = broker, magic, clock, heard
+        self._tried: dict[int, tuple[_Attempts, OrderResult]] = {}
+        self._trouble: _Trouble | None = None
+
+    def step(self) -> list[str]:
+        """Try every position whose turn it is, and name those still open with the last answer to each."""
+        left = []
+        for position in self._broker.positions(to_close=True):
+            if position.magic != self._magic:
+                continue
+            before, answer = self._tried.get(position.identifier, (None, None))
+            if before is None or answer is None or before.due(self._clock.now()):
+                request = _closing(f"p{position.identifier}", position, self._magic)
+                answer, hedging = _ask(self._broker.send, request), self._broker.hedging
+                attempts = _Attempts.after(before, answer, self._clock.now(), hedging=hedging)
+                self._tried[position.identifier] = attempts, answer
+                self._heard(request, answer)
             if answer.outcome is not Outcome.FILLED:
                 left.append(f"{position.symbol} {position.volume:g}: {answer.message}")
-    return left
+        return left
+
+    def mind(self, left: Sequence[str], call: Callable[[str], None]) -> None:
+        """Call the owner when positions do not close."""
+        now = self._clock.now()
+        self._trouble = (self._trouble or _Trouble(now, _SLOW)) if left else None
+        if self._trouble is not None:
+            text = f"pozycja nie jest jeszcze zamknieta{_BY_HAND}: {'; '.join(left)}"
+            self._trouble.ring(now, lambda: call(text))
+
+
+def riddle(request: OrderRequest, answer: OrderResult) -> str:
+    """Why the desk has to stop until a person has read this answer, or an empty text."""
+    if answer.outcome is not Outcome.UNKNOWN or answer.code < 0 or answer.code in _WAITING:
+        return ""
+    return f"nierozpoznana odpowiedz brokera na zlecenie {request.symbol}: {answer.message}"
+
+
+def note(db: Database, action: str, request: OrderRequest, answer: OrderResult, now: datetime) -> None:
+    """Every answer of the broker goes into the journal."""
+    code, severity = answer.code, "info"
+    if answer.outcome is Outcome.UNKNOWN:
+        severity = "warning"
+    elif answer.outcome is Outcome.REJECTED and code != _POSITION_CLOSED:
+        wrong = action == "open" and code > 0 and code not in _MARKET
+        severity = "critical" if wrong else "warning"
+    payload = {
+        "action": action,
+        "intent": request.intent_id,
+        "symbol": request.symbol,
+        "outcome": answer.outcome.value,
+        "code": code,
+        "message": answer.message,
+        "price": answer.price,
+        "volume": answer.volume,
+    }
+    db.log(_ACTOR, "order", payload, now=now, ref=request.intent_id, severity=severity)
+
+
+def _ask(call: Callable[[OrderRequest], OrderResult], request: OrderRequest) -> OrderResult:
+    try:
+        return call(request)
+    except BrokerError as exc:  # by contract only for a senseless request, which has not left
+        return OrderResult(Outcome.REJECTED, exc.code, str(exc))
 
 
 def _opened_by(deal: Deal, sl: float, tp: float) -> Position:

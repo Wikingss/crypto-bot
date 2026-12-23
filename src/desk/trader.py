@@ -16,6 +16,7 @@ from contextlib import closing, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from desk import audit, board, gate, recordings, registry, scanner, switches
 from desk.broker.base import Broker, BrokerError, NoClock
@@ -26,8 +27,8 @@ from desk.broker.replay import ReplayClock, ReplayMarket
 from desk.clock import NEW_YORK, Clock, flat_deadline, is_market_open, is_session, trading_day
 from desk.config import Settings
 from desk.context import Context
-from desk.domain import Account, Check, ExitReason, Mode, Quote, Terminal
-from desk.execution import Executor, Holding, flatten, intent_id
+from desk.domain import Account, Check, ExitReason, Mode, OrderRequest, OrderResult, Quote, Terminal
+from desk.execution import Executor, Exit, Holding, intent_id, note, riddle
 from desk.history import Tape
 from desk.lab import stops
 from desk.lab.report import LabReport, load
@@ -60,8 +61,9 @@ _MUTE, _MUTE_HOLDING, _MUTE_AGAIN = timedelta(minutes=10), timedelta(minutes=3),
 _NO_TERMINAL, _NO_ANSWER = RES_E_INTERNAL_FAIL, {RES_E_FAIL, RES_E_NO_MEMORY}
 #: The database may be out of reach this long before the positions are closed without it.
 _OUTAGE = timedelta(minutes=2)
-#: Whoever stops the desk waits fifteen seconds for it.
-_FAREWELL = timedelta(seconds=12)
+#: Whoever stops the desk waits fifteen seconds for it. A terminal that took all of them to answer once is
+#: still asked a few times.
+_FAREWELL, _LAST_LOOKS = timedelta(seconds=12), 4
 #: Enough for the usual spread and the hours of a market, whatever its strategies need.
 _LEAST_DAYS = 40
 #: What did not work is tried again after this long, so that it does not hold up everything else.
@@ -153,8 +155,12 @@ class Trader:
         """May something be opened, and since when is it so? None: no, and the owner has heard why."""
         self._timeless = False
         """The terminal answers, and only the time of its server is not known."""
-        self._gone: bool | None = None
-        """Is nothing open any more that had to go without that time? The books do not know it yet."""
+        self._exit: Exit | None = None
+        """Closes what has to go although that time is not known."""
+        self._gone = False
+        """It has closed everything. The books do not know that yet."""
+        self._answers: list[tuple[datetime, OrderRequest, OrderResult]] = []
+        """What the broker has said to it, as long as that is not in the journal."""
         self._outage: datetime | None = None
         self._posted: datetime | None = None
         self._seen = datetime.min.replace(tzinfo=UTC)
@@ -166,6 +172,7 @@ class Trader:
             self._forget_the_clock(now)
         self._seen = now
         try:
+            self._write_answers()
             try:
                 trouble = self._look(now)
             except BrokerError as exc:
@@ -229,7 +236,7 @@ class Trader:
         if not self._reached:
             self._market.connect()
             self._reached = self._used = True
-            self._timeless, self._gone = False, None
+            self._timeless, self._exit, self._gone = False, None, False
 
     def _compare(self, books: _Books) -> None:
         """Lay the books beside what the broker has."""
@@ -434,17 +441,35 @@ class Trader:
             return
         why = _MODE_CHANGE if self._mode() is not Mode.DEMO else ""
         why = why or self._stopped(RiskBook(self._db, self._settings.risk, Mode.DEMO))
+        if not why and any(r["state"] == "CLOSING" for r in rows):
+            why = "zamykanie bylo juz zaczete"
         if not why and any(now >= self._leaves(r["market"], parse(r["hold_until"]), now) for r in rows):
             why = "minal czas pozycji"
         if not why:
             return
-        if self._gone is None:
-            names = ", ".join(dict.fromkeys(r["symbol"] for r in rows))
+        names = ", ".join(dict.fromkeys(r["symbol"] for r in rows))
+        if self._exit is None:
             text = f"zamykam wszystkie pozycje ({names}) mimo nieznanego czasu serwera brokera: {why}"
             self._say("risk", text, severity="warning")
-            self._gone = False
-        with suppress(BrokerError):
-            self._gone = not flatten(self._market, self._settings.broker.magic)
+            self._exit = Exit(self._market, self._settings.broker.magic, self._clock, self._hear)
+        try:
+            left = self._exit.step()
+        except BrokerError as exc:
+            left = [] if self._gone else [f"{names}: {exc}"]
+        self._gone = not left
+        self._exit.mind(left, lambda text: self._say("risk", text, severity="critical"))
+
+    def _hear(self, request: OrderRequest, answer: OrderResult) -> None:
+        self._answers.append((self._clock.now(), request, answer))
+
+    def _write_answers(self) -> None:
+        """What the broker has said about positions that were closed without the books."""
+        while self._answers:
+            now, request, answer = self._answers[0]
+            if why := riddle(request, answer):
+                RiskBook(self._db, self._settings.risk, Mode.DEMO).halt(why, now=now)
+            note(self._db, "close", request, answer, now)
+            del self._answers[0]  # not before: the database may be busy
 
     def _leaves(self, market: str, planned: datetime, now: datetime) -> datetime:
         """By the strategy's plan, or earlier because a release comes that was not known then."""
@@ -678,7 +703,7 @@ class Trader:
         Without the database this raises, and `abandon` closes the positions without it.
         """
         end, over, trouble = self._clock.now() + _FAREWELL, False, ""
-        while (left := self._unfinished(self._books.mode if self._books else Mode.DEMO)) and not over:
+        while (left := self._unfinished(Mode.DEMO) or self._unfinished(Mode.DRY_RUN)) and not over:
             over = self._clock.now() >= end
             try:
                 self._reach()
@@ -687,37 +712,49 @@ class Trader:
                 for holding in executor.holdings:
                     executor.close(holding, ExitReason.KILL)
                 trouble = ""
-            except NoClock:  # the books learn it at the next start
-                text = self._flatten()
-                severity = "info" if text == _FLAT else "critical"
-                self._say("system", f"trader zatrzymany, {text}", severity=severity)
+            except NoClock:
+                if not self._unfinished(Mode.DEMO):
+                    break
+                text, closed = self._flatten(end)
+                severity = "info" if closed else "critical"
+                self._say("system", f"trader zatrzymany, {text}", severity=severity, **closed)
                 return
             except BrokerError as exc:  # asked again at once, and after the second time connected anew
                 self._reached, trouble = self._reached and not trouble, f" ({exc})"
             self._clock.sleep(PAUSE / 2)
-        if left:
-            text = f"trader zatrzymany, a pozycje zostaly otwarte: {', '.join(left)}{trouble}"
+        if real := self._unfinished(Mode.DEMO):
+            text = f"trader zatrzymany, a pozycje zostaly otwarte: {', '.join(real)}{trouble}"
             self._say("error", text, severity="critical")
-        else:
-            self._say("system", "trader zatrzymany, nic nie jest otwarte")
+        else:  # a simulated trade goes on with the next start
+            text = f"w symulacji zostaje otwarte: {', '.join(left)}" if left else _FLAT
+            self._say("system", f"trader zatrzymany, {text}")
 
     def abandon(self, exc: Exception) -> None:
         """The program cannot go on. Nothing stays open, and what happened is written down if possible."""
-        payload = {
-            "message": f"trader zatrzymany przez blad {type(exc).__name__}: {exc}; {self._flatten()}",
-            "traceback": "".join(traceback.format_exception(exc))[-6000:],
-        }
+        text, closed = self._flatten(self._clock.now() + _FAREWELL)
+        text = f"trader zatrzymany przez blad {type(exc).__name__}: {exc}; {text}"
+        trace = "".join(traceback.format_exception(exc))[-6000:]
         with suppress(sqlite3.Error):
-            self._db.log("trader", "error", payload, now=self._clock.now(), severity="critical")
+            self._say("error", text, severity="critical", traceback=trace, **closed)
 
-    def _flatten(self) -> str:
-        """Close what the broker holds for the desk, without the books. Says how that has ended."""
-        names = _UNKNOWN
+    def _flatten(self, until: datetime) -> tuple[str, dict[str, Any]]:
+        """Close what the broker holds for the desk, without the books, which learn it at the next start.
+
+        Says how that has ended. The second part tells the supervisor which trades it has to believe closed;
+        it is empty when something may still be open.
+        """
+        names, closed = _UNKNOWN, dict[str, Any](ref=board.CLOSED, trades=[])
         with suppress(sqlite3.Error):
-            names = ", ".join(self._unfinished(Mode.DEMO))  # an order is written down before it leaves
+            rows = self._doubtful(Mode.DEMO)  # an order is written down before it leaves
+            names = ", ".join(dict.fromkeys(row["symbol"] for row in rows))
+            closed["trades"] = [r["id"] for r in rows if r["state"] in ("OPEN", "CLOSING")]
         if not names or isinstance(self._market, ReplayMarket):
-            return _FLAT
-        return _close_all(self._market, self._settings.broker.magic, self._clock, names)
+            return _FLAT, closed
+        way_out = self._exit or Exit(self._market, self._settings.broker.magic, self._clock, self._hear)
+        text = _close_all(way_out, self._market, self._clock, until, names)
+        with suppress(sqlite3.Error):
+            self._write_answers()
+        return text, closed if text == _FLAT else {}
 
     # -- what others can see ---------------------------------------------------------------------
 
@@ -992,26 +1029,29 @@ def _terminal(settings: Settings, clock: Clock) -> Mt5Broker:
     return Mt5Broker(settings.broker, clock, gold=settings.symbols.get("XAUUSD", ""))
 
 
-def _close_all(market: Broker, magic: int, clock: Clock, names: str = _UNKNOWN) -> str:
+def _close_all(way_out: Exit, market: Broker, clock: Clock, until: datetime, names: str = _UNKNOWN) -> str:
     """Close every position of the desk without its books. `names`: what to call them if nobody answers."""
-    left = ""
-    for _ in range(4):
+    looks = 0
+    while True:
         try:
-            left = "; ".join(flatten(market, magic))
+            left = "; ".join(way_out.step())
         except BrokerError as exc:  # perhaps it was never connected, or is not any more
             left = f"{names} ({exc})"
             with suppress(BrokerError):
                 market.connect()
+        looks += 1
         if not left:
             return _FLAT
+        if looks >= _LAST_LOOKS and clock.now() >= until:
+            return f"NIE UDALO SIE zamknac pozycji: {left}"
         clock.sleep(PAUSE)
-    return f"NIE UDALO SIE zamknac pozycji: {left}"
 
 
 def rescue(settings: Settings, clock: Clock) -> str:
     """For a desk whose database cannot be opened: nothing stays open. Says how that has ended."""
     with closing(_terminal(settings, clock)) as market:
-        return _close_all(market, settings.broker.magic, clock)
+        way_out = Exit(market, settings.broker.magic, clock)
+        return _close_all(way_out, market, clock, clock.now() + _FAREWELL)
 
 
 def run(ctx: Context, market: Broker | None = None) -> None:

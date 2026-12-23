@@ -111,7 +111,7 @@ Alarmy i ostrzeżenia są też w panelu, na stronie Alerty. Nie ma tam podsumowa
 | Wiadomość | Co znaczy |
 |---|---|
 | `Wynik dnia: …` | Podsumowanie po każdej sesji. |
-| `desk uruchomiony`, `desk zatrzymany` | System wstał albo został wyłączony. Jeśli nikt tego nie robił, zajrzyj do alarmów w panelu. Po `install.ps1 -Stop` wiadomość `desk zatrzymany` nie przychodzi. |
+| `desk uruchomiony`, `desk zatrzymany` | System wstał albo został wyłączony. Jeśli nikt tego nie robił, zajrzyj do alarmów w panelu. Dopisek `pozycje sa zamkniete, wynik trafi do zapisow przy nastepnym starcie` znaczy, że na koniec nie było wiadomo, która godzina jest na serwerze brokera; nic nie trzeba robić. Po `install.ps1 -Stop` wiadomość `desk zatrzymany` nie przychodzi. |
 | `… dzis nic juz nie otworze` | Strata dnia doszła do limitu i wszystko zostało zamknięte. Handel wraca sam z następnym dniem handlowym. |
 | `proces nie daje znaku zycia, zatrzymany` albo `proces zakonczyl sie sam` | Część programu zawisła albo padła kilka razy z rzędu. Nadzorca uruchamia ją od nowa, a gdy handel zawiśnie drugi raz w ciągu godziny, także terminal. Przy powtórkach zajrzyj do `C:\desk\var\logs`. |
 | `znowu pracuje`, `polaczenie z brokerem wrocilo`, `baza danych znowu odpowiada`, `wylacznik awaryjny zwolniony`, `znowu mozna otwierac pozycje`, `historii cen wystarcza juz wszystkim strategiom` | Wcześniejszy kłopot minął. |

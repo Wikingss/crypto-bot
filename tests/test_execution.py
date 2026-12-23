@@ -8,11 +8,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from desk import execution
 from desk.broker.base import BrokerError
 from desk.broker.mt5 import Mt5Broker
 from desk.domain import Check, ExitReason, Mode, OrderRequest, Side, Signal
-from desk.execution import Executor
+from desk.execution import Executor, Exit
 from desk.gate import Verdict
 from desk.risk import RiskLimits
 from desk.riskbook import RiskBook, resume
@@ -858,7 +857,7 @@ def test_closing_goes_on_after_a_restart(rig):
     rig.api.script(retcode=10031)
     rig.desk.close(rig.desk.holdings[0], ExitReason.SIGNAL)
     rig.restart()
-    rig.wait(2)
+    rig.wait(2 if rig.broker.hedging else 110)  # elsewhere the first order may still be on its way
     assert (rig.intent["state"], rig.intent["exit_reason"]) == ("CLOSED", "SIGNAL")
 
 
@@ -876,9 +875,49 @@ def test_the_books_of_the_other_mode_are_left_alone(one):
 def test_the_emergency_exit_needs_no_books(one):
     one.open()
     one.foreign(symbol="EURUSD")
-    execution.flatten(one.broker, MAGIC)
+    assert Exit(one.broker, MAGIC, one.clock).step() == []
     [left] = one.api.positions_get()
     assert left.symbol == "EURUSD"
+
+
+def test_the_books_know_later_that_the_emergency_exit_was_the_desks_own(one):
+    one.open()
+    one.clock.advance(seconds=5)
+    assert Exit(one.broker, MAGIC, one.clock).step() == []
+    one.wait(1)
+    assert (one.intent["state"], one.intent["exit_reason"]) == ("CLOSED", "KILL")
+    [event] = one.db.events(kind="trade")
+    assert "poza systemem" not in event.payload["message"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "moments"),
+    [({"retcode": 10018}, [0, 2, 7, 17, 47]), ({"retcode": 10012}, [0, 10, 20, 30, 60])],
+    ids=["refused", "in doubt"],
+)
+def test_the_emergency_exit_waits_between_its_orders_like_any_other(one, answer, moments):
+    one.open()
+    for _ in range(5):
+        one.api.script(**answer)
+    way_out, begun, sent, seen = Exit(one.broker, MAGIC, one.clock), one.clock.now(), len(one.api.sent), []
+    while left := way_out.step():
+        assert "XAUUSD" in left[0]
+        if len(one.api.sent) > sent:
+            sent = len(one.api.sent)
+            seen.append((one.clock.now() - begun).total_seconds())
+        one.clock.advance(seconds=1)
+    assert seen == moments
+
+
+def test_the_emergency_exit_hands_on_every_answer(one):
+    one.open()
+    one.api.script(retcode=10018)
+    heard = []
+    way_out = Exit(one.broker, MAGIC, one.clock, lambda request, answer: heard.append(answer.code))
+    way_out.step()
+    one.clock.advance(seconds=2)
+    way_out.step()
+    assert heard == [10018, 10009]
 
 
 def test_the_emergency_exit_tries_every_position(one):
@@ -888,9 +927,8 @@ def test_the_emergency_exit_tries_every_position(one):
     order = OrderRequest("b", "XAGUSD", Side.LONG, 0.01, 39.0, 0.0, 100, MAGIC, **wanted)
     assert one.broker.send(order).code == 10009
     one.api.script(retcode=10021)
-    left = execution.flatten(one.broker, MAGIC)
-    assert len(left) == 1
-    assert "XAUUSD" in left[0]
+    [left] = Exit(one.broker, MAGIC, one.clock).step()
+    assert "XAUUSD" in left
     assert len(one.api.positions_get()) == 1
 
 

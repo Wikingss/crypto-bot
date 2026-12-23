@@ -19,7 +19,7 @@ from desk.broker.mt5 import masked
 from desk.clock import is_market_open
 from desk.context import Context
 from desk.domain import Account, Check, ExitReason, Mode, Quote, Side, Signal, SymbolSpec
-from desk.execution import Executor, Holding, flatten, intent_id
+from desk.execution import Executor, Exit, Holding, intent_id
 from desk.gate import MARGIN, MONEY, QUOTE_AGE, SLIP, Verdict
 from desk.markets import MARKETS, match
 from desk.reports import unsettled
@@ -114,7 +114,7 @@ class _Trial:
             raise _Stop(f"handel jest zatrzymany: {why}")
         if switches.mode(ctx.db) is Mode.DEMO:
             raise _Stop("na tym rachunku handluje teraz sam system; najpierw: desk mode dry")
-        if count := unsettled(ctx.db, Mode.DEMO):
+        if count := len(unsettled(ctx.db, Mode.DEMO)):
             raise _Stop(f"system ma niezamkniete transakcje na rachunku demo: {count}; sprawdz: desk status")
         self._broker.connect()
         terminal, account = self._broker.terminal(), self._broker.account()
@@ -292,10 +292,11 @@ class _Trial:
         if not self._name:
             return ""
         end, left = self._clock.now() + _TIDYING, ["nie wiadomo"]
+        way_out = Exit(self._broker, self._magic, self._clock)
         # a position can take a moment to be shown, so an empty list alone proves nothing
         while (left or self._row()["state"] not in _DONE) and self._clock.now() < end:
             try:
-                flatten(self._broker, self._magic)
+                way_out.step()
                 self._look(_BEFORE_AGAIN)
                 left = [
                     f"{p.symbol} {p.volume:g} ze stop lossem {p.sl:g}"

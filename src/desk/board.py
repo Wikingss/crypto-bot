@@ -28,6 +28,8 @@ BUSY = timedelta(seconds=300)
 STATUSES = ("ok", "busy", "degraded", "error")
 #: Mark of the journal entry with which the trader asks the supervisor to start the terminal anew.
 MUTE = "mute"
+#: Mark of the last words of a trader that has closed trades (`trades`) without the books.
+CLOSED = "closed"
 
 
 @dataclass(frozen=True, slots=True)

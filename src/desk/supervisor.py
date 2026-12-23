@@ -696,11 +696,15 @@ class Supervisor:
         if left:
             self._tell("critical", f"desk zatrzymany, ale liczba procesow, ktore nadal dzialaja: {left}")
         # the trader closes everything before it leaves, unless it hung, was dead or had no connection
-        if count := unsettled(self._ctx.db, Mode.DEMO):
+        last = self._ctx.db.events(ref=board.CLOSED, limit=1)
+        closed = set(last[0].payload["trades"]) if last else set[str]()
+        trades = unsettled(self._ctx.db, Mode.DEMO)
+        if count := len(trades - closed):
             text = f"desk zatrzymany, a na rachunku demo sa otwarte pozycje: {count}"
             self._tell("critical", f"{text}; pilnuje ich tylko stop loss u brokera")
         else:
-            self._tell("info", "desk zatrzymany", ref=f"{PHONE}stop")
+            text = "; pozycje sa zamkniete, wynik trafi do zapisow przy nastepnym starcie" if trades else ""
+            self._tell("info", f"desk zatrzymany{text}", ref=f"{PHONE}stop")
         self._alerts.flush(self._now())
 
     def _tell(self, severity: str, text: str, *, kind: str = "system", ref: str = "") -> bool:

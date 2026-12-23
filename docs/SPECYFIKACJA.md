@@ -74,6 +74,7 @@ Cztery procesy: `trader`, `collector`, `agents`, `api`. Uruchamia je i pilnuje `
 7. Terminal jest pytany, czy to na pewno rachunek demo z ustawień. Zlecenie wychodzi raz, razem ze stopem i celem.
 8. Odpowiedź jest zapisywana, a stan porównywany z pozycjami u brokera.
 9. Pozycja zamyka się przez stop, cel, sygnał, koniec czasu, koniec dnia albo zabezpieczenie.
+10. Gdy broker odmawia zamknięcia, program próbuje dalej: po 2, 5, 10 i 30 sekundach, potem co minutę. Po minucie dzwoni na telefon. Na rachunku typu netting po odpowiedzi, z której nic nie wynika, czeka minutę, bo spóźnione pierwsze zlecenie i drugie razem otworzyłyby pozycję odwrotną.
 
 ## 6. Warunki wejścia (Trade Gate)
 
