@@ -1919,9 +1919,20 @@
             "description": "Poślizg i prowizja, które zakłada badanie"
           },
           "dear": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "spread"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Dear",
-            "description": "Czy to ponad półtora raza więcej niż w badaniu"
+            "description": "Co kosztuje ponad półtora raza więcej niż w badaniu: `all`, gdy wszystko razem, `spread`, gdy tylko on. Null, gdy nic albo gdy transakcji jest za mało, żeby to ocenić"
           }
         },
         "additionalProperties": false,

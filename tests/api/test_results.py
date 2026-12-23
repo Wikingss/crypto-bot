@@ -361,10 +361,10 @@ def test_the_panel_lays_the_costs_of_the_broker_beside_those_of_the_study(ctx: C
     assert data["origin"]["mode"] == "DRY_RUN"
     assert data["costs"] == {
         "trades": 5, "spread": pytest.approx(0.10), "rest": pytest.approx(0.01),
-        "studied_spread": pytest.approx(0.05), "studied_rest": pytest.approx(0.0125), "dear": True,
+        "studied_spread": pytest.approx(0.05), "studied_rest": pytest.approx(0.0125), "dear": "all",
     }  # fmt: skip
     data = client.get("/api/costs?mode=DEMO").json()
-    assert (data["costs"]["trades"], data["costs"]["dear"]) == (1, False)
+    assert (data["costs"]["trades"], data["costs"]["dear"]) == (1, None)
 
 
 def test_without_trades_there_are_no_costs(ctx: Context, client: TestClient):
@@ -490,7 +490,7 @@ def test_a_strategy_row_of_another_version_does_not_break_the_page(ctx: Context,
 
 
 def test_the_report_of_the_lab_is_passed_on_unchanged(ctx: Context, client: TestClient):
-    published = lab_report("noise-abc123")
+    published = lab_report(trials()[0].id)
     publish(ctx, published)
     data = client.get("/api/lab").json()
     assert data["problem"] is None
@@ -506,6 +506,12 @@ def test_a_report_that_the_desk_refuses_is_not_shown_as_its_study(ctx: Context, 
     data = client.get("/api/lab").json()
     assert data["report"] is None
     assert "nie wynika z liczb" in data["problem"]
+    unknown = published.trials[0].model_copy(update={"id": "noise-ffff-gold"})  # of another version
+    publish(ctx, published.model_copy(update={"trials": [*published.trials, unknown]}))
+    data = client.get("/api/lab").json()
+    assert data["report"] is None
+    assert "noise-ffff-gold" in data["problem"]
+    assert "zostaje przy poprzednich wynikach" in data["problem"]
 
 
 def test_a_report_that_does_not_exist_yet_is_not_a_failure(client: TestClient):

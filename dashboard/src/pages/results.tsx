@@ -265,6 +265,12 @@ function Summary({ overview }: { overview: Body<"/api/overview"> }) {
   );
 }
 
+const DEAR: Record<NonNullable<Schemas["Costs"]["dear"]>, string> = {
+  all: "Razem to ponad półtora raza więcej niż w badaniu. Z takimi kosztami większość strategii tylko traci",
+  spread:
+    "Spread jest ponad półtora raza większy niż w badaniu, a na prawdziwym rachunku dojdzie do niego poślizg",
+};
+
 /** The one question about the broker that a month on a demo account can answer. */
 function Costs({ filter }: { filter: Filter }) {
   const answer = useAnswer("/api/costs", filter);
@@ -272,16 +278,13 @@ function Costs({ filter }: { filter: Filter }) {
     <Section title="Koszty" aside={<span className="note">średnio na transakcję, 20 sesji</span>}>
       <Loaded answer={answer}>
         {({ costs, origin }) => {
-          if (!costs) return <Empty>{NOTHING}</Empty>;
+          if (!costs) {
+            return <Empty>W ostatnich 20 sesjach nie ma transakcji, które da się porównać z badaniem.</Empty>;
+          }
           const { trades, spread, rest, studied_spread, studied_rest, dear } = costs;
           return (
             <>
-              {dear && (
-                <p className="warning">
-                  Ponad półtora raza więcej niż w badaniu. Z takimi kosztami większość strategii tylko traci,
-                  więc poszukaj tańszego brokera.
-                </p>
-              )}
+              {dear && <p className="warning">{DEAR[dear]}, więc poszukaj tańszego brokera.</p>}
               <p className="note">
                 Policzone z {plural(trades, "transakcji", "transakcji", "transakcji")}. Konta demo zwykle nie
                 mają poślizgu, a prawdziwe mają, dlatego porównuj przede wszystkim spread.

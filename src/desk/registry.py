@@ -16,7 +16,7 @@ from datetime import datetime
 
 from desk.lab.report import LabReport
 from desk.lab.universe import Trial, trials
-from desk.lab.verdict import contradicted
+from desk.lab.verdict import objection
 from desk.store.db import Database, dumps, insert, iso, log
 
 _WORDS = {
@@ -68,11 +68,14 @@ def entries(db: Database) -> list[Entry]:
 
 def check(report: LabReport) -> None:
     """Refuse a report that the lab of this program cannot have written like this."""
-    known = {t.id for t in trials()}
-    if strange := [t.id for t in report.trials if t.id not in known]:
-        raise RegistryError(f"raport zawiera strategie spoza listy: {', '.join(strange)}")
-    if changed := contradicted(report):
-        raise RegistryError(f"ocena nie wynika z liczb, ktore stoja obok niej: {', '.join(changed)}")
+    if why := objection(report, {t.id for t in trials()}):
+        raise RegistryError(why)
+
+
+def chosen(report: LabReport) -> list[Trial]:
+    """The strategies that may trade by a report that has passed the `check`."""
+    known = {t.id: t for t in trials()}
+    return [known[t.id] for t in report.trials if t.verdict != "REJECTED"]
 
 
 def sync(db: Database, report: LabReport, *, now: datetime) -> None:

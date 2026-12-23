@@ -1,5 +1,6 @@
 """The study turns trials into daily results, and cannot see beyond its period."""
 
+import re
 from dataclasses import replace
 from datetime import date, datetime
 
@@ -8,9 +9,11 @@ import polars as pl
 import pytest
 
 from desk.data.barstore import BarStore
+from desk.lab import report
 from desk.lab.study import OUTAGE, WRONG, Period, run
 from desk.lab.universe import trials
 from desk.quant.bars import resample
+from tests import wishes
 from tests.quant.market import random_market
 
 PERIOD = Period(date(2025, 4, 1), date(2025, 6, 30))
@@ -132,6 +135,20 @@ def test_a_study_survives_the_disk(study, tmp_path):
     np.testing.assert_array_equal(again.daily["stress"], study.daily["stress"])
     np.testing.assert_array_equal(again.per_trade["double"], study.per_trade["double"])
     assert again.trades.equals(study.trades)
+
+
+@pytest.mark.parametrize("odd", ["NaN", "Infinity", "-Infinity"])
+def test_a_published_study_holds_only_numbers(tmp_path, odd):
+    """Nothing can be compared with one that is none, and the desk would find out in the middle of a day."""
+    path = tmp_path / "results.json"
+    report.save(wishes.study({wishes.trial(wishes.Wish()): "EXPERIMENT"}), path)
+    text = path.read_text("utf-8")
+    assert report.load(path) is not None
+    changed = re.sub(r'"mean_r": ?[-0-9.e]+', f'"mean_r": {odd}', text, count=1)
+    assert changed != text
+    path.write_text(changed, encoding="utf-8")
+    with pytest.raises(ValueError, match="mean_r"):
+        report.load(path)
 
 
 def test_a_part_of_a_study_keeps_its_own_numbers(study):

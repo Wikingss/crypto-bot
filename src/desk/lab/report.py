@@ -16,7 +16,7 @@ Verdict = Literal["REJECTED", "EXPERIMENT", "APPROVED"]
 
 
 class _Part(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
 
 class Score(_Part):

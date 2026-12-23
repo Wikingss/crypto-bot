@@ -437,7 +437,10 @@ class Costs(_Part):
     )
     studied_spread: float = Field(description="Spread, który badanie płaciło na tym rynku o tej godzinie")
     studied_rest: float = Field(description="Poślizg i prowizja, które zakłada badanie")
-    dear: bool = Field(description="Czy to ponad półtora raza więcej niż w badaniu")
+    dear: Literal["all", "spread"] | None = Field(
+        description="Co kosztuje ponad półtora raza więcej niż w badaniu: `all`, gdy wszystko razem, "
+        "`spread`, gdy tylko on. Null, gdy nic albo gdy transakcji jest za mało, żeby to ocenić"
+    )
 
 
 class CostCheck(Answer):

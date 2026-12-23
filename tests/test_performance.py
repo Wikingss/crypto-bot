@@ -156,29 +156,26 @@ def test_nothing_is_said_about_costs_without_the_numbers_of_the_study(db):
 
 
 @pytest.mark.parametrize(
-    ("paid", "times"),
+    ("paid", "dear", "times"),
     [
-        ({"spread": 0.40}, 2.0),  # a demo account that fills without slippage hides nothing of the spread
-        ({"spread": 0.20, "fill_price": 3600.3}, 2.0),  # 0.50 in all instead of 0.25
-        ({"spread": 0.0, "costs": -0.125}, 2.0),  # a broker that takes a commission instead of the spread
-        ({"spread": 0.20}, 1.0),
-        ({"spread": 0.10}, 0.5),
+        ({"spread": 0.31}, "spread", 1.55),  # without slippage, as on most demo accounts, all is 1.24 times
+        ({"spread": 0.40}, "all", 1.6),
+        ({"spread": 0.20, "fill_price": 3600.3}, "all", 2.0),  # 0.50 in all instead of 0.25
+        ({"spread": 0.0, "costs": -0.125}, "all", 2.0),  # a commission instead of the spread
+        ({"spread": 0.40, "fill_price": 3599.9}, "spread", 2.0),  # better prices than asked for
+        ({"spread": 0.29}, None, 0.0),  # up to 1.5 times the study: a month like that is nothing unusual
+        ({"spread": 0.10}, None, 0.0),
     ],
 )
-def test_how_many_times_dearer_than_the_study(db, paid, times):
-    traded(db, at(5), **paid)
-    assert costs(db, Mode.DRY_RUN, FRIDAY, 20).times == pytest.approx(times)
+def test_what_is_dear_is_named_and_how_many_times_dearer_it_is_than_in_the_study(db, paid, dear, times):
+    for _ in range(5):
+        traded(db, at(5), studied=0.20, **paid)
+    found = costs(db, Mode.DRY_RUN, FRIDAY, 20)
+    assert found.dear == dear
+    assert dear is None or found.times == pytest.approx(times)
 
 
-@pytest.mark.parametrize(
-    ("trades", "spread", "dear"),
-    [
-        (5, 0.31, True),
-        (5, 0.29, False),  # up to 1.5 times the study: a month like that is nothing unusual
-        (4, 0.90, False),  # so few say nothing about a broker
-    ],
-)
-def test_only_a_clear_difference_of_several_trades_makes_a_broker_dear(db, trades, spread, dear):
-    for _ in range(trades):
-        traded(db, at(5), spread=spread, studied=0.20)
-    assert costs(db, Mode.DRY_RUN, FRIDAY, 20).dear is dear
+def test_a_few_trades_say_nothing_about_a_broker(db):
+    for _ in range(4):
+        traded(db, at(5), spread=0.90, studied=0.20)
+    assert costs(db, Mode.DRY_RUN, FRIDAY, 20).dear is None

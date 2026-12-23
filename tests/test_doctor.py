@@ -86,8 +86,8 @@ def computer(**answers: object) -> Probe:
 class Desk:
     """A desk that is ready for the demo account, until a test takes something away."""
 
-    def __init__(self, ctx: Context, clock: ManualClock) -> None:
-        self.ctx, self.clock, self.api = ctx, clock, FakeMt5(clock)
+    def __init__(self, ctx: Context, clock: ManualClock, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.ctx, self.clock, self.api, self.monkeypatch = ctx, clock, FakeMt5(clock), monkeypatch
         self.api.account["balance"] = 10_000.0
 
     def configure(self, section: str, **values: object) -> None:
@@ -128,7 +128,7 @@ def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Desk]:
     clock = ManualClock(NOW)
     with open_context(config, clock=clock) as ctx:
         ctx.db.set_control(tryout.KEY, switches.mark(LOGIN, SERVER), actor="cli", now=NOW, reason="proba")
-        yield Desk(ctx, clock)
+        yield Desk(ctx, clock, monkeypatch)
 
 
 def test_a_desk_in_good_order_passes_every_check(desk):
@@ -265,9 +265,11 @@ def test_a_busy_database_is_not_called_damaged(desk):
 def publish(
     desk: Desk, *verdicts: str, code: str | None = None, markets: Sequence[str] = ("XAUUSD",)
 ) -> Path:
-    """The lab's report with one strategy for every verdict, all of them in these markets."""
+    """The lab's report with one strategy for every verdict. All strategies are in these markets."""
     units = tuple(Unit(market, Wish()) for market in markets)
-    given = {replace(t, units=units): verdict for t, verdict in zip(trials(), verdicts, strict=False)}
+    listed = [replace(t, units=units) for t in trials()]
+    desk.monkeypatch.setattr(registry, "trials", lambda: listed)
+    given = dict(zip(listed, verdicts, strict=False))
     path = desk.ctx.settings.home / "research" / "results.json"
     report.save(study(given, created=NOW, code=code), path)
     return path
@@ -589,6 +591,19 @@ def test_a_desk_that_cannot_trade_says_so_and_what_helps(desk, closest, said):
     assert "pomoze mniejszy kontrakt albo wieksze saldo konta demo" in check.detail
 
 
+def test_nothing_is_concluded_from_the_other_markets_while_one_does_not_answer(desk):
+    """Gold does not fit, but the index would, and its history may only be on its way."""
+    publish(desk, "EXPERIMENT", markets=["XAUUSD", "SPXUSD"])
+    measured(desk, XAUUSD=[0.7, 9.0], SPXUSD=[0.1, 0.1])
+    small_contracts(desk)
+    assert "SPXUSD (US500) 100%" in desk.checks()["symbols"].detail
+    keep_minutes(desk, -1, "US500")
+    detail = desk.checks()["symbols"].detail
+    assert "zloto 0% sygnalow; pomoze mniejszy kontrakt" in detail
+    assert "nie wiadomo: SPXUSD (swiece US500" in detail
+    assert "nie zawrze" not in detail
+
+
 @pytest.mark.parametrize("code", ["inny", None])
 def test_a_measurement_that_does_not_fit_the_study_tells_nothing(desk, code):
     """Neither one of another study nor one that is not there. What the broker lacks is known all the same."""
@@ -899,6 +914,20 @@ def test_a_part_that_has_outgrown_the_setting_by_a_tenth_deserves_a_look(trading
     assert account.startswith("uwaga") == worth_a_look
 
 
+def test_money_paid_in_since_the_last_look_does_not_hide_a_loss(trading):
+    """It raises the top from which the loss counts, whoever of the two looks first."""
+    trading.api.account["balance"] = 50_000.0
+    trading.start()
+    owes(trading, 49_965.0, 1000.0)
+    trading.wait(70)
+    trading.api.account["balance"] += 200.0
+    at_once = money(trading)
+    trading.wait(70)
+    assert beside(trading) == at_once
+    assert "system gra kwota 1165.00" in at_once[0]
+    assert "limit na transakcje 1.46 USD, polowa zwyklego" in at_once[1]
+
+
 def test_a_part_of_which_nothing_is_left_is_told(trading):
     """The broker sets a demo account back, and what is gone was the money beside the desk's part."""
     trading.api.account["balance"] = 10_000.0
@@ -1023,14 +1052,20 @@ def test_the_terminal_gives_the_bars_of_every_market_once_and_no_more_than_neede
     desk.api.copy_rates_range = count
     assert desk.failures() == {}
     assert asked == {"XAUUSD": 8, "US500": 2}  # four weeks at a time
+    asked.clear()
+    needed = long_memory(desk)
+    assert desk.failures() == {}
+    assert asked == {"XAUUSD": 8, "US500": -(-needed // 28), "US100": -(-needed // 28)}
 
 
-def keep_minutes(desk: Desk, days: int) -> None:
-    """Minute bars for so many days only. Like the real terminal it can refuse questions about others."""
+def keep_minutes(desk: Desk, days: int, only: str = "") -> None:
+    """Minute bars for so many days only, in every market or in one of them. Like the real terminal it can
+    refuse questions about others.
+    """
     whole, first = desk.api.copy_rates_range, int((NOW - timedelta(days=days)).timestamp())
 
     def strict(symbol, timeframe, since, until):
-        if timeframe != CONSTANTS["TIMEFRAME_M1"]:
+        if timeframe != CONSTANTS["TIMEFRAME_M1"] or only not in ("", symbol):
             return whole(symbol, timeframe, since, until)
         return whole(symbol, timeframe, max(since, first), until) if until >= first else desk.api._fail(-1)
 
@@ -1052,6 +1087,48 @@ def test_no_daily_range_is_made_up_from_a_few_days(desk):
     found = desk.checks()
     assert [name for name, check in found.items() if not check.ok] == ["history"]
     assert "nie wiadomo: XAUUSD (XAUUSD: za krotka historia" in found["symbols"].detail
+
+
+def long_memory(desk: Desk) -> int:
+    """Publish a strategy for the indices that looks far back. Returns the calendar days that it needs."""
+    desk.monkeypatch.setattr(registry, "trials", trials)  # the real list
+    [found] = [t for t in trials() if t.id == "breakout-8c92-indices"]
+    report.save(
+        study({found: "EXPERIMENT"}, created=NOW), desk.ctx.settings.home / "research" / "results.json"
+    )
+    desk.api.add("US500", 6000.0)
+    desk.api.add("US100", 25_000.0)
+    [days] = {u.strategy.history_days for u in found.units}
+    return days
+
+
+def test_a_market_with_less_history_than_its_strategies_need_is_told(desk):
+    """The desk would never ask them there, and nobody would know why no signal comes."""
+    needed = long_memory(desk)
+    keep_minutes(desk, 90, "US500")
+    check = desk.checks()["history"]
+    assert check.ok  # gold and the other markets can be traded all the same
+    assert check.detail.startswith("uwaga: ")
+    assert f"SPXUSD (US500) 90 dni z potrzebnych {needed}" in check.detail
+    assert "NSXUSD" not in check.detail
+    assert "Max. bars in chart" in check.detail
+
+
+@pytest.mark.parametrize("weekend", [0, 3])
+def test_a_market_with_as_much_history_as_the_trader_wants_is_no_remark(desk, weekend):
+    """The trader too forgives a few days, because a history can begin with a weekend or a holiday."""
+    keep_minutes(desk, long_memory(desk) - weekend, "US500")
+    told = desk.checks()["history"].detail
+    assert re.fullmatch(r"co najmniej \d+ dni swiec minutowych zlota, na innych rynkach tez dosyc", told)
+
+
+def test_a_market_whose_history_cannot_be_read_is_told_in_one_place(desk):
+    long_memory(desk)
+    measured(desk, SPXUSD=[0.4, 0.4])
+    keep_minutes(desk, -1, "US500")
+    found = desk.checks()
+    assert "nie wiadomo: SPXUSD (swiece US500" in found["symbols"].detail
+    assert "SPXUSD" not in found["history"].detail
 
 
 def test_a_history_with_holes_is_found(desk):

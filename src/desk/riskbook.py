@@ -101,8 +101,7 @@ class RiskBook:
         """
         if not all(math.isfinite(x) and x > 0 for x in (balance, equity)):
             raise ValueError(f"niepoprawne saldo rachunku: {balance}, kapital {equity}")
-        [trades] = self._db.query("SELECT TOTAL(net) AS net FROM intents WHERE mode = ?", (self._mode.value,))
-        paid_in = round(balance - trades["net"], 2)  # so that only money can make a difference
+        paid_in = untraded(self._db, self._mode, balance)
         if not settled or paid_in != self._paid_in or now < self._since:
             self._paid_in, self._since = paid_in, now
         certain = now - self._since >= _CALM
@@ -291,6 +290,13 @@ def resume(db: Database, mode: Mode, *, actor: str, now: datetime, reason: str) 
 def _tell(con: sqlite3.Connection, news: _News, now: datetime) -> None:
     payload = {"message": news.message} | ({"halted": news.halted} if news.halted else {})
     log(con, "ryzyko", "risk", payload, now=now, ref=news.ref, severity=news.severity)
+
+
+def untraded(db: Database, mode: Mode, balance: float) -> float:
+    """The balance without what the desk's own trades have brought. Only paying in or out changes it."""
+    [trades] = db.query("SELECT TOTAL(net) AS net FROM intents WHERE mode = ?", (mode.value,))
+    left: float = balance - trades["net"]
+    return round(left, 2)  # so that only money can make a difference
 
 
 def seen(db: Database, mode: Mode, limits: RiskLimits, account: str, equity: float) -> sqlite3.Row | None:

@@ -35,6 +35,11 @@ _ALIKE = timedelta(minutes=30)
 _AWAKE = (timedelta(minutes=20), timedelta(minutes=5))
 
 
+def reaches(first: datetime, days: int, now: datetime) -> bool:
+    """Is a history from this first minute on long enough for one who looks back so many calendar days?"""
+    return first <= now - timedelta(days=days) + _EDGE
+
+
 class Tape:
     """Minutes of one symbol from the broker, always up to the last `refresh`."""
 
@@ -85,7 +90,7 @@ class Tape:
 
     def covers(self, days: int, now: datetime) -> bool:
         """Is there enough history for a strategy that looks back so many calendar days?"""
-        return self.minutes.height > 0 and self.minutes["t"][0] <= now - timedelta(days=days) + _EDGE
+        return self.minutes.height > 0 and reaches(self.minutes["t"][0], days, now)
 
     def usual_spread(self, now: datetime) -> float | None:
         """Median of the same New York hour in the last four weeks, by the minutes read so far."""

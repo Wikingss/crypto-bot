@@ -186,6 +186,15 @@ def test_a_strategy_outside_the_closed_list_is_refused(db):
     assert everything(db) == [[], [], []]
 
 
+def test_a_strategy_that_stands_twice_in_a_study_is_refused(db):
+    """Two rows with different verdicts could contradict each other, and nobody would see which one counts."""
+    whole = report(gold="EXPERIMENT")
+    twice = whole.model_copy(update={"trials": [*whole.trials, whole.trials[0]]})
+    with pytest.raises(registry.RegistryError, match=f"dwa razy: {whole.trials[0].id}$"):
+        registry.sync(db, twice, now=NOW)
+    assert everything(db) == [[], [], []]
+
+
 def test_an_unknown_strategy_cannot_be_suspended(db):
     with pytest.raises(registry.RegistryError, match="nie ma"):
         registry.suspend(db, "nic", actor="wlasciciel", now=NOW, reason="x")

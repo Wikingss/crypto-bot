@@ -26,6 +26,13 @@ FEWEST = 20
 SURE = 2.5
 #: Smallest scatter of one trade that is believed, in R, whatever the study has seen.
 _SCATTER = 0.8
+#: What the owner hears about a broker that takes far more than the lab has reckoned with.
+_DEAR: dict[performance.Dear, str] = {
+    "all": "koszty sa {times:.1f} raza wieksze niz w badaniu (srednio z ostatnich {trades} transakcji),"
+    " a z takimi badane strategie glownie traca",
+    "spread": "spread jest {times:.1f} raza wiekszy niz w badaniu (srednio z ostatnich {trades}"
+    " transakcji), a na prawdziwym rachunku dojdzie do niego poslizg",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,12 +73,11 @@ def enforce(db: Database, mode: Mode, now: datetime) -> None:
             )
             registry.suspend(db, name, actor="audytor", now=now, reason=reason)
     costs = performance.costs(db, mode, trading_day(now), performance.WINDOWS[0])
-    ref = f"phone:costs:{now:%Y-%m}"
+    ref = f"phone:costs:{mode}:{now:%Y-%m}"
     if costs and costs.dear and not db.events(kind="strategy", ref=ref, limit=1):
         text = (
-            f"koszty sa {costs.times:.1f} raza wieksze niz w badaniu (srednio z ostatnich {costs.trades}"
-            " transakcji), a z takimi badane strategie glownie traca: poszukaj tanszego brokera,"
-            " szczegoly w desk report"
+            f"{_DEAR[costs.dear].format(times=costs.times, trades=costs.trades)}: poszukaj tanszego"
+            " brokera, szczegoly w desk report"
         )
         db.log("audytor", "strategy", {"message": text}, now=now, ref=ref, severity="warning")
 

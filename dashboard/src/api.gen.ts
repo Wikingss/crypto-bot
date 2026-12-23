@@ -1042,9 +1042,9 @@ export interface components {
             studied_rest: number;
             /**
              * Dear
-             * @description Czy to ponad półtora raza więcej niż w badaniu
+             * @description Co kosztuje ponad półtora raza więcej niż w badaniu: `all`, gdy wszystko razem, `spread`, gdy tylko on. Null, gdy nic albo gdy transakcji jest za mało, żeby to ocenić
              */
-            dear: boolean;
+            dear: ("all" | "spread") | null;
         };
         /**
          * Curve

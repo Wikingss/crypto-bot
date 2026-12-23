@@ -1,10 +1,13 @@
 """What the numbers of one strategy allow. The thresholds were written down before the results were seen.
 
-The study gives its verdicts with `judge`. Whoever reads a published study asks `contradicted` first: a file
-can be changed by hand, and one word must not let a strategy trade that the study has rejected.
+The study gives its verdicts with `judge`. Whoever reads a published study asks for the `objection` first: a
+file can be changed by hand, and one word must not let a strategy trade that the study has rejected.
 """
 
 from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Collection
 
 from desk.lab.report import LabReport, Score, Verdict
 
@@ -46,6 +49,18 @@ def judge(
     # not being provable on its own is no obstacle: the evidence is that of the procedure
     solid = research.trades >= MIN_TRADES and stressed > 0 and holdout is not None and holdout.mean_r > 0
     return "APPROVED" if proven and chosen and solid else "EXPERIMENT", doubts
+
+
+def objection(report: LabReport, known: Collection[str]) -> str:
+    """Why the lab of this program, with these strategies, cannot have written the report. Empty if it can."""
+    listed = Counter(t.id for t in report.trials)
+    if strange := [name for name in listed if name not in known]:
+        return f"raport zawiera strategie spoza listy: {', '.join(strange)}"
+    if twice := [name for name, count in listed.items() if count > 1]:
+        return f"raport wymienia dwa razy: {', '.join(twice)}"
+    if changed := contradicted(report):
+        return f"ocena nie wynika z liczb, ktore stoja obok niej: {', '.join(changed)}"
+    return ""
 
 
 def contradicted(report: LabReport) -> list[str]:

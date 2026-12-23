@@ -10,6 +10,7 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal, get_args
 
 import numpy as np
 
@@ -27,6 +28,7 @@ _STUDY = FillModel()
 #: Costs so many times those of the study are worth a word, once a few trades have shown them. With the
 #: spreads of 2024-2026 no month came to that; with those costs most of the strategies only lose.
 _DEAR, _SOME = 1.5, 5
+Dear = Literal["all", "spread"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,17 +139,24 @@ class Costs:
     studied_rest: float
 
     @property
-    def times(self) -> float:
-        """How many times dearer than the study: in the spread alone, or in everything if that is worse.
+    def dear(self) -> Dear | None:
+        """What is far dearer than in the study: everything together, or if not that, the spread alone.
 
         On a demo account without slippage the sum makes a broker with a wide spread look cheap.
         """
-        everything = (self.spread + self.rest) / (self.studied_spread + self.studied_rest)
-        return max(self.spread / self.studied_spread, everything)
+        if self.trades < _SOME:
+            return None
+        return next((what for what in get_args(Dear) if self._ratio(what) > _DEAR), None)
 
     @property
-    def dear(self) -> bool:
-        return self.trades >= _SOME and self.times > _DEAR
+    def times(self) -> float:
+        """How many times dearer it is."""
+        return self._ratio(self.dear or "all")
+
+    def _ratio(self, what: Dear) -> float:
+        if what == "spread":
+            return self.spread / self.studied_spread
+        return (self.spread + self.rest) / (self.studied_spread + self.studied_rest)
 
 
 def costs(db: Database, mode: Mode, last: date, count: int) -> Costs | None:

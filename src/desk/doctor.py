@@ -16,10 +16,11 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import cached_property
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from typing import NamedTuple
 
 import anthropic
 import numpy as np
@@ -33,6 +34,7 @@ from desk.broker.mt5 import masked
 from desk.clock import Clock, is_session, trading_day
 from desk.context import Context
 from desk.domain import Account, Check, Mode, Side, Terminal
+from desk.history import reaches
 from desk.lab import stops
 from desk.lab.report import LabReport, load
 from desk.lab.stops import Stops
@@ -188,6 +190,17 @@ class _Stake:
     """That is half of the usual risk, after losses."""
 
 
+class _Past(NamedTuple):
+    """The history of one market."""
+
+    bars: Bars
+    """Hourly ones."""
+    first: datetime
+    """Its first minute."""
+    reason: str
+    """Why the terminal did not go further."""
+
+
 def _answer(name: str, question: Callable[[], str]) -> Check:
     passed = False
     try:
@@ -207,8 +220,8 @@ class _Exam:
         self._state: Terminal | None = None
         self._clockless = ""
         """Why the connected broker cannot tell any time."""
-        self._read: dict[str, tuple[Bars, str]] = {}
-        """The hourly bars that the terminal has given so far."""
+        self._read: dict[str, _Past] = {}
+        """What the terminal has given so far."""
 
     # -- the computer and the program --------------------------------------------------------
 
@@ -365,11 +378,15 @@ class _Exam:
         known = riskbook.seen(self._ctx.db, Mode.DEMO, limits, name, account.equity)
         beyond = known["beyond"] if known else max(account.balance - (limits.capital or account.balance), 0)
         own = account.without(beyond)
+        peak = own.equity
+        if known:  # money that has come since then raises it, as it will at the trader's next look
+            come = riskbook.untraded(self._ctx.db, Mode.DEMO, account.balance) - known["paid_in"]
+            peak = known["high_water"] + max(come, 0.0)
         state = RiskState(
             balance=own.balance,
             equity=own.equity,
             day_start=own.equity,
-            peak=known["high_water"] if known else own.equity,
+            peak=peak,
             halted="",
             exposures=(),
             trades_today=0,
@@ -422,8 +439,8 @@ class _Exam:
             )
         return self._choices[GOLD].symbol
 
-    def _hours(self, market: str) -> tuple[Bars, str]:
-        """Hourly bars as far back as the terminal answers, and why it did not go further.
+    def _hours(self, market: str) -> _Past:
+        """As far back as the strategies look, or as the terminal answers.
 
         Asked backwards in steps, because a terminal can answer a period before its first bar with an
         error, and then the shorter history it does have would stay unknown.
@@ -431,7 +448,8 @@ class _Exam:
         if market in self._read:
             return self._read[market]
         symbol = self._gold if market == GOLD else self._choices[market].symbol
-        span = HISTORY if market == GOLD else timedelta(days=calendar_days(scanner.NEEDED_DAYS))
+        days = max(calendar_days(scanner.NEEDED_DAYS), self._needed.get(market, 0))
+        span = HISTORY if market == GOLD else timedelta(days=days)
         now, parts, reason = self._ctx.clock.now(), list[pl.DataFrame](), ""
         end = now
         while end > now - span:
@@ -446,7 +464,8 @@ class _Exam:
             end -= timedelta(days=28)
         if not parts:
             raise _Problem(reason or f"{symbol}: brak swiec minutowych")
-        self._read[market] = resample(pl.concat(reversed(parts)), market, 60), reason
+        minutes = pl.concat(reversed(parts))
+        self._read[market] = _Past(resample(minutes, market, 60), minutes["t"][0], reason)
         return self._read[market]
 
     @cached_property
@@ -458,16 +477,21 @@ class _Exam:
         return report
 
     @cached_property
-    def _measured(self) -> tuple[list[str], Stops | None]:
-        """The markets of the strategies that may trade, gold first, and what the study has measured there."""
-        study = None
+    def _needed(self) -> dict[str, int]:
+        """Where the strategies that may trade look for signals, gold first, and how many days back."""
+        study, days = None, dict[str, int]()
         with suppress(ValueError, registry.RegistryError):  # told by `strategies`
             study = self._study
-        if study is None:
-            return [], None
-        markets = dict.fromkeys(m for t in study.trials if t.verdict != "REJECTED" for m in t.symbols)
-        path = self._ctx.settings.home / "research" / "stops.json"
-        return sorted(markets, key=lambda m: m != GOLD), stops.load(path, study)
+        for found in registry.chosen(study) if study else ():
+            for unit in found.units:
+                days[unit.symbol] = max(days.get(unit.symbol, 0), unit.strategy.history_days)
+        return dict(sorted(days.items(), key=lambda item: item[0] != GOLD))
+
+    @cached_property
+    def _measured(self) -> Stops | None:
+        """What the study has measured in these markets."""
+        study = self._study if self._needed else None
+        return stops.load(self._ctx.settings.home / "research" / "stops.json", study) if study else None
 
     def _name(self, market: str) -> str:
         return "zloto" if market == GOLD else f"{market} ({self._choices[market].symbol})"
@@ -478,7 +502,7 @@ class _Exam:
         spec = self._market.spec(symbol)
         if not spec.tradable:
             raise _Problem(f"{symbol}: broker nie pozwala teraz otwierac pozycji")
-        average = float(average_range(self._hours(market)[0], RANGE_DAYS)[-1])
+        average = float(average_range(self._hours(market).bars, RANGE_DAYS)[-1])
         if not average > 0:
             raise _Problem(f"{symbol}: za krotka historia, by ocenic zmiennosc")
         return spec.min_risk(average)
@@ -487,8 +511,8 @@ class _Exam:
         """Which share of the studied signals the smallest position can follow within this limit, for every
         market, how many a month they are together, and the markets of which nobody can say it."""
         shares, monthly, unknown = dict[str, float](), 0.0, list[str]()
-        markets, known = self._measured
-        for market in markets:
+        known = self._measured
+        for market in self._needed:
             signals = [s for s in known.signals if s.symbol == market] if known else []
             offered = sum(s.monthly for s in signals)
             if not offered or market not in self._choices:
@@ -517,13 +541,14 @@ class _Exam:
             text += ", polowa zwyklego, bo system stracil juz polowe dozwolonego obsuniecia"
         parts = [text]
         if shares:
-            parts.append(f"przy obecnej zmiennosci miesci sie w nim: {_told(shares, monthly)}")
+            told = _told(shares, monthly, sure=not unknown)
+            parts.append(f"przy obecnej zmiennosci miesci sie w nim: {told}")
         few = bool(shares) and min(shares.values()) < _FEW
         if few and stake.limit:  # for a part that is gone no contract is small enough
             larger = "wieksze capital w desk.toml" if stake.beyond else "wieksze saldo konta demo"
             rest = "reszta bedzie odrzucana, " if monthly else ""
             parts.append(f"{rest}pomoze mniejszy kontrakt albo {larger}")
-        if lacking := [market for market in self._measured[0] if market not in self._choices]:
+        if lacking := [market for market in self._needed if market not in self._choices]:
             parts.append(f"broker nie ma: {', '.join(lacking)}")
         if unknown:
             parts.append(f"nie wiadomo: {', '.join(unknown)}")
@@ -533,14 +558,14 @@ class _Exam:
     def spreads(self) -> str:
         """The gate compares a spread with the usual one of the same broker, so only this check notices a
         broker that is always dear."""
-        choices, (markets, known) = self._choices, self._measured
+        choices, known = self._choices, self._measured
         since = to_micros(self._ctx.clock.now() - scanner.SPREAD_SPAN)
         usual, dear = list[str](), list[str]()
-        for market in markets:
+        for market in self._needed:
             if known is None or market not in choices:
                 continue
             try:
-                bars, _ = self._hours(market)
+                bars = self._hours(market).bars
             except (BrokerError, _Problem):  # told by `symbols`
                 continue
             paid = np.array(known.spreads[market]) + MARKETS[market].commission_bp
@@ -575,14 +600,13 @@ class _Exam:
         return f"kwoty zgodne z kalkulatorem brokera: {', '.join(symbols)}"
 
     def history(self) -> str:
-        bars, reason = self._hours(GOLD)
+        bars, _, reason = self._hours(GOLD)
         known, today = set(bars.day.tolist()), trading_day(self._ctx.clock.now()).toordinal()
-        length = today - min(known)
+        length, more = today - min(known), "Opcje > Wykresy > Max. bars in chart na Unlimited"
         if length < HISTORY.days:
             raise _Problem(
                 f"terminal ma tylko {length} dni swiec minutowych zlota, potrzeba {HISTORY.days}: ustaw"
-                " Opcje > Wykresy > Max. bars in chart na Unlimited i uruchom terminal ponownie"
-                f"{f' ({reason})' if reason else ''}"
+                f" {more} i uruchom terminal ponownie{f' ({reason})' if reason else ''}"
             )
         holes = [d for d in range(min(known), today) if d not in known and is_session(date.fromordinal(d))]
         if len(holes) > _HOLES:
@@ -590,7 +614,28 @@ class _Exam:
                 f"w swiecach minutowych zlota brakuje {len(holes)} sesji, pierwsza to"
                 f" {date.fromordinal(holes[0])}: otworz w terminalu wykres M1 zlota i sprobuj za kilka minut"
             )
-        return f"co najmniej {length} dni swiec minutowych zlota"
+        text, others = f"co najmniej {length} dni swiec minutowych zlota", self._lengths()
+        if short := [told for told in others if told]:
+            return (
+                f"uwaga: {text}, ale na innych rynkach za malo, wiec czesc strategii nie szuka tam sygnalow:"
+                f" {', '.join(short)}; ustaw {more} i uruchom terminal ponownie"
+            )
+        return f"{text}, na innych rynkach tez dosyc" if others else text
+
+    def _lengths(self) -> list[str]:
+        """For every other market of the strategies what is lacking there by the rule of the trader, or
+        nothing."""
+        now, found = self._ctx.clock.now(), list[str]()
+        for market, days in self._needed.items():
+            if market == GOLD or market not in self._choices:
+                continue
+            try:
+                first = self._hours(market).first
+            except (BrokerError, _Problem):  # told by `symbols`
+                continue
+            short = f"{self._name(market)} {(now - first).days} dni z potrzebnych {days}"
+            found.append("" if reaches(first, days, now) else short)
+        return found
 
     def foreign_positions(self) -> str:
         rows = self._ctx.db.query(
@@ -678,12 +723,17 @@ def _plain(price: float) -> str:
     return np.format_float_positional(price, 3, unique=False, fractional=False, trim="-")
 
 
-def _told(shares: dict[str, float], monthly: float) -> str:
+def _told(shares: dict[str, float], monthly: float, *, sure: bool) -> str:
     """Which part of the signals of every market fits, and how many that makes in a month. Not all of them
-    become trades: on a larger account the other limits stop four of ten."""
+    become trades: on a larger account the other limits stop four of ten.
+
+    Without all the markets nobody can be `sure` that there are only a few, or none.
+    """
     each = ", ".join(f"{name} {share:.0%}" for name, share in shares.items()).replace("%", "% sygnalow", 1)
     if monthly >= 2:
         return f"{each}, razem okolo {monthly:.0f} sygnalow miesiecznie"
+    if not sure:
+        return each
     if monthly > 0:
         return f"{each}, razem mniej niz dwa sygnaly miesiecznie"
     return f"{each}, wiec system nie zawrze zadnej transakcji"

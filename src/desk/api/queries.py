@@ -28,7 +28,7 @@ from desk.context import Context
 from desk.domain import Mode
 from desk.lab import report
 from desk.lab.universe import trials
-from desk.lab.verdict import contradicted
+from desk.lab.verdict import objection
 from desk.markets import MARKETS
 from desk.quant.regime import Regime
 from desk.reports import AHEAD, alive, describe, discreet, private
@@ -474,12 +474,9 @@ def lab(ctx: Context) -> models.Lab:
         found = report.load(path)
     except (OSError, ValueError):
         problem = f"{name} jest uszkodzony albo pochodzi z innej wersji programu."
-    if found and contradicted(found):
+    if found and (why := objection(found, {t.id for t in trials()})):
         found = None
-        problem = (
-            f"{name} jest sprzeczny: ocena strategii nie wynika z liczb, które stoją obok niej. "
-            "System go nie przyjmuje i zostaje przy poprzednich wynikach."
-        )
+        problem = f"{name}: {why}. System go nie przyjmuje i zostaje przy poprzednich wynikach."
     return models.Lab(now=ctx.clock.now(), report=found, problem=problem)
 
 

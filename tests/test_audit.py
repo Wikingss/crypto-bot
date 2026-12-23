@@ -161,11 +161,11 @@ def warned(db: Database) -> list[str]:
 
 
 def test_the_owner_hears_once_a_month_that_the_broker_is_much_dearer_than_the_study(db):
-    paid(db, 6, 0.42)
+    paid(db, 6, 0.42)  # with the slippage 0.47 in all instead of 0.25
     check(db)
     check(db)
     [text] = warned(db)
-    for part in ("2.1 raza", "6 transakcji", "brokera", "desk report"):
+    for part in ("koszty sa 1.9 raza wieksze", "6 transakcji", "brokera", "desk report"):
         assert part in text
     [event] = db.events(kind="strategy", min_severity="warning")
     assert event.ref.startswith("phone:")
@@ -173,6 +173,24 @@ def test_the_owner_hears_once_a_month_that_the_broker_is_much_dearer_than_the_st
     later = NOW + timedelta(days=31)
     paid(db, 6, 0.42, later)
     audit.enforce(db, Mode.DRY_RUN, later)
+    assert len(warned(db)) == 2
+
+
+def test_a_wide_spread_on_an_account_without_slippage_is_not_called_dear_costs(db):
+    """In all they are lower than in the study, but on an account with real money they would not be."""
+    paid(db, 6, 0.32, fill_price=3600.0)
+    check(db)
+    [text] = warned(db)
+    assert "spread jest 1.6 raza wiekszy niz w badaniu" in text
+    assert "koszty sa" not in text
+    assert "poszukaj tanszego brokera" in text
+
+
+def test_a_warning_of_the_simulation_does_not_silence_the_one_of_the_demo_account(db):
+    for mode in (Mode.DRY_RUN, Mode.DEMO):
+        paid(db, 6, 0.42, mode=mode.value)
+        audit.enforce(db, mode, NOW)
+        audit.enforce(db, mode, NOW)
     assert len(warned(db)) == 2
 
 
