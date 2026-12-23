@@ -2412,6 +2412,110 @@ def test_another_reason_for_a_shut_gate_is_told_in_the_same_session(make):
     assert len(shut(rig)) == 2
 
 
+def test_a_doubt_of_a_few_seconds_is_not_told_with_the_reason_that_lasts(make):
+    """A target is hit, and the broker shows the deal a little later."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00", hold="15:00", target=10.0)))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=1), every=5)
+    assert rig.held() == ["XAUUSD"]
+    rig.api.terminal["trade_allowed"] = False
+    rig.wait(17 * 60, every=5)
+    [text] = shut(rig)
+    rig.api.broken["history_deals_get"] = -1
+    rig.api.price("XAUUSD", 3612.0)
+    rig.wait(12)
+    assert len(rig.view(board.GateView).blocked_by) == 2
+    rig.api.broken.clear()
+    rig.wait(30 * 60, every=5)
+    assert rig.trade["exit_reason"] == "TARGET"
+    assert shut(rig) == [text]
+
+
+def test_a_reason_that_remains_is_not_told_again_when_another_one_ends(make):
+    rig = make()
+    rig.study(trial(Wish(at="14:00")))
+    rig.demo()
+    rig.start()
+    foreign(rig)
+    rig.wait(16 * 60, every=5)
+    rig.api.terminal["trade_allowed"] = False
+    rig.wait(14 * 60, every=5)
+    assert len(shut(rig)) == 1  # the second one waits for its own quarter of an hour
+    rig.wait(2 * 60, every=5)
+    assert len(shut(rig)) == 2
+    assert "handel automatyczny" in shut(rig)[-1]
+    rig.api._open.clear()
+    rig.wait(30 * 60, every=5)
+    assert len(shut(rig)) == 2
+
+
+def test_another_doubt_about_the_books_is_another_reason(make):
+    """One order has got no answer, and while the desk waits somebody trades by hand on the account."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00", hold="15:00")))
+    rig.demo()
+    rig.start()
+    rig.until(T, every=5)
+    rig.api.script(retcode=10012)
+    rig.until(at("10:40"), every=15)
+    [text] = shut(rig)
+    assert "zlecenie" in text
+    foreign(rig)
+    rig.until(at("11:30"), every=30)
+    assert len(shut(rig)) == 2
+    assert "obca pozycja" in shut(rig)[-1]
+
+
+def test_another_objection_to_the_only_strategy_is_another_reason(make):
+    """The owner does what the message asks for, and the strategy has been suspended meanwhile."""
+    rig = make()
+    rig.study(trial(Wish(at="14:00")), verdict="EXPERIMENT")
+    rig.demo()
+    rig.start()
+    rig.wait(16 * 60, every=10)
+    [entry] = registry.entries(rig.db)
+    registry.suspend(rig.db, entry.id, actor="audytor", now=rig.clock.now(), reason="traci")
+    switches.set_experiments(rig.db, True, actor="cli", now=rig.clock.now())
+    rig.until(at("11:00"), every=30)
+    first, second = shut(rig)
+    assert "eksperymenty wylaczone" in first
+    assert "SUSPENDED: traci" in second
+
+
+def test_a_gate_that_is_shut_by_ever_other_reasons_is_told(make):
+    """None of them lasts long, and together they let nothing through."""
+    rig = make()
+    rig.study(trial(Wish(at="14:00")))
+    rig.demo()
+    rig.start()
+    for turn in range(30):
+        rig.api.terminal["trade_allowed"] = True
+        rig.api._open.clear()
+        if turn % 2:
+            foreign(rig)
+        rig.api.terminal["trade_allowed"] = bool(turn % 2)
+        rig.wait(60, every=5)
+    assert len(shut(rig)) == 1
+
+
+def test_a_suspended_strategy_does_not_hide_that_the_others_have_no_instrument(make):
+    """Its market is there, so there is a history, and nothing seems to be wrong."""
+    rig = make()
+    rig.study(trial(Wish(at=OFTEN), market="GBPUSD", name="b"), trial(Wish(at="14:00")))
+    rig.demo()
+    rig.start()
+    rig.wait(60, every=5)
+    assert rig.view(board.GateView).open
+    [gold] = [e.id for e in registry.entries(rig.db) if "gold" in e.id]
+    registry.suspend(rig.db, gold, actor="cli", now=rig.clock.now(), reason="traci")
+    rig.wait(16 * 60, every=5)
+    assert rig.view(board.GateView).blocked_by == ["bez instrumentu: GBPUSD"]
+    [text] = shut(rig)
+    assert "bez instrumentu: GBPUSD" in text
+
+
 def test_the_news_of_the_next_session_says_that_the_gate_is_still_shut(make):
     """The time is counted anew after every break of the market, so it says nothing about the days before."""
     rig = make()
@@ -2487,40 +2591,126 @@ def test_the_owner_hears_that_no_instrument_can_be_chosen(make):
     assert rig.view(board.GateView).open
 
 
+def shorten(rig: Rig, monkeypatch, *symbols: str) -> set[str]:
+    """The terminal gives thirty days of these symbols, as long as they are in the set that is returned."""
+    whole, first, short = rig.api.copy_rates_range, rig.clock.now() - timedelta(days=30), set(symbols)
+
+    def ask(symbol, *args):
+        bars = whole(symbol, *args)
+        return bars[bars["time"] >= first.timestamp()] if symbol in short else bars
+
+    monkeypatch.setattr(rig.api, "copy_rates_range", ask)
+    return short
+
+
+def about_history(rig: Rig) -> list[str]:
+    return [m for m in rig.said("info", kind="error") if "histori" in m]
+
+
+ENOUGH = "historii cen wystarcza juz wszystkim strategiom"
+
+
 def test_the_owner_hears_that_one_market_has_too_little_history(make, monkeypatch):
     """The other strategies trade on, so only this message tells of it."""
     rig = make()
     rig.study(trial(Wish(at=OFTEN, memory=60), market="EURUSD", name="a"), trial(Wish(at="10:00")))
     rig.demo()
-    whole, first = rig.api.copy_rates_range, rig.clock.now() - timedelta(days=30)
-
-    def ask(symbol, *args):
-        bars = whole(symbol, *args)
-        return bars[bars["time"] >= first.timestamp()] if symbol == "EURUSD" else bars
-
-    monkeypatch.setattr(rig.api, "copy_rates_range", ask)
+    short = shorten(rig, monkeypatch, "EURUSD")
     rig.start()
     rig.wait(20)
     assert rig.view(board.GateView).open
     rig.until(T + timedelta(minutes=4), every=20)
-
-    def heard() -> list[str]:
-        return [m for m in rig.said("info", kind="error") if "histori" in m]
-
-    assert heard() == []
+    assert about_history(rig) == []
     rig.until(T + timedelta(minutes=8), every=20)
-    [text] = heard()
+    [text] = about_history(rig)
     assert "EURUSD: za malo historii" in text
     assert "Max. bars in chart" in text
     assert "XAUUSD" not in text
     rig.until(at("11:00", day=12), every=600)
-    assert heard() == [text]  # the broker may have no more, so it is said once a month
+    assert about_history(rig) == [text]  # the broker may have no more, so it is said once a month
     assert shut(rig) == []
-    first -= timedelta(days=60)  # the owner has done what the message asked for
+    short.clear()  # the owner has done what the message asked for
     rig.until(at("16:59", day=12), every=600)
     rig.wait(180, every=2)
     rig.until(at("18:30", day=12), every=300)
-    assert heard() == [text, "historii cen wystarcza juz wszystkim strategiom"]
+    assert about_history(rig) == [text, ENOUGH]
+
+
+@pytest.mark.parametrize("way", ["experiments off", "suspended"])
+def test_a_strategy_that_may_not_trade_any_more_has_not_got_its_history(make, monkeypatch, way):
+    rig = make()
+    rig.study(
+        trial(Wish(at="14:00", memory=60), market="EURUSD", name="a"),
+        trial(Wish(at="14:00")),
+        verdict="EXPERIMENT",
+    )
+    rig.demo()
+    switches.set_experiments(rig.db, True, actor="cli", now=rig.clock.now())
+    short = shorten(rig, monkeypatch, "EURUSD")
+    rig.start()
+    rig.wait(17 * 60, every=10)
+    [text] = about_history(rig)
+    if way == "experiments off":
+        switches.set_experiments(rig.db, False, actor="cli", now=rig.clock.now())
+    else:
+        [euro_only] = [e.id for e in registry.entries(rig.db) if "gold" not in e.id]
+        registry.suspend(rig.db, euro_only, actor="cli", now=rig.clock.now(), reason="traci")
+    rig.wait(20 * 60, every=10)
+    assert about_history(rig) == [text]
+    short.clear()
+    rig.api.kill()
+    rig.wait(20 * 60, every=10)
+    assert about_history(rig) == [text, ENOUGH]
+
+
+def test_a_history_that_remains_too_short_is_not_told_again_when_another_one_comes(make, monkeypatch):
+    rig = make()
+    rig.study(
+        trial(Wish(at="14:00", memory=60), market="EURUSD", name="a"),
+        trial(Wish(at="14:00", memory=60), name="b"),
+        trial(Wish(at="14:00"), name="c"),
+    )
+    rig.demo()
+    short = shorten(rig, monkeypatch, "EURUSD", "XAUUSD")
+    rig.start()
+    rig.wait(17 * 60, every=10)
+    [text] = about_history(rig)
+    assert "EURUSD" in text
+    assert "XAUUSD" in text
+    short.remove("XAUUSD")
+    rig.api.kill()
+    rig.wait(40 * 60, every=10)
+    assert about_history(rig) == [text]
+
+
+def test_a_history_that_has_been_repaired_is_noticed_when_the_terminal_is_back(make, monkeypatch):
+    """The message asks for a new start of the terminal, and its owner waits for a sign."""
+    rig = make()
+    rig.study(trial(Wish(at="14:00", memory=60), market="EURUSD", name="a"), trial(Wish(at="14:00")))
+    rig.demo()
+    short = shorten(rig, monkeypatch, "EURUSD")
+    rig.start()
+    rig.until(at("12:30"), every=20)
+    short.clear()
+    rig.api.kill()
+    rig.wait(120, every=5)
+    assert about_history(rig)[-1] == ENOUGH
+
+
+def test_only_the_strategy_that_needs_more_history_is_said_to_rest(make, monkeypatch):
+    """Another one needs fewer days and trades in the same market."""
+    rig = make()
+    rig.study(
+        trial(Wish(at="14:00", memory=60), market="EURUSD", name="a"),
+        trial(Wish(at="10:15", hold="12:00", stop=0.002), market="EURUSD", name="b"),
+    )
+    rig.demo()
+    shorten(rig, monkeypatch, "EURUSD")
+    rig.start()
+    rig.until(at("10:17"), every=5)
+    assert rig.held() == ["EURUSD"]
+    [text] = about_history(rig)
+    assert "strategie, ktorym brakuje cen, nie szukaja tam sygnalow" in text
 
 
 def test_the_owner_hears_that_the_history_of_a_market_does_not_come(make, monkeypatch):
@@ -2535,7 +2725,7 @@ def test_the_owner_hears_that_the_history_of_a_market_does_not_come(make, monkey
     rig.start()
     rig.until(T + timedelta(minutes=8), every=20)
     [text] = [m for m in rig.said("warning", kind="error") if "EURUSD" in m]
-    assert "strategie nie szukaja tam sygnalow" in text
+    assert "nie szukaja tam sygnalow" in text
     assert "desk doctor" in text
     assert "Max. bars" not in text
 

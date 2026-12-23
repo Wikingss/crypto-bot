@@ -70,16 +70,23 @@ def release(db: Database, state_dir: Path, *, actor: str, now: datetime, reason:
     """All or nothing: while a file still holds the switch, nobody may read that it is released."""
     if not reason.strip():
         raise ValueError("podaj powod wznowienia")
-    with db.write() as con:
-        set_control(con, "kill", "off", actor=actor, now=now, reason=reason)
-        for file in kill_files(state_dir):
-            try:
-                if file.is_dir():
-                    file.rmdir()
-                else:
-                    file.unlink(missing_ok=True)
-            except OSError as exc:
-                raise ValueError(f"wylacznik jest nadal wcisniety, usun recznie: {file}") from exc
+    gone, released = list[Path](), False
+    try:
+        with db.write() as con:
+            set_control(con, "kill", "off", actor=actor, now=now, reason=reason)
+            for file in kill_files(state_dir):
+                try:
+                    if file.is_dir():
+                        file.rmdir()
+                    else:
+                        file.unlink(missing_ok=True)
+                except OSError as exc:
+                    raise ValueError(f"wylacznik jest nadal wcisniety, usun recznie: {file}") from exc
+                gone.append(file)
+        released = True
+    finally:
+        for file in gone if not released else ():  # the last step of the change can fail as well
+            file.touch()
 
 
 def experiments(db: Database) -> bool:

@@ -1,5 +1,7 @@
 """Operator switches. Anything unreadable means the safe position."""
 
+import sqlite3
+from contextlib import contextmanager
 from datetime import UTC, datetime
 
 import pytest
@@ -93,6 +95,26 @@ def test_release_needs_a_reason_and_clears_both(db, tmp_path):
     assert switches.killed(db, tmp_path) == ""
     kinds = [(e.actor, e.payload["key"], e.payload["value"]) for e in db.events(kind="control")]
     assert kinds == [("cli", "kill", "off"), ("panel", "kill", "on")]
+
+
+def test_a_release_that_cannot_be_written_down_leaves_the_switch_as_it_was(db, tmp_path, monkeypatch):
+    """Somebody has been reading for so long that the last step of the change is not done."""
+    names = {"KILL", "KILL.txt"}
+    for name in names:
+        (tmp_path / name).touch()
+    whole = Database.write
+
+    @contextmanager
+    def busy(self):
+        with whole(self) as con:
+            yield con
+            raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(Database, "write", busy)
+    with pytest.raises(sqlite3.OperationalError):
+        switches.release(db, tmp_path, actor="cli", now=NOW, reason="juz dobrze")
+    assert {p.name for p in switches.kill_files(tmp_path)} == names
+    assert switches.killed(db, tmp_path) != ""
 
 
 def test_an_empty_folder_stops_the_desk_and_is_released_like_a_file(db, tmp_path):

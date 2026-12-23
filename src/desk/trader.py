@@ -9,6 +9,7 @@ the positions and ends it, because a desk that does not work must not hold anyth
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import traceback
 from collections.abc import Iterator, Mapping, Sequence
@@ -158,6 +159,8 @@ class Trader:
         self._lost_told = False
         self._gate: tuple[bool | None, datetime] = None, datetime.min.replace(tzinfo=UTC)
         """May something be opened, and since when is it so? None: no, and the owner has heard why."""
+        self._reasons: dict[str, datetime] = {}
+        """What keeps the gate shut, and since when."""
         self._timeless = False
         """The terminal answers, and only the time of its server is not known."""
         self._exit: Exit | None = None
@@ -203,7 +206,7 @@ class Trader:
         self._again = self._day_again = now
         self._lost, self._outage = self._lost and now, self._outage and now
         self._mute, self._asked = self._mute and now, self._asked and now
-        self._gate = self._gate[0], now
+        self._gate, self._reasons = (self._gate[0], now), dict.fromkeys(self._reasons, now)
         if self._day is not None:
             self._day.again.update(dict.fromkeys(self._day.again, now))
             self._day.lacking.update(dict.fromkeys(self._day.lacking, now))
@@ -244,6 +247,9 @@ class Trader:
             self._market.connect()
             self._reached = self._used = True
             self._timeless, self._exit, self._gone = False, None, False
+            if (day := self._day) is not None:
+                for market in day.unread:  # its owner may have started the terminal anew to repair that
+                    day.again.pop(market, None)
 
     def _compare(self, books: _Books) -> None:
         """Lay the books beside what the broker has."""
@@ -889,8 +895,9 @@ class Trader:
         if day:
             pulses = {m: p.trouble for m, p in day.pulses.items() if p.trouble}
             troubles = pulses | lacking | day.signals.troubles
+            enough = bool(entries) and not day.signals.lacking(entries, day.unread, now)
             self._tell_about_prices(day, now)
-            self._tell_about_history(day, lacking, blocked, now)
+            self._tell_about_history(day, lacking, blocked, now, enough=enough)
         self._tell_about_the_gate(blocked, now)
         details = [t if m in t else f"{m}: {t}" for m, t in troubles.items()]
         if day and day.absent:
@@ -909,9 +916,12 @@ class Trader:
             self._say("error", f"{text} rynku, sprawdz terminal i zegar", ref=ref, severity="warning")
 
     def _tell_about_history(
-        self, day: _Day, lacking: Mapping[str, str], blocked: Sequence[Check], now: datetime
+        self, day: _Day, lacking: Mapping[str, str], blocked: Sequence[Check], now: datetime, *, enough: bool
     ) -> None:
-        """A strategy that is never asked looks like one that finds nothing."""
+        """A strategy that is never asked looks like one that finds nothing.
+
+        `lacking` is about those that may trade, and `enough` about all of them.
+        """
         for market in day.lacking.keys() - lacking.keys():
             del day.lacking[market]
         ref, long = "phone:history", list[str]()
@@ -920,45 +930,56 @@ class Trader:
                 long.append(market)
         if any(c.name == "history" for c in blocked):
             return  # no strategy can be asked at all, and `_tell_about_the_gate` says so
-        if long and self._is_news(ref, long, now - _HISTORY_AGAIN):
+        if long and not self._told(ref, now - _HISTORY_AGAIN).issuperset(long):
             text = "; ".join(f"{m}: {lacking[m]}" for m in long)
-            text += ". Dopoki to trwa, strategie nie szukaja tam sygnalow. "
+            text += ". Dopoki to trwa, strategie, ktorym brakuje cen, nie szukaja tam sygnalow. "
             if any(m in day.tapes for m in long):  # the terminal has given what it has
                 text += "Ustaw w terminalu Opcje > Wykresy > Max. bars in chart na Unlimited i uruchom go"
                 text += " ponownie. "
             self._say("error", f"{text}Sprawdz: desk doctor", ref=ref, severity="warning", trouble=long)
-        elif not lacking and now - day.begun >= _ALARM and self._in_trouble(ref):
+        elif enough and now - day.begun >= _ALARM and self._in_trouble(ref):
             self._say("error", "historii cen wystarcza juz wszystkim strategiom", ref=ref, trouble=[])
 
     def _tell_about_the_gate(self, blocked: Sequence[Check], now: datetime) -> None:
-        """A shut gate is safe, but its owner may wait for weeks for a trade that cannot come."""
-        why = [c for c in blocked if c.name not in _TOLD]
+        """A shut gate is safe, but its owner may wait for weeks for a trade that cannot come.
+
+        Every reason counts from its own beginning. One that has only just come is not worth a message,
+        and one that has been told is not told again because another one has come or gone.
+        """
+        why = [(_kind(c), c.detail) for c in blocked if c.name not in _TOLD]
         may = None if not _trading(now) or (blocked and not why) else not why
         if may is not self._gate[0]:
-            self._gate = may, now
+            self._gate, self._reasons = (may, now), {}
+        self._reasons = {kind: self._reasons.get(kind, now) for kind, _ in why}
         ref, lasts = "phone:gate", now - self._gate[1]
         if may is None or lasts < _ALARM:
             return
         if may:
             if self._in_trouble(ref):
                 self._say("error", "znowu mozna otwierac pozycje", ref=ref, trouble=[])
-        elif self._is_news(ref, names := sorted({c.name for c in why}), opening(trading_day(now))):
-            since = f"od {lasts.total_seconds() / 60:.0f} min" if not self._in_trouble(ref) else "nadal"
-            text = f"{since} nic nie moze sie otworzyc: {'; '.join(c.detail for c in why)}"
-            self._say("error", text, ref=ref, severity="warning", trouble=names)
+            return
+        told = self._told(ref, opening(trading_day(now)))
+        long = {kind for kind, since in self._reasons.items() if now - since >= _ALARM}
+        if not long and not told:  # ever other reasons, none for long, and together they let nothing through
+            long = set(self._reasons)
+        if not told.issuperset(long):
+            since = "nadal" if self._in_trouble(ref) else f"od {lasts.total_seconds() / 60:.0f} min"
+            reasons = "; ".join(text for kind, text in why if kind in long)
+            text = f"{since} nic nie moze sie otworzyc: {reasons}"
+            self._say("error", text, ref=ref, severity="warning", trouble=sorted(long))
 
     def _in_trouble(self, ref: str) -> bool:
         """Has the owner last heard that something is wrong, and not yet that it is over?"""
         return any(e.payload["trouble"] for e in self._db.events(ref=ref, limit=1))
 
-    def _is_news(self, ref: str, trouble: Sequence[str], begin: datetime) -> bool:
-        """Is this another trouble than those told since `begin`, or one that was over in between?"""
-        for told in self._db.events(ref=ref, limit=50):
-            if told.ts < begin or not told.payload["trouble"]:
-                return True
-            if told.payload["trouble"] == trouble:
-                return False
-        return True
+    def _told(self, ref: str, begin: datetime) -> set[str]:
+        """What the owner has heard of since `begin`, unless it has been over in between."""
+        told = set[str]()
+        for message in self._db.events(ref=ref, limit=50):
+            if message.ts < begin or not message.payload["trouble"]:
+                break
+            told.update(message.payload["trouble"])
+        return told
 
     def _blocked(
         self,
@@ -967,8 +988,10 @@ class Trader:
         admitted: Sequence[Entry],
         lacking: Mapping[str, str],
     ) -> Iterator[Check]:
-        """Everything that keeps every order from being sent now."""
-        yield from (c for c in gate.standing(desk) if not c.ok)
+        """Everything that keeps every order from being sent now, one reason at a time."""
+        yield from (c for c in gate.standing(desk) if not c.ok and c.name != "books")
+        yield from (Check("books", False, doubt) for doubt in desk.doubts)
+        wanted = admitted or entries
         if not admitted:
             yield from dict.fromkeys(gate.admitted(desk, e) for e in entries)
         if not entries:
@@ -977,10 +1000,11 @@ class Trader:
         elif (day := self._day) is None:
             if self._day_trouble:
                 yield Check("symbol", False, self._day_trouble)
-        elif day.absent and not (day.tapes or day.unread):
-            yield Check("symbol", False, f"bez instrumentu: {', '.join(day.absent)}")
-        elif lacking and not day.signals.able(admitted, desk.now):
-            yield Check("history", False, "; ".join(f"{m}: {why}" for m, why in lacking.items()))
+        elif not day.signals.able(wanted, desk.now):
+            yield from (Check("history", False, f"{m}: {why}") for m, why in lacking.items())
+            markets = {unit.symbol for entry in wanted for unit in entry.trial.units}
+            if absent := [m for m in day.absent if m in markets]:
+                yield Check("symbol", False, f"bez instrumentu: {', '.join(absent)}")
 
     def _positions(self, holdings: Sequence[Holding]) -> Iterator[board.PositionView]:
         for h in holdings:
@@ -1041,6 +1065,11 @@ class Trader:
         if pauses:
             return f"przerwa: {', '.join(dict.fromkeys(pauses))}"
         return "" if now < day.tapes[market].closes(trading_day(now)) else "koniec handlu na dzisiaj"
+
+
+def _kind(reason: Check) -> str:
+    """The same as long as the reason lasts: its text can count the seconds."""
+    return f"{reason.name}: {re.sub(r'\d', '', reason.detail)}"
 
 
 def _trading(now: datetime) -> bool:
