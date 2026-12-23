@@ -125,8 +125,9 @@ class Desk:
         self, db: Database, folder: Path, now: datetime, secrets: Secrets = REACHABLE, **settings: object
     ) -> None:
         self.db, self.clock, self.internet = db, FakeClock(now), Internet()
+        nowhere = {"terminal": str(folder / "MT5" / "terminal64.exe")}  # never the one of this computer
         self.ctx = Context(
-            settings=Settings.model_validate({**settings, "home": folder}),
+            settings=Settings.model_validate({"broker": nowhere, **settings, "home": folder}),
             secrets=secrets,
             db=db,
             store=BarStore(folder / "bars"),
