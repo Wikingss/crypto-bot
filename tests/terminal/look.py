@@ -151,8 +151,9 @@ def configure(login=0, server=""):
 
 def package():
     """What the package itself takes and gives. It reads an order before it looks for a terminal."""
+    say("offered:", *(n for n in dir(mt5) if not n.isupper()))
     for kind in tuple.__subclasses__():
-        if hasattr(kind, "n_fields") and "MetaTrader5" in f"{kind.__module__} {kind.__qualname__} {kind!r}":
+        if hasattr(kind, "n_fields") and kind.__module__ not in ("sys", "time", "os", "posix", "nt"):
             fields = [k for k, v in vars(kind).items() if type(v).__name__ == "member_descriptor"]
             say(f"{kind.__module__}.{kind.__qualname__}", kind.n_fields, *fields)
     order = {
