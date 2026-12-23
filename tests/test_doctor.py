@@ -543,7 +543,7 @@ def test_the_share_of_the_studied_signals_that_fits_is_told_for_every_market(des
     assert check.detail == (
         "uwaga: zloto to GOLD.mini, najmniejsza pozycja 0.01 lota (0.1 oz), limit na transakcje 2.50 USD;"
         " przy obecnej zmiennosci miesci sie w nim: zloto 100% sygnalow, SPXUSD (US500) 67%,"
-        " NSXUSD (US100) 10%, razem okolo 18 sygnalow miesiecznie; reszta bedzie odrzucana,"
+        " NSXUSD (US100) 10%, razem co najmniej 18 sygnalow miesiecznie; reszta bedzie odrzucana,"
         " pomoze mniejszy kontrakt albo wieksze saldo konta demo; broker nie ma: GRXEUR"
     )
 
@@ -602,6 +602,28 @@ def test_nothing_is_concluded_from_the_other_markets_while_one_does_not_answer(d
     assert "zloto 0% sygnalow; pomoze mniejszy kontrakt" in detail
     assert "nie wiadomo: SPXUSD (swiece US500" in detail
     assert "nie zawrze" not in detail
+
+
+def test_a_sum_without_all_the_markets_is_not_called_the_whole(desk):
+    publish(desk, "EXPERIMENT", markets=["XAUUSD", "SPXUSD"])
+    measured(desk, XAUUSD=[0.1, 0.1], SPXUSD=[0.1, 0.1])
+    small_contracts(desk)
+    assert "SPXUSD (US500) 100%, razem okolo 20 sygnalow miesiecznie" in desk.checks()["symbols"].detail
+    keep_minutes(desk, -1, "US500")
+    assert "zloto 100% sygnalow, razem co najmniej 10 sygnalow" in desk.checks()["symbols"].detail
+
+
+def test_a_market_that_the_broker_calls_by_another_name_may_be_the_one_that_fits(desk):
+    """Nobody should change the broker before the name has been typed in."""
+    publish(desk, "EXPERIMENT", markets=["XAUUSD", "GRXEUR"])
+    measured(desk, XAUUSD=[0.7, 9.0], GRXEUR=[0.1, 0.1])
+    small_contracts(desk)
+    detail = desk.checks()["symbols"].detail
+    assert "zloto 0% sygnalow; pomoze mniejszy kontrakt" in detail
+    assert detail.endswith("broker nie ma: GRXEUR")
+    desk.api.add("Niemcy", 24_000.0, contract=1.0, profit="EUR")
+    desk.configure("symbols", GRXEUR="Niemcy")
+    assert "GRXEUR (Niemcy) 100%, razem okolo 10 sygnalow" in desk.checks()["symbols"].detail
 
 
 @pytest.mark.parametrize("code", ["inny", None])
@@ -1104,7 +1126,7 @@ def long_memory(desk: Desk) -> int:
 
 def test_a_market_with_less_history_than_its_strategies_need_is_told(desk):
     """The desk would never ask them there, and nobody would know why no signal comes."""
-    needed = long_memory(desk)
+    needed, whole = long_memory(desk), desk.api.copy_rates_range
     keep_minutes(desk, 90, "US500")
     check = desk.checks()["history"]
     assert check.ok  # gold and the other markets can be traded all the same
@@ -1112,6 +1134,9 @@ def test_a_market_with_less_history_than_its_strategies_need_is_told(desk):
     assert f"SPXUSD (US500) 90 dni z potrzebnych {needed}" in check.detail
     assert "NSXUSD" not in check.detail
     assert "Max. bars in chart" in check.detail
+    desk.api.copy_rates_range = whole
+    desk.api.first_bar = NOW - timedelta(days=70)  # what the terminal has at most without that setting
+    assert "potrzeba 200: ustaw Tools > Options" in desk.failures()["history"]
 
 
 @pytest.mark.parametrize("weekend", [0, 3])
@@ -1122,13 +1147,40 @@ def test_a_market_with_as_much_history_as_the_trader_wants_is_no_remark(desk, we
     assert re.fullmatch(r"co najmniej \d+ dni swiec minutowych zlota, na innych rynkach tez dosyc", told)
 
 
-def test_a_market_whose_history_cannot_be_read_is_told_in_one_place(desk):
-    long_memory(desk)
+def test_a_market_whose_history_cannot_be_read_is_not_said_to_have_enough(desk):
+    """The reason is told once, by `symbols`."""
+    needed = long_memory(desk)
     measured(desk, SPXUSD=[0.4, 0.4])
     keep_minutes(desk, -1, "US500")
     found = desk.checks()
     assert "nie wiadomo: SPXUSD (swiece US500" in found["symbols"].detail
-    assert "SPXUSD" not in found["history"].detail
+    told = found["history"].detail
+    assert told.endswith(" dni swiec minutowych zlota; nie wiadomo, ile maja: SPXUSD (US500)")
+    assert not told.startswith("uwaga")
+    keep_minutes(desk, 90, "US100")
+    told = desk.checks()["history"].detail
+    assert f"NSXUSD (US100) 90 dni z potrzebnych {needed}" in told
+    assert told.endswith("; nie wiadomo, ile maja: SPXUSD (US500)")
+
+
+def test_a_history_that_is_still_coming_is_waited_for_and_not_repaired(desk):
+    """A new start of the terminal would only break off what it is doing."""
+    long_memory(desk)
+    whole, begun = desk.api.copy_rates_range, desk.clock.now()
+
+    def slowly(symbol, *args):
+        bars, waited = whole(symbol, *args), desk.clock.now() - begun
+        first = begun - timedelta(days=30) - waited * 8 * 3600  # eight hours more every second
+        return bars[bars["time"] >= first.timestamp()] if symbol == "US500" else bars
+
+    desk.api.copy_rates_range = slowly
+    detail = desk.checks()["history"].detail
+    assert "SPXUSD (US500)" in detail
+    assert "sprobuj za kilka minut); gdy to nie minie, ustaw Tools > Options > Charts > Max. bars" in detail
+    desk.api.copy_rates_range = whole
+    keep_minutes(desk, 90, "XAUUSD")
+    assert "potrzeba 200 (swiece XAUUSD: " in desk.failures()["history"]
+    assert "; gdy to nie minie, ustaw Tools > Options" in desk.failures()["history"]
 
 
 def test_a_history_with_holes_is_found(desk):

@@ -13,7 +13,7 @@ import sqlite3
 import struct
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -87,10 +87,12 @@ _DEAR = 2.0
 _MORE = 1.1
 #: Sessions that may be missing in the history: a broker can stay closed on a local holiday.
 _HOLES = 3
+#: What to do when the terminal has minutes of only a short time.
+_LENGTHEN = "ustaw Tools > Options > Charts > Max. bars in chart na Unlimited i uruchom terminal ponownie"
 #: Local servers through which any program, also a language model, could place orders past the desk.
 _MCP_PORTS = {
-    22345: "w MetaEditorze (Narzedzia > Opcje > MCP)",
-    22346: "w terminalu (Narzedzia > Opcje > MCP, Enable internal server)",
+    22345: "w MetaEditorze (Tools > Options > MCP)",
+    22346: "w terminalu (Tools > Options > MCP, Enable internal server)",
 }
 #: Troubles of the service of the language models that need nobody's help.
 _PASSES = {"connection", "timeout", "rate_limit", "overloaded", "server"}
@@ -318,8 +320,8 @@ class _Exam:
             raise _Problem("terminal nie ma polaczenia z serwerem brokera")
         if not self._state.trade_allowed:
             raise _Problem(
-                "handel automatyczny jest wylaczony: wlacz przycisk Algo Trading, a w Opcje > Expert"
-                " Advisors zezwol na handel z Pythona"
+                "handel automatyczny jest wylaczony: wlacz przycisk Algo Trading, a w Tools > Options >"
+                " Expert Advisors zezwol na handel z Pythona"
             )
         return f"polaczony z brokerem, handel automatyczny wlaczony, ping {self._state.ping_ms:.0f} ms"
 
@@ -539,16 +541,16 @@ class _Exam:
         )
         if stake.eased:
             text += ", polowa zwyklego, bo system stracil juz polowe dozwolonego obsuniecia"
-        parts = [text]
+        parts, lacking = [text], [market for market in self._needed if market not in self._choices]
         if shares:
-            told = _told(shares, monthly, sure=not unknown)
+            told = _told(shares, monthly, sure=not unknown and not lacking)
             parts.append(f"przy obecnej zmiennosci miesci sie w nim: {told}")
         few = bool(shares) and min(shares.values()) < _FEW
         if few and stake.limit:  # for a part that is gone no contract is small enough
             larger = "wieksze capital w desk.toml" if stake.beyond else "wieksze saldo konta demo"
             rest = "reszta bedzie odrzucana, " if monthly else ""
             parts.append(f"{rest}pomoze mniejszy kontrakt albo {larger}")
-        if lacking := [market for market in self._needed if market not in self._choices]:
+        if lacking:
             parts.append(f"broker nie ma: {', '.join(lacking)}")
         if unknown:
             parts.append(f"nie wiadomo: {', '.join(unknown)}")
@@ -602,40 +604,44 @@ class _Exam:
     def history(self) -> str:
         bars, _, reason = self._hours(GOLD)
         known, today = set(bars.day.tolist()), trading_day(self._ctx.clock.now()).toordinal()
-        length, more = today - min(known), "Opcje > Wykresy > Max. bars in chart na Unlimited"
+        length = today - min(known)
         if length < HISTORY.days:
-            raise _Problem(
-                f"terminal ma tylko {length} dni swiec minutowych zlota, potrzeba {HISTORY.days}: ustaw"
-                f" {more} i uruchom terminal ponownie{f' ({reason})' if reason else ''}"
-            )
+            text = f"terminal ma tylko {length} dni swiec minutowych zlota, potrzeba {HISTORY.days}"
+            then = f" ({reason}); gdy to nie minie, " if reason else ": "
+            raise _Problem(f"{text}{then}{_LENGTHEN}")
         holes = [d for d in range(min(known), today) if d not in known and is_session(date.fromordinal(d))]
         if len(holes) > _HOLES:
             raise _Problem(
                 f"w swiecach minutowych zlota brakuje {len(holes)} sesji, pierwsza to"
                 f" {date.fromordinal(holes[0])}: otworz w terminalu wykres M1 zlota i sprobuj za kilka minut"
             )
-        text, others = f"co najmniej {length} dni swiec minutowych zlota", self._lengths()
-        if short := [told for told in others if told]:
-            return (
+        text = f"co najmniej {length} dni swiec minutowych zlota"
+        others = [market for market in self._needed if market != GOLD and market in self._choices]
+        short, unread = self._lengths(others)
+        if short:
+            found = ", ".join(f"{what} ({why})" if why else what for what, why in short.items())
+            text = (
                 f"uwaga: {text}, ale na innych rynkach za malo, wiec czesc strategii nie szuka tam sygnalow:"
-                f" {', '.join(short)}; ustaw {more} i uruchom terminal ponownie"
+                f" {found}; {'gdy to nie minie, ' if any(short.values()) else ''}{_LENGTHEN}"
             )
-        return f"{text}, na innych rynkach tez dosyc" if others else text
+        elif others and not unread:
+            text += ", na innych rynkach tez dosyc"
+        return f"{text}; nie wiadomo, ile maja: {', '.join(unread)}" if unread else text
 
-    def _lengths(self) -> list[str]:
-        """For every other market of the strategies what is lacking there by the rule of the trader, or
-        nothing."""
-        now, found = self._ctx.clock.now(), list[str]()
-        for market, days in self._needed.items():
-            if market == GOLD or market not in self._choices:
-                continue
+    def _lengths(self, markets: Sequence[str]) -> tuple[dict[str, str], list[str]]:
+        """What is lacking in these markets by the rule of the trader, with the reason if there is one, and
+        the markets of which nobody knows it."""
+        now, short, unread = self._ctx.clock.now(), dict[str, str](), list[str]()
+        for market in markets:
+            days = self._needed[market]
             try:
-                first = self._hours(market).first
-            except (BrokerError, _Problem):  # told by `symbols`
+                _, first, reason = self._hours(market)
+            except (BrokerError, _Problem):  # `symbols` tells why
+                unread.append(self._name(market))
                 continue
-            short = f"{self._name(market)} {(now - first).days} dni z potrzebnych {days}"
-            found.append("" if reaches(first, days, now) else short)
-        return found
+            if not reaches(first, days, now):
+                short[f"{self._name(market)} {(now - first).days} dni z potrzebnych {days}"] = reason
+        return short, unread
 
     def foreign_positions(self) -> str:
         rows = self._ctx.db.query(
@@ -727,11 +733,13 @@ def _told(shares: dict[str, float], monthly: float, *, sure: bool) -> str:
     """Which part of the signals of every market fits, and how many that makes in a month. Not all of them
     become trades: on a larger account the other limits stop four of ten.
 
-    Without all the markets nobody can be `sure` that there are only a few, or none.
+    Without all the markets nobody can be `sure` that there are only a few, or none, and the sum is only
+    the least that it can be.
     """
     each = ", ".join(f"{name} {share:.0%}" for name, share in shares.items()).replace("%", "% sygnalow", 1)
     if monthly >= 2:
-        return f"{each}, razem okolo {monthly:.0f} sygnalow miesiecznie"
+        about = "okolo" if sure else "co najmniej"
+        return f"{each}, razem {about} {monthly:.0f} sygnalow miesiecznie"
     if not sure:
         return each
     if monthly > 0:

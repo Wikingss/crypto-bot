@@ -934,8 +934,8 @@ class Trader:
             text = "; ".join(f"{m}: {lacking[m]}" for m in long)
             text += ". Dopoki to trwa, strategie, ktorym brakuje cen, nie szukaja tam sygnalow. "
             if any(m in day.tapes for m in long):  # the terminal has given what it has
-                text += "Ustaw w terminalu Opcje > Wykresy > Max. bars in chart na Unlimited i uruchom go"
-                text += " ponownie. "
+                text += "Ustaw w terminalu Tools > Options > Charts > Max. bars in chart na Unlimited"
+                text += " i uruchom go ponownie. "
             self._say("error", f"{text}Sprawdz: desk doctor", ref=ref, severity="warning", trouble=long)
         elif enough and now - day.begun >= _ALARM and self._in_trouble(ref):
             self._say("error", "historii cen wystarcza juz wszystkim strategiom", ref=ref, trouble=[])

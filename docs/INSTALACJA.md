@@ -64,10 +64,10 @@ To warunki ze stron brokerów z grudnia 2026, niesprawdzone w terminalu.
 
 | Rynek | Dobra najmniejsza pozycja | Za duża |
 |---|---|---|
-| Złoto | 0,01 uncji: wszystkie sygnały | 0,1 uncji: 26%, od sierpnia 54% |
-| S&P 500 | 0,05 USD na punkt: 94% | 0,10 USD na punkt: 31% |
-| Nasdaq 100 | 0,01 USD na punkt: 85% | 0,02 USD na punkt: 28% |
-| DAX | 0,01 USD na punkt: 98% | 0,02 USD na punkt: 41% |
+| Złoto | 0,01 uncji: wszystkie sygnały | 0,1 uncji: 36%, od sierpnia 54% |
+| S&P 500 | 0,05 USD na punkt: 94% | 0,10 USD na punkt: 33% |
+| Nasdaq 100 | 0,01 USD na punkt: 84% | 0,02 USD na punkt: 27% |
+| DAX | 0,01 USD na punkt: 98% | 0,02 USD na punkt: 49% |
 
 W terminalu policzysz to tak: prawy przycisk na instrumencie, **Specification**, potem **Contract size** razy **Minimal volume**. Gdy na indeksach wychodzi 1 USD na punkt, a złoto jest od 1 uncji, konto 1000 USD nie zawrze ani jednej transakcji.
 
@@ -163,7 +163,7 @@ powershell -ExecutionPolicy Bypass -File C:\desk\deploy\windows\install.ps1
 
 ## 6. Kontrola
 
-Zrób ją, gdy złoto jest w obrocie: od poniedziałku 0:00 do piątku 23:00, poza przerwą między 23:00 a 24:00. W nowym oknie PowerShell:
+Zrób ją, gdy złoto jest w obrocie: od poniedziałku 0:00 do piątku 23:00, poza przerwą między 23:00 a 24:00. 24 grudnia handel złotem kończy się wcześniej, a 25 grudnia i 1 stycznia go nie ma. W nowym oknie PowerShell:
 
 ```powershell
 desk doctor
@@ -176,7 +176,7 @@ Przeczytaj też linie z `uwaga`. Najważniejsza jest `symbols`. Mówi, jaka czę
 | W linii `symbols` | Co znaczy |
 |---|---|
 | `zloto 50% sygnalow` | przy połowie sygnałów na złocie najmniejsza pozycja mieści się w limicie, resztę system odrzuci |
-| `razem okolo 14 sygnalow miesiecznie` | tyle sygnałów w miesiącu zmieści się na koncie, jeśli będzie ich tyle co w latach 2024–2026; transakcji będzie mniej, bo część zatrzymają inne zasady, na przykład limit pozycji otwartych naraz |
+| `razem okolo 14 sygnalow miesiecznie` | tyle sygnałów w miesiącu zmieści się na koncie, jeśli będzie ich tyle co w latach 2024–2026; transakcji będzie mniej, bo część zatrzymają inne zasady, na przykład limit pozycji otwartych naraz; `co najmniej` zamiast `okolo` znaczy, że któregoś rynku w tej sumie brakuje |
 | `wiec system nie zawrze zadnej transakcji` | najmniejsza pozycja jest wszędzie za duża |
 | `broker nie ma: …` | system nie znalazł tego rynku; jeśli broker nazywa go inaczej, wpisz tę nazwę w `desk.toml` |
 | `nie wiadomo: …` | broker nie podał warunków albo historii tego rynku, powód stoi w nawiasie; otwórz wykres M1 tego rynku, odczekaj kilka minut i powtórz `desk doctor` |
@@ -187,7 +187,7 @@ Program używa własnych nazw: `XAUUSD` to złoto, `SPXUSD` to S&P 500, `NSXUSD`
 GRXEUR = "DE30"
 ```
 
-Gdy system nie zawrze żadnej transakcji albo na każdym rynku wychodzi po kilka procent, zmień brokera albo typ konta teraz, nie po miesiącu.
+Brokera oceniaj dopiero wtedy, gdy w linii nie ma już `nie wiadomo`, a rynków z `broker nie ma` naprawdę nie ma w terminalu. Gdy system nie zawrze żadnej transakcji albo na każdym rynku wychodzi po kilka procent, zmień brokera albo typ konta teraz, nie po miesiącu.
 
 Linia `spreads` porównuje zwykły spread tego brokera z ostatnich czterech tygodni z tym z badania, który stoi w nawiasie. Gdy pisze `ponad dwa razy wiekszy niz w badaniu`, koszty mogą zjeść cały wynik. Poszukaj wtedy tańszego brokera.
 
@@ -290,7 +290,7 @@ Włącz zlecenia. Program powtórzy wszystkie kontrole i poprosi o przepisanie n
 desk mode demo
 ```
 
-Zgoda dotyczy tylko tego rachunku. Gdy wpiszesz w `desk.toml` inny, uruchom najpierw `install.ps1`: system wróci do symulacji. Potem powtórz `desk try-order` i `desk mode demo`.
+Zgoda dotyczy tylko tego rachunku. Gdy chcesz grać na innym, najpierw zaloguj na niego terminal i zaznacz zapisanie hasła. Potem wpisz jego numer i serwer w `desk.toml` i uruchom `install.ps1`: system wróci do symulacji. Na koniec powtórz `desk try-order` i `desk mode demo`.
 
 **Sprawdzenie:** `desk status` pokazuje tryb `DEMO`. Co dalej, jest w [OBSLUGA.md](OBSLUGA.md).
 
