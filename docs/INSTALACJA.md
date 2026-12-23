@@ -290,9 +290,17 @@ Włącz zlecenia. Program powtórzy wszystkie kontrole i poprosi o przepisanie n
 desk mode demo
 ```
 
-Zgoda dotyczy tylko tego rachunku. Gdy chcesz grać na innym, najpierw zaloguj na niego terminal i zaznacz zapisanie hasła. Potem wpisz jego numer i serwer w `desk.toml` i uruchom `install.ps1`: system wróci do symulacji. Na koniec powtórz `desk try-order` i `desk mode demo`.
-
 **Sprawdzenie:** `desk status` pokazuje tryb `DEMO`. Co dalej, jest w [OBSLUGA.md](OBSLUGA.md).
+
+### Zmiana rachunku
+
+Zgoda dotyczy tylko tego jednego rachunku. Gdy chcesz grać na innym demo, zachowaj tę kolejność. Po zalogowaniu terminala na nowy rachunek system nie widzi już pozycji na starym i nikt by ich nie pilnował.
+
+1. Wpisz `desk mode dry`. System zamyka swoje pozycje na starym rachunku i wraca do symulacji.
+2. Zatrzymaj system tak jak w [punkcie 9](#9-próba-generalna), z dopiskiem `-Stop`. Gdy skrypt odmówi, bo coś jest jeszcze otwarte, poczekaj i powtórz.
+3. Zaloguj terminal na nowy rachunek i zaznacz zapisanie hasła.
+4. Wpisz numer i serwer w `desk.toml` i uruchom `install.ps1` bez `-Stop`.
+5. Powtórz `desk try-order` i `desk mode demo`.
 
 ## Gdy coś nie działa
 

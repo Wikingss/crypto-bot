@@ -2328,11 +2328,14 @@ def shut(rig: Rig) -> list[str]:
     return [str(e.payload["message"]) for e in told if e.payload["trouble"]]
 
 
-def foreign(rig: Rig) -> None:
+def foreign(rig: Rig, symbol: str = "XAUUSD") -> None:
     """Somebody trades by hand on the account of the desk."""
+    price = rig.api.symbol_info_tick(symbol).ask
+    levels = {"sl": round(price * 0.97, 1), "tp": round(price * 1.03, 1)}
     rig.api.order_send(
-        {"action": 1, "symbol": "XAUUSD", "type": 0, "volume": 0.01, "price": 3600.18, "magic": 0}
-        | {"sl": 3500.0, "tp": 3700.0, "deviation": 10, "comment": "", "type_time": 0, "type_filling": 0}
+        {"action": 1, "symbol": symbol, "type": 0, "volume": 0.01, "price": price, "magic": 0}
+        | levels
+        | {"deviation": 10, "comment": "", "type_time": 0, "type_filling": 0}
     )
 
 
@@ -2468,6 +2471,25 @@ def test_another_doubt_about_the_books_is_another_reason(make):
     assert "obca pozycja" in shut(rig)[-1]
 
 
+def test_two_markets_whose_names_differ_in_a_digit_are_two_reasons(make):
+    """The owner closes the position that the message names, and the other one keeps the gate shut."""
+    rig = make()
+    for name, price in (("US500", 6800.0), ("US100", 25_000.0)):
+        rig.api.add(name, price, contract=1.0)
+    rig.study(trial(Wish(at="14:00")))
+    rig.demo()
+    rig.start()
+    foreign(rig, "US500")
+    rig.wait(17 * 60, every=5)
+    foreign(rig, "US100")
+    rig.wait(60, every=5)
+    rig.api._open[:] = [p for p in rig.api._open if p.symbol != "US500"]
+    rig.wait(17 * 60, every=5)
+    first, second = shut(rig)
+    assert "US500" in first
+    assert "US100" in second
+
+
 def test_another_objection_to_the_only_strategy_is_another_reason(make):
     """The owner does what the message asks for, and the strategy has been suspended meanwhile."""
     rig = make()
@@ -2498,6 +2520,28 @@ def test_a_gate_that_is_shut_by_ever_other_reasons_is_told(make):
         rig.api.terminal["trade_allowed"] = bool(turn % 2)
         rig.wait(60, every=5)
     assert len(shut(rig)) == 1
+
+
+def test_ever_other_reasons_are_told_also_after_one_that_the_owner_has_repaired(make):
+    """They would believe that everything is well again."""
+    rig = make()
+    rig.study(trial(Wish(at="14:00")), verdict="EXPERIMENT")
+    rig.demo()
+    switches.set_experiments(rig.db, True, actor="cli", now=rig.clock.now())
+    rig.start()
+    rig.api.terminal["trade_allowed"] = False
+    rig.wait(16 * 60, every=5)
+    rig.api.terminal["trade_allowed"] = True
+    for turn in range(40):
+        rig.api._open.clear()
+        if turn % 2:
+            foreign(rig)
+        switches.set_experiments(rig.db, bool(turn % 2), actor="cli", now=rig.clock.now())
+        rig.wait(60, every=5)
+        assert len(shut(rig)) == (1 if turn < 14 else 2) or turn in (14, 15)
+    first, second = shut(rig)
+    assert "handel automatyczny" in first
+    assert "obca pozycja" in second or "eksperymenty wylaczone" in second
 
 
 def test_a_suspended_strategy_does_not_hide_that_the_others_have_no_instrument(make):
@@ -2695,6 +2739,45 @@ def test_a_history_that_has_been_repaired_is_noticed_when_the_terminal_is_back(m
     rig.api.kill()
     rig.wait(120, every=5)
     assert about_history(rig)[-1] == ENOUGH
+
+
+def test_a_question_that_ends_the_connection_is_not_the_first_one_after_it_is_back(make, monkeypatch):
+    """Nobody would look after the other markets any more."""
+    rig = make()
+    rig.study(trial(Wish(at="14:00", memory=60), market="EURUSD", name="a"), trial(Wish(at="10:00")))
+    rig.demo()
+    whole, month = rig.api.copy_rates_range, (rig.clock.now() - timedelta(days=31)).timestamp()
+
+    def ask(symbol, timeframe, since, until):
+        if symbol != "EURUSD" or since >= month:
+            return whole(symbol, timeframe, since, until)
+        rig.clock.advance(minutes=1)  # the terminal fetches old bars, and the package waits no longer
+        rig.api.kill()
+        return rig.api._fail(-10005)
+
+    monkeypatch.setattr(rig.api, "copy_rates_range", ask)
+    rig.start()
+    rig.until(T + timedelta(minutes=1), every=1)
+    assert rig.held() == ["XAUUSD"]
+
+
+def test_a_market_that_is_gone_has_not_got_its_history(make, monkeypatch):
+    """The next day the broker only allows to close positions in it."""
+    rig = make()
+    rig.study(trial(Wish(at="14:00", memory=60), market="EURUSD", name="a"), trial(Wish(at="14:00")))
+    rig.demo()
+    short = shorten(rig, monkeypatch, "EURUSD")
+    rig.start()
+    rig.wait(17 * 60, every=10)
+    [text] = about_history(rig)
+    rig.until(at("16:55"), every=300)
+    rig.api.symbols["EURUSD"]["trade_mode"] = 3
+    rig.until(at("18:40"), every=30)
+    assert about_history(rig) == [text]
+    short.clear()
+    rig.api.symbols["EURUSD"]["trade_mode"] = 4
+    rig.until(at("19:20"), every=30)
+    assert about_history(rig) == [text, ENOUGH]
 
 
 def test_only_the_strategy_that_needs_more_history_is_said_to_rest(make, monkeypatch):

@@ -161,6 +161,8 @@ class Trader:
         """May something be opened, and since when is it so? None: no, and the owner has heard why."""
         self._reasons: dict[str, datetime] = {}
         """What keeps the gate shut, and since when."""
+        self._unheard = datetime.min.replace(tzinfo=UTC)
+        """The owner has heard of none of these reasons since then."""
         self._timeless = False
         """The terminal answers, and only the time of its server is not known."""
         self._exit: Exit | None = None
@@ -206,7 +208,8 @@ class Trader:
         self._again = self._day_again = now
         self._lost, self._outage = self._lost and now, self._outage and now
         self._mute, self._asked = self._mute and now, self._asked and now
-        self._gate, self._reasons = (self._gate[0], now), dict.fromkeys(self._reasons, now)
+        self._gate, self._unheard = (self._gate[0], now), now
+        self._reasons = dict.fromkeys(self._reasons, now)
         if self._day is not None:
             self._day.again.update(dict.fromkeys(self._day.again, now))
             self._day.lacking.update(dict.fromkeys(self._day.lacking, now))
@@ -248,7 +251,9 @@ class Trader:
             self._reached = self._used = True
             self._timeless, self._exit, self._gone = False, None, False
             if (day := self._day) is not None:
-                for market in day.unread:  # its owner may have started the terminal anew to repair that
+                # the owner may have started the terminal anew to repair a history that is too short, but a
+                # question that got no answer waits: perhaps it is what has ended the connection
+                for market in day.unread.keys() - day.failures.keys():
                     day.again.pop(market, None)
 
     def _compare(self, books: _Books) -> None:
@@ -938,7 +943,9 @@ class Trader:
                 text += " i uruchom go ponownie. "
             self._say("error", f"{text}Sprawdz: desk doctor", ref=ref, severity="warning", trouble=long)
         elif enough and now - day.begun >= _ALARM and self._in_trouble(ref):
-            self._say("error", "historii cen wystarcza juz wszystkim strategiom", ref=ref, trouble=[])
+            told = self._told(ref, datetime.min.replace(tzinfo=UTC))
+            if told.isdisjoint(day.absent):  # a market that is gone has not got its history
+                self._say("error", "historii cen wystarcza juz wszystkim strategiom", ref=ref, trouble=[])
 
     def _tell_about_the_gate(self, blocked: Sequence[Check], now: datetime) -> None:
         """A shut gate is safe, but its owner may wait for weeks for a trade that cannot come.
@@ -949,24 +956,27 @@ class Trader:
         why = [(_kind(c), c.detail) for c in blocked if c.name not in _TOLD]
         may = None if not _trading(now) or (blocked and not why) else not why
         if may is not self._gate[0]:
-            self._gate, self._reasons = (may, now), {}
+            self._gate, self._reasons, self._unheard = (may, now), {}, now
         self._reasons = {kind: self._reasons.get(kind, now) for kind, _ in why}
         ref, lasts = "phone:gate", now - self._gate[1]
+        told = self._told(ref, opening(trading_day(now))) if why else set[str]()
+        if not told.isdisjoint(self._reasons):
+            self._unheard = now
         if may is None or lasts < _ALARM:
             return
         if may:
             if self._in_trouble(ref):
                 self._say("error", "znowu mozna otwierac pozycje", ref=ref, trouble=[])
             return
-        told = self._told(ref, opening(trading_day(now)))
         long = {kind for kind, since in self._reasons.items() if now - since >= _ALARM}
-        if not long and not told:  # ever other reasons, none for long, and together they let nothing through
+        if not long and now - self._unheard >= _ALARM:  # ever other ones that together let nothing through
             long = set(self._reasons)
         if not told.issuperset(long):
             since = "nadal" if self._in_trouble(ref) else f"od {lasts.total_seconds() / 60:.0f} min"
             reasons = "; ".join(text for kind, text in why if kind in long)
             text = f"{since} nic nie moze sie otworzyc: {reasons}"
             self._say("error", text, ref=ref, severity="warning", trouble=sorted(long))
+            self._unheard = now
 
     def _in_trouble(self, ref: str) -> bool:
         """Has the owner last heard that something is wrong, and not yet that it is over?"""
@@ -1068,8 +1078,8 @@ class Trader:
 
 
 def _kind(reason: Check) -> str:
-    """The same as long as the reason lasts: its text can count the seconds."""
-    return f"{reason.name}: {re.sub(r'\d', '', reason.detail)}"
+    """The same as long as the reason lasts: its text can count the seconds. US500 is not US100, though."""
+    return f"{reason.name}: {re.sub(r'\b\d+\b', '', reason.detail)}"
 
 
 def _trading(now: datetime) -> bool:
