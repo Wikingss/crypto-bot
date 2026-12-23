@@ -1477,6 +1477,17 @@ def netting(make) -> Rig:
     return made
 
 
+def test_a_closing_that_was_refused_is_tried_again_at_once_also_without_the_books(make):
+    """Only an order without a clear answer may still be on its way."""
+    rig = netting(make)
+    rig.api.script(retcode=10018)
+    (rig.ctx.state_dir / "KILL").touch()
+    rig.wait(1)
+    assert rig.held() == ["XAUUSD"]
+    rig.trader.abandon(RuntimeError("proba"))
+    assert rig.held() == []
+
+
 def test_a_new_process_counts_the_pause_from_a_late_answer(make):
     """The package comes back only after a minute, without an answer, and the server does it later still."""
     rig = netting(make)
@@ -4461,10 +4472,8 @@ def test_a_farewell_tries_as_often_as_there_is_time_for(trading, way, code, time
     assert trading.held() == []
 
 
-def test_what_a_closing_order_has_done_is_looked_at_also_when_it_has_used_up_the_farewell(rig, monkeypatch):
-    """It was carried out at once, and only its answer has been lost."""
-    rig.until(T + timedelta(minutes=5))
-    rig.api.script(retcode=10012, fills_after=0)
+def slow_orders(rig: Rig, monkeypatch) -> None:
+    """The first one uses up the whole farewell."""
     send = rig.api.order_send
 
     def slow(order):
@@ -4472,6 +4481,22 @@ def test_what_a_closing_order_has_done_is_looked_at_also_when_it_has_used_up_the
         return send(order)
 
     monkeypatch.setattr(rig.api, "order_send", slow)
+
+
+def test_what_a_closing_order_has_done_is_looked_at_also_when_it_has_used_up_the_farewell(rig, monkeypatch):
+    """It was carried out at once, and only its answer has been lost."""
+    rig.until(T + timedelta(minutes=5))
+    rig.api.script(retcode=10012, fills_after=0)
+    slow_orders(rig, monkeypatch)
+    rig.trader.leave()
+    assert rig.held() == []
+    assert "nic nie jest otwarte" in rig.said("info")[-1]
+
+
+def test_a_terminal_that_shows_the_closing_a_moment_later_is_waited_for_after_the_farewell(rig, monkeypatch):
+    rig.until(T + timedelta(minutes=5))
+    rig.api.lag = 0.9
+    slow_orders(rig, monkeypatch)
     rig.trader.leave()
     assert rig.held() == []
     assert "nic nie jest otwarte" in rig.said("info")[-1]
