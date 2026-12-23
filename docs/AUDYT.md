@@ -253,7 +253,7 @@ Dodatkowe zabezpieczenia:
 - Po każdym spojrzeniu na rachunek program porównuje go z własnymi zapisami. Różnica wstrzymuje wejścia.
 - Brak odpowiedzi, częściowe wykonanie, odrzucenie i nieznany kod mają osobne ścieżki i testy.
 
-**Czego nie sprawdziliśmy:** połączenia z prawdziwym terminalem. Testy używają atrapy zbudowanej na podstawie dokumentacji i pakietu 5.0.6231. Pierwsze uruchomienie na serwerze jest częścią odbioru.
+**Czego nie sprawdziliśmy:** pracy z terminalem, w którym ktoś jest zalogowany na rachunek. Biblioteka 5.0.6231 jest w testach prawdziwa, ale po drugiej stronie stoi program, który udaje terminal. Pierwsze uruchomienie na serwerze jest częścią odbioru.
 
 ## 9. Hosting
 

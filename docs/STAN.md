@@ -1,6 +1,6 @@
 # Co działa, a co nie
 
-Stan na 22 grudnia 2026.
+Stan na 23 grudnia 2026.
 
 **W skrócie:** program jest gotowy i sprawdzony wszędzie tam, gdzie dało się to zrobić bez Twojego serwera i rachunku. **Nie przeszło jeszcze ani jedno zlecenie przez prawdziwy terminal z rachunkiem**, a model Claude nie dał jeszcze ani jednej prawdziwej odpowiedzi. Żadna strategia nie ma dowodu, że zarabia.
 
@@ -12,9 +12,9 @@ Stan na 22 grudnia 2026.
 |---|---|---|
 | Instalacja, aktualizacja, powrót do starej wersji | Windows Server 2022 i 2025 | |
 | Badanie strategii | notowania 13 rynków z lat 2010–2026 | |
-| Pętla handlowa: sygnały, limity, zamykanie na koniec dnia | rok nagranych notowań (257 sesji), transakcje zgodne z badaniem | |
-| Połączenie z MetaTraderem | instalacja, start, zamknięcie i ponowny start terminala, odmowa bez zalogowania, postać zleceń i pytań | rachunek, ceny, historia, zegar serwera |
-| Zlecenia: wysłanie, odmowa, brak odpowiedzi, uzgadnianie | | cała droga, razem z awariami |
+| Pętla handlowa: sygnały, limity, zamykanie na koniec dnia | rok nagranych notowań (257 sesji), także jednym ciągiem na rachunku 1000 USD; transakcje zgodne z badaniem | |
+| Połączenie z MetaTraderem | biblioteka MetaTradera: start terminala, wszystkie pytania i odpowiedzi; sam terminal: instalacja, start, zamknięcie, odmowa bez zalogowania | terminal z rachunkiem: ceny, historia, zegar serwera |
+| Zlecenia: wysłanie, odmowa, brak odpowiedzi, uzgadnianie | biblioteka MetaTradera | terminal i broker, razem z awariami |
 | Wyłącznik awaryjny: panel, polecenie, plik | cały system pracujący naraz | broker |
 | Limity ryzyka i blokady | nagrane sesje | losowe rynki i awarie |
 | Nadzorca: procesy, które padły albo zawisły | prawdziwe procesy na Windows i Linuksie | |
@@ -36,7 +36,7 @@ Liczby i sposób sprawdzania: [TESTY.md](TESTY.md).
 | Zlecenie przez prawdziwy terminal i prawdziwego brokera | w [darmowej próbie bez serwera](INSTALACJA.md#najpierw-za-darmo-próba-bez-serwera) albo dopiero w [punkcie 10 instalacji](INSTALACJA.md#10-włączenie-zleceń-na-demo) |
 | Czy Twój broker ma dość małe pozycje na 1000 USD i czy nie jest za drogi | `desk doctor` po zalogowaniu, linie `symbols` i `spreads` |
 | Jakość i prawdziwy koszt przeglądów AI | pierwszy dzień z kluczem; limit 0,50 USD dziennie działa od pierwszego zapytania |
-| Praca bez przerwy dłużej niż @LONGEST@ | pierwszy tydzień w symulacji |
+| Praca bez przerwy dłużej niż 4 godziny | pierwszy tydzień w symulacji |
 | Start po zalogowaniu, automatyczne logowanie po restarcie serwera, Tailscale razem z zaporą | punkty 7 i 9 instalacji |
 | Panel w Safari i Firefoksie | otwórz i zobacz |
 | Czy zlecenia na prawdziwym rynku kosztowałyby tyle, ile zakłada badanie | demo tego nie pokaże, bo realizuje zlecenia lepiej niż prawdziwy rynek |

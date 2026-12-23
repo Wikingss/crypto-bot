@@ -6,13 +6,14 @@ Stan na 23 grudnia 2026. Co z tego wynika dla właściciela i czego nikt jeszcze
 
 | Co | Gdzie | Wynik |
 |---|---|---|
-| Testy programu | Windows Server 2025 i Ubuntu 24.04 | @WIN@ i @LIN@, wszystkie przeszły |
+| Testy programu | Windows Server 2025 i Ubuntu 24.04 | 4214 i 4162, wszystkie przeszły |
+| Testy połączenia i zleceń jeszcze raz, przez prawdziwą bibliotekę MetaTradera | Windows Server 2025 | 777, wszystkie przeszły |
 | Testy panelu | Ubuntu 24.04 | 85, wszystkie przeszły |
 | Testy skryptów instalacyjnych | Windows PowerShell 5.1 na Windows Server 2022 i 2025 | 90, wszystkie przeszły |
 | Prawdziwa instalacja: dwa razy z rzędu, praca, aktualizacja, dwie zepsute wersje, zabezpieczenie serwera, odinstalowanie | Windows Server 2022 i 2025 | przeszła |
 | Kontrola typów i stylu | Windows i Linux | bez uwag |
 
-Wszystko to uruchamia się samo na GitHubie po każdej zmianie kodu. Przebieg, z którego są te liczby: [@RUN@](https://github.com/Wikingss/crypto-bot/actions/runs/@RUN@).
+Wszystko to uruchamia się samo na GitHubie po każdej zmianie kodu. Przebieg, z którego są te liczby: [51370443059](https://github.com/Wikingss/crypto-bot/actions/runs/51370443059).
 
 Testy nie potrzebują MetaTradera, internetu ani klucza API. Brokera udaje w nich program napisany na podstawie dokumentacji i zgłoszeń użytkowników: odmawia, milczy, gubi odpowiedzi, wykonuje zlecenia z opóźnieniem i po części.
 
@@ -20,19 +21,19 @@ Testy nie potrzebują MetaTradera, internetu ani klucza API. Brokera udaje w nic
 
 | Część | Testów | Przykłady |
 |---|---|---|
-| Połączenie z MetaTraderem | 565 | złe i puste odpowiedzi, utrata połączenia, zegar serwera, rachunek prawdziwy zamiast demo |
+| Połączenie z MetaTraderem | 615 | złe i puste odpowiedzi, utrata połączenia, zegar serwera, rachunek prawdziwy zamiast demo |
 | Dane, kalendarz, wybór rynków | 495 | dziury i błędne ceny w notowaniach, zmiana czasu, święta, inny termin publikacji |
 | Model językowy | 461 | odpowiedzi zepsute, sprzeczne i zmyślone, limity kosztów, ponowienia |
 | Serwer panelu | 391 | każda liczba ma źródło i czas, wyłącznik awaryjny, setki milczących połączeń |
 | Strategie i laboratorium | 327 | żadna strategia nie widzi przyszłości, koszty, statystyka, sfałszowana ocena strategii |
 | Kontrola przed startem i zlecenie próbne | 248 | co zatrzymuje, a co tylko ostrzega, za drogi broker |
-| Pętla handlowa | 339 | te same transakcje co w badaniu, restart w dowolnej chwili, limity |
-| Polecenia `desk` | 177 | każde polecenie i każda odmowa |
-| Nadzorca i alarmy | 154 | procesy, które padły, zawisły albo nie chcą się skończyć |
+| Pętla handlowa | 471 | te same transakcje co w badaniu, restart w dowolnej chwili, limity |
+| Polecenia `desk` | 179 | każde polecenie i każda odmowa |
+| Nadzorca i alarmy | 200 | procesy, które padły, zawisły albo nie chcą się skończyć |
 | Zlecenia | 156 | podwójne wysłanie, częściowa realizacja, brak odpowiedzi, spóźniona cena |
-| Limity ryzyka i bramka | 137 | każdy warunek osobno i losowe ciągi transakcji |
-| Rachunek papierowy i odtwarzanie | 103 | te same zasady co na demo, sygnały obok dziennika |
-| Reszta | 360 | baza, dziennik, raporty, ustawienia, granice między częściami |
+| Limity ryzyka i bramka | 140 | każdy warunek osobno i losowe ciągi transakcji |
+| Rachunek papierowy i odtwarzanie | 105 | te same zasady co na demo, sygnały obok dziennika |
+| Reszta | 374 | baza, dziennik, raporty, ustawienia, granice między częściami |
 
 **Czy te testy coś łapią?** Sprawdzałem to, psując program celowo na kilkaset sposobów, na przykład zmieniając „mniej” na „nie więcej” albo usuwając jeden warunek. Tam, gdzie testy niczego nie zauważyły, dopisałem brakujące.
 
@@ -58,20 +59,59 @@ W tych 673 wynik różni się najwyżej o 0,015 R. Skąd reszta różnic:
 - **Koniec dnia.** System zamyka pozycję 5 minut przed końcem dnia danego rynku. Na DAX-ie to 15:55 w Nowym Jorku zamiast 16:00. Stąd 48 wcześniejszych zamknięć i największe różnice wyniku, do 0,3 R w jedną albo drugą stronę.
 - **Dziura w nagraniu.** W piątek 5 grudnia 2025 ceny złota urywają się o 17:00 czasu polskiego i wracają dopiero w niedzielę. System nie miał po czym zamknąć pozycji i trzy razy wysłał alarm, tak jak powinien.
 
-@YEAR@
+### Ten sam rok na jednym rachunku 1000 USD
+
+Potem ten sam rok przeszedł jednym ciągiem na ustawieniach, z którymi system ma pracować na demo: 1000 USD na starcie, 0,25% ryzyka na transakcję, spread i poślizg jak u brokera. Złoto było dostępne od 0,01 uncji, a indeksy od 0,10 USD za punkt, więc to broker dobry dla małego konta. U zwykłego, ze złotem od jednej uncji, transakcji byłoby dużo mniej.
+
+Po roku na rachunku było 1081,38 USD: 81,38 USD zysku z 361 transakcji. Serwer przez ten czas kosztowałby 240–290 USD.
+
+| Miesiąc | Transakcje | Wynik w USD |
+|---|---|---|
+| Listopad 2025, od 17. | 15 | −7,78 |
+| Grudzień | 29 | +2,99 |
+| Styczeń 2026 | 43 | +14,46 |
+| Luty | 30 | +0,55 |
+| Marzec | 23 | −11,20 |
+| Kwiecień | 31 | +18,39 |
+| Maj | 24 | −10,85 |
+| Czerwiec | 21 | +5,90 |
+| Lipiec | 26 | +1,96 |
+| Sierpień | 37 | +44,84 |
+| Wrzesień | 41 | +11,83 |
+| Październik | 30 | −6,85 |
+| Listopad, do 13. | 11 | +17,15 |
+
+To nie jest dowód, że system zarabia, bo te cztery strategie wybrałem, znając już ten rok. Pokazuje za to, jak wygląda takie konto:
+
+- **Prawie połowę zysku dała jedna transakcja:** 37,19 USD na S&P 500 4 sierpnia. Bez niej rok skończyłby się na +44 USD.
+- **20 USD dziennie to inna skala.** Średnia z 20 kolejnych sesji mieściła się między −1,04 a +2,54 USD dziennie.
+- **Limity trzymały.** Najgorszy dzień to −6,16 USD, największy spadek od szczytu 29,31 USD (2,7%). Cztery razy spadek przekroczył 2,5% i system sam zmniejszył stawkę o połowę.
+- **Audyt wstrzymał jedną strategię.** `noise-136f-indices` straciła 11,4 R w 33 transakcjach. To już więcej, niż audyt uznaje za zwykłego pecha, więc od 4 września nie handlowała.
+- **System robił to samo co badanie.** Do 12 listopada wziął 359 transakcji i 358 z nich jest też w badaniu. 339 zamknęło się w tej samej minucie i z tego samego powodu, a 17 kilka minut później, bo stop loss stał w systemie o włos dalej. Zostają dwie: dziura w nagraniu z 5 grudnia i złoto z 9 grudnia, gdzie w badaniu stop loss zadziałał o 2 centy, a w systemie nie. Pozostałych 870 transakcji z badania system nie wziął: przy 718 najmniejsza możliwa pozycja ryzykowałaby więcej, niż wolno, 144 przypadły na czas po wstrzymaniu strategii, a 8 zatrzymały inne limity.
+
+Baza po roku ma 38 MB, a jej dziennik jest nienaruszony (4005 wpisów).
 
 ### Próby generalne z awariami
 
 Cały system, ze wszystkimi procesami, pracował w trybie demo ze sztucznym terminalem, a osobny program psuł mu otoczenie. Trzeci program, niezależny, co 5 sekund porównywał zapisy systemu z tym, co ma broker.
 
-| | Pierwsza próba | Druga | Trzecia | Czwarta | Piąta, gotowa wersja |
-|---|---|---|---|---|---|
-| Czas | 95 minut | 91 minut | 97 minut | 97 minut | @T5@ |
-| Zakłócenia | 57 | 44 | 40 | 28 | @N5@ |
-| Zlecenia | 30 | 70 | 78 | 54 | @O5@ |
-| Naruszenia: podwójne zlecenie, pozycja bez stopu, przekroczony limit, pozycja nieznana systemowi | 0 | 0 | 0 | 0 | @V5@ |
+| Próba | Czas | Zakłócenia | Zlecenia | Naruszenia |
+|---|---|---|---|---|
+| 1 | 95 minut | 57 | 30 | 0 |
+| 2 | 91 minut | 44 | 70 | 0 |
+| 3 | 97 minut | 40 | 78 | 0 |
+| 4 | 97 minut | 28 | 54 | 0 |
+| 5 | 159 minut | 40 | 86 | jedna pozycja zamknięta 6 minut po czasie |
+| 6 | 4 godziny | 74 | 84 | 0 |
+| 7, gotowa wersja | 2 godziny | 47 | 59 | dwie pozycje zamknięte 5 minut po czasie |
 
-Zakłócenia to: procesy zabijane i zamrażane, terminal zawieszony, zamknięty albo taki, który nikogo nie wpuszcza, brak połączenia, stojące ceny, zablokowana baza, zgubione i spóźnione odpowiedzi brokera, wyłącznik awaryjny z panelu i z pliku. Od trzeciej próby terminal pokazuje też nowe pozycje dopiero po chwili, tak jak prawdziwy. W piątej program był też zatrzymywany w najgorszych chwilach: przy zablokowanej bazie, bez połączenia i zaraz po zleceniu, na które nikt nie odpowiedział.
+Naruszenie to podwójne zlecenie, pozycja bez stopu, przekroczony limit, pozycja nieznana systemowi albo zamknięta za późno.
+
+W pierwszych sześciu próbach biblioteka MetaTradera też była udawana. Siódma była najbliżej prawdy: cały program działał na Pythonie dla Windowsa (na Linuksie, przez Wine) i w każdym procesie używał prawdziwej biblioteki MetaTrader5. Udawany był tylko terminal, osobny program, który ta biblioteka sama uruchamiała. Prośba o zakończenie szła przez plik, bo Wine nie przekazuje programom sygnału, którego używa do tego Windows. Sam ten sygnał sprawdzają testy na prawdziwym Windowsie.
+
+Dwie spóźnione pozycje z siódmej próby to skutek błędu w udawanym terminalu: po zamknięciu nie potrafił się uruchomić. Program próbował dalej, po 4 minutach wysłał alarm, a gdy terminal wstał, zamknął obie w kilka sekund. Później sam poradził sobie i z terminalem, który zawisł, i z takim, który nikogo nie wpuszczał.
+
+Zakłócenia to: procesy zabijane i zamrażane, terminal zawieszony, zamknięty albo taki, który nikogo nie wpuszcza, brak połączenia, stojące ceny, zablokowana baza, zgubione i spóźnione odpowiedzi brokera, wyłącznik awaryjny z panelu i z pliku. Od trzeciej próby terminal pokazuje też nowe pozycje dopiero po chwili, tak jak prawdziwy. Od piątej program był też zatrzymywany w najgorszych chwilach: przy zablokowanej bazie, bez połączenia i zaraz po zleceniu, na które nikt nie odpowiedział. Od szóstej ginął też sam nadzorca.
 
 W trzeciej próbie zdarzyło się też coś, czego nie planowałem: zrestartował się cały komputer, na którym to działało, z dwiema otwartymi pozycjami. Baza przetrwała nienaruszona, a system 16 sekund po starcie zamknął obie, bo ich czas już minął.
 
@@ -79,7 +119,9 @@ W pierwszej próbie strata doszła do limitu dnia i system odmówił wszystkich 
 
 Czwarta próba znalazła błąd w treści alarmu. Zlecenie przepadło przy braku połączenia, a telefon napisał, że została otwarta pozycja. Teraz system odróżnia pozycję od zlecenia bez odpowiedzi.
 
-Sygnały w tych próbach były losowe, żeby było ich dużo. Wynik w dolarach niczego więc nie mówi o strategiach.
+Piąta znalazła za długą przerwę nadzorcy. Program handlujący padł siedem razy w krótkim czasie, więc nadzorca czekał z następnym startem 5 minut. Przez ten czas jednej pozycji pilnował tylko stop loss u brokera. Teraz, dopóki na demo może być coś otwarte, przerwa trwa najwyżej minutę.
+
+Program różnił się w tych próbach od gotowego trzema rzeczami, żeby w krótkim czasie działo się dużo. Sygnały były losowe, więc wynik w dolarach niczego nie mówi o strategiach. Nie działał limit 12 transakcji dziennie. Zlecenie bez odpowiedzi było uznawane za przepadłe po 4 minutach, a nie po godzinie.
 
 ### Losowe światy
 
@@ -94,7 +136,7 @@ Osobno jeden dzień z czterema strategiami powtórzono setki razy. Za każdym ra
 | Co | Wynik |
 |---|---|
 | MetaTrader 5, wersja 6416, na Windows Server 2025 ([przebieg](https://github.com/Wikingss/crypto-bot/actions/runs/51143252511)) | Instaluje się bez pytań. Nadzorca zamyka go grzecznie w 2 sekundy, także gdy wiszą w nim okna, a program sam uruchamia go od nowa. Bez zalogowanego rachunku nie wpuszcza programu, a `desk doctor` mówi, co zrobić. |
-| Biblioteka MetaTrader5 5.0.6231 na Windows Server 2025, bez uruchomionego terminala | Ta próba wykryła najgroźniejszy błąd ze wszystkich: biblioteka odrzucała sprawdzenie każdego zlecenia, więc na prawdziwym terminalu system nie otworzyłby żadnej transakcji. Udawany terminal tego nie pokazywał. Po naprawie biblioteka przyjmuje wszystkie zlecenia i pytania programu, a błędne odrzuca tak samo jak udawany terminal. Odpowiedzi mają te same pola. |
+| Biblioteka MetaTrader5 5.0.6231 | Ta próba wykryła najgroźniejszy błąd ze wszystkich: biblioteka odrzucała sprawdzenie każdego zlecenia, więc na prawdziwym terminalu system nie otworzyłby żadnej transakcji. Udawany terminal tego nie pokazywał. Po naprawie przeszły przez nią testy połączenia, zleceń, kontroli przed startem i pętli handlowej, razem około miliona pytań. Biblioteka wysyła do terminala dokładnie to, o co pyta program, bajt po bajcie, i oddaje bez zmian to, co terminal odpowiedział. Po drugiej stronie stał nadal udawany terminal. |
 | Strony Fed, EBC, BEA i ForexFactory | Czytane poprawnie. Terminy posiedzeń Fed zgadzają się z tymi w programie. |
 | Wiadomości na telefon (ntfy) i zewnętrzny strażnik (healthchecks.io) | Działają, także polskie litery. |
 | Serwer Claude API | Tylko odmowa przy zmyślonym kluczu, rozpoznana poprawnie. Prawdziwej odpowiedzi modelu nie było. |
@@ -105,9 +147,9 @@ Ten sam przebieg z terminalem potrafi więcej, gdy dostanie rachunek **demo**: l
 
 Każdą część po napisaniu przejrzał ktoś inny niż autor, z poleceniem, żeby ją zepsuł. Najważniejsze cztery części (zlecenia, pętla, limity, badanie) przeszły to dwa razy: drugi recenzent próbował obalić ustalenia pierwszego i szukał dalej. Autorzy i recenzenci to agenci AI, nie ludzie.
 
-Na koniec pięciu nowych recenzentów sprawdziło całość jeszcze raz: zgodność z planem, instrukcje, bezpieczeństwo, pieniądze i pętlę handlową. Każdą większą naprawę po nich obejrzał następny.
+Na koniec pięciu nowych recenzentów sprawdziło całość jeszcze raz: zgodność z planem, instrukcje, bezpieczeństwo, pieniądze i pętlę handlową. Po nich osiemnastu następnych, w siedmiu rundach, oglądało już głównie same naprawy, bo to one potrafiły wnieść nowy błąd. Ostatni dwaj nie znaleźli już nic poważnego.
 
-Znaleźli razem ponad 250 błędów i braków. Najgroźniejsze, wszystkie naprawione:
+Znaleźli razem około 390 błędów i braków. Najgroźniejsze, wszystkie naprawione:
 
 - Wpłata na rachunek wyłączała limit straty dnia, a system mógł wziąć własny zysk za wpłatę.
 - Gdy baza albo terminal stanęły między decyzją a zleceniem, zlecenie wychodziło po nowej cenie, ale ze starą wielkością.
