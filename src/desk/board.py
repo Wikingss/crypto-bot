@@ -61,6 +61,12 @@ def beat(
         )
 
 
+def closed(db: Database) -> set[str]:
+    """Trades that are closed at the broker, by the last note of a trader. The books may not know it yet."""
+    last = db.events(ref=CLOSED, limit=1)
+    return set(last[0].payload["trades"]) if last else set()
+
+
 def beats(db: Database) -> dict[str, Beat]:
     rows = db.query("SELECT * FROM heartbeats ORDER BY process")
     return {

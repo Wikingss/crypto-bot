@@ -709,33 +709,55 @@ class Supervisor:
                 outage.told = self._alerts.say(text, urgent=True)
 
     def _farewell(self, left: int) -> None:
+        """Nobody tries again before the next start, so without the journal the phone hears it directly."""
+        words = [self._last_words()]
         if left:
-            self._tell("critical", f"desk zatrzymany, ale liczba procesow, ktore nadal dzialaja: {left}")
-        held, asked = self._left_open()
+            text = f"desk zatrzymany, ale liczba procesow, ktore nadal dzialaja: {left}"
+            words.insert(0, ("critical", text))
+        told = True
+        for severity, text in words:
+            told &= self._tell(severity, text, ref="" if severity == "critical" else f"{PHONE}stop")
+        try:
+            self._alerts.flush(self._now(), last=True)
+        except sqlite3.Error:
+            told = False
+        if not told:
+            text = "; ".join(text for _, text in words)
+            self._alerts.say(text, urgent=any(severity == "critical" for severity, _ in words))
+
+    def _last_words(self) -> tuple[str, str]:
+        """How urgent they are, and the words."""
+        try:
+            held, asked = self._left_open()
+            booked = not unsettled(self._ctx.db, Mode.DEMO)
+        except sqlite3.Error:
+            with contextlib.suppress(sqlite3.Error):
+                self._ctx.db.hurry(1)  # it was waited for long enough, and the desk may be ended by force
+            unknown = "nie wiadomo, czy cos jest otwarte na rachunku demo"
+            return "critical", f"desk zatrzymany, a baza danych nie odpowiada: {unknown}"
         left_open = []
         if held:
             text = f"na rachunku demo sa otwarte pozycje: {held}; pilnuje ich tylko stop loss u brokera"
             left_open.append(text)
         if asked:
-            left_open.append("zlecenie bez odpowiedzi moglo otworzyc pozycje albo jeszcze to zrobi")
+            text = f"zlecenie bez odpowiedzi moglo otworzyc pozycje albo jeszcze to zrobi: {asked}"
+            left_open.append(text)
         if left_open:
-            self._tell("critical", f"desk zatrzymany, a {'; '.join(left_open)}")
-        else:
-            booked = not unsettled(self._ctx.db, Mode.DEMO)
-            text = "" if booked else "; pozycje sa zamkniete, wynik trafi do zapisow przy nastepnym starcie"
-            self._tell("info", f"desk zatrzymany{text}", ref=f"{PHONE}stop")
-        self._alerts.flush(self._now())
+            return "critical", f"desk zatrzymany, a {'; '.join(left_open)}"
+        text = "" if booked else "; pozycje sa zamkniete, wynik trafi do zapisow przy nastepnym starcie"
+        return "info", f"desk zatrzymany{text}"
 
-    def _left_open(self) -> tuple[int, int]:
-        """How many trades are open at the broker, and how many orders have had no answer.
+    def _left_open(self) -> tuple[str, str]:
+        """Markets with a position at the broker, and those with an order that has had no answer.
 
         The trader closes everything before it leaves, unless it hung, was dead or had no connection.
         """
-        last = self._ctx.db.events(ref=board.CLOSED, limit=1)
-        closed = last[0].payload["trades"] if last else ()
-        left = [state for name, state in unsettled(self._ctx.db, Mode.DEMO).items() if name not in closed]
-        asked = sum(state in ("SENT", "UNKNOWN") for state in left)
-        return len(left) - asked, asked
+        closed = board.closed(self._ctx.db)
+        left = [trade for trade in unsettled(self._ctx.db, Mode.DEMO) if trade["id"] not in closed]
+        held, asked = dict[str, None](), dict[str, None]()
+        for trade in left:
+            (asked if trade["state"] in ("SENT", "UNKNOWN") else held)[trade["symbol"]] = None
+        return ", ".join(held), ", ".join(asked)
 
     def _tell(self, severity: str, text: str, *, kind: str = "system", ref: str = "") -> bool:
         """False if the journal is out of reach. The log file has it then, and the outage is told apart."""

@@ -61,7 +61,7 @@ Liczby i sposób sprawdzania: [TESTY.md](TESTY.md).
 **Obsługa**
 
 - Na tym rachunku nie handluj ręcznie. Obca pozycja wstrzymuje system, a na rachunku typu netting skleiłaby się z jego pozycją.
-- Na rachunku typu netting zlecenie zamknięcia może w jednym bardzo rzadkim przypadku pójść dwa razy i na chwilę otworzyć odwrotną pozycję: gdy broker nie odpowie, a w tej samej minucie program ruszy od nowa i zegar serwera przeskoczy do przodu. Rachunek **hedging** nie ma tego kłopotu.
+- Na rachunku typu netting zlecenie zamknięcia może w jednym bardzo rzadkim przypadku pójść dwa razy i otworzyć odwrotną pozycję: gdy broker nie odpowie, a w tej samej minucie ktoś przestawi zegar serwera do przodu. Działający program zamknie ją sam, zatrzymany nie. Rachunek **hedging** nie ma tego kłopotu.
 - Panel nie ma hasła. Chroni go to, że słucha tylko na serwerze i jest widoczny tylko przez Twoją sieć Tailscale.
 - MetaTrader po instalacji sam włącza serwer, przez który programy AI mogą składać zlecenia. Wyłącza się go ręcznie, a system sprawdza to tylko podczas `desk doctor` i przy włączaniu trybu demo.
 - Zawieszanie słabej strategii to bezpiecznik na duże awarie. Małego pogorszenia nie zauważy w miesiąc.

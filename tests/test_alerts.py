@@ -38,6 +38,13 @@ def critical(db: Database, text: str, now: datetime = NOW, *, kind: str = "error
     return db.log("trader", kind, {"message": text}, now=now, severity="critical")
 
 
+def death(db: Database, end: str, now: datetime) -> int:
+    """Last words of a trader that has ended by an error of the program."""
+    text = f"trader zatrzymany przez blad RuntimeError: proba; {end}"
+    payload = {"message": text, "traceback": f"Traceback {now}"}
+    return db.log("trader", "error", payload, now=now, severity="critical")
+
+
 def test_a_critical_event_reaches_the_phone_once(db, internet, alerts):
     critical(db, "zlecenie bez odpowiedzi", kind="order")
     db.log("trader", "gate", {"message": "zwykle ostrzezenie"}, now=NOW, severity="warning")
@@ -187,6 +194,62 @@ def test_after_a_flood_the_phone_stays_quiet_until_the_window_has_passed(db, int
     assert len(internet.messages) <= 2 * LIMIT
     alerts.flush(now + WINDOW)
     assert "awaria po 1195 s" in internet.messages[-1]  # nothing is dropped silently
+
+
+def test_a_trader_that_keeps_dying_rings_with_the_same_words_every_half_an_hour(db, internet, alerts):
+    """While something is open it comes back within a minute, and it may end the same way every time."""
+    for minute in range(59):
+        now = NOW + timedelta(minutes=minute)
+        death(db, "NIE UDALO SIE zamknac pozycji: XAUUSD 0.5", now)
+        alerts.flush(now)
+    assert [m[:5] for m in internet.messages] == ["16:00", "16:30"]
+    for end in ("nic nie jest otwarte", "NIE UDALO SIE zamknac pozycji: XAUUSD 0.5"):
+        now += timedelta(seconds=20)
+        death(db, end, now)
+        alerts.flush(now)
+    assert [m[:5] for m in internet.messages] == ["16:00", "16:30", "16:58"]  # only what is new
+    with internet.client() as http:
+        Alerts(db, http, ALERTS).flush(now)
+    assert len(internet.messages) == 3
+
+
+def test_a_death_that_could_not_be_told_is_not_forgotten(db, internet, alerts):
+    internet.answer = 500
+    for minute in range(5):
+        now = NOW + timedelta(minutes=minute)
+        death(db, "nic nie jest otwarte", now)
+        alerts.flush(now)
+    internet.answer = 200
+    alerts.flush(now + timedelta(minutes=5))
+    [message] = internet.messages
+    assert message.startswith("16:00")
+
+
+def test_any_other_alarm_rings_again_although_the_words_are_the_same(db, internet, alerts):
+    for minute in (0, 5):
+        now = NOW + timedelta(minutes=minute)
+        critical(db, "pozycja nie jest jeszcze zamknieta", now)
+        alerts.flush(now)
+    assert len(internet.messages) == 2
+
+
+@pytest.mark.parametrize("trouble", ["a flood", "a dead address"])
+def test_the_last_message_of_all_waits_for_nothing(db, internet, alerts, trouble):
+    """Nobody sends anything after it before the next start."""
+    if trouble == "a flood":
+        for number in range(LIMIT):
+            critical(db, f"awaria numer {number}")
+    else:
+        internet.answer = 500
+        critical(db, "awaria numer 9")
+    alerts.flush(NOW)
+    internet.answer = 200
+    now, before = NOW + timedelta(seconds=1), len(internet.messages)
+    critical(db, "trader zatrzymany", now)
+    critical(db, "na rachunku demo sa otwarte pozycje", now)
+    alerts.flush(now, last=True)
+    [message] = internet.messages[before:]
+    assert message.endswith("ostatni: 16:00 na rachunku demo sa otwarte pozycje")
 
 
 def test_the_limit_survives_a_restart(db, internet, alerts):

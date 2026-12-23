@@ -31,7 +31,7 @@ Celem nie jest kwota. Założenia właściciela: 1000 USD, tylko day trading, mi
 
 Strategie bez dowodu handlują w `DRY_RUN` zawsze, a w `DEMO` dopiero po `desk experiments on`.
 
-Zmiana trybu zamyka najpierw wszystko, co otwarte w poprzednim.
+Zmiana trybu zamyka najpierw wszystko, co otwarte w poprzednim. Gdy zlecenie na demo nie dostało odpowiedzi, symulacja zaczyna się dopiero po wyjaśnieniu, co się z nim stało, najpóźniej po godzinie.
 
 Przed włączeniem `DEMO` jedno zlecenie musi przejść całą drogę na tym rachunku. Robi to polecenie `desk try-order`: na sprawdzonym rachunku demo kupuje najmniejszą pozycję ze stop lossem i od razu ją zamyka. To jedyne zlecenie poza trybem `DEMO` i wydaje je tylko człowiek.
 
@@ -131,7 +131,7 @@ Gdy strategii brakuje historii tylko na części rynków, nie szuka ona tam sygn
 - Na ten sam ruch (metale, indeksy, dolar, jen) otwarta jest najwyżej jedna pozycja w danym kierunku.
 - Limity są w ustawieniach, a górne granice w kodzie. Plik ustawień z większą wartością nie uruchomi programu.
 - Dzień, w którym strata doszła do limitu, jest skończony. Nie otworzy go z powrotem ani powrót kursu, ani restart, ani wpłata, ani zmiana rachunku, ani przestawiony zegar.
-- Wpłata nie jest zyskiem: o tyle samo rosną początek dnia i szczyt. Terminal pokazuje nowe saldo i koniec transakcji jedno po drugim, więc pieniądze, których nie tłumaczy żadna transakcja, są wpłatą dopiero po minucie, w której nic się nie zmieniło, a zapisy zgadzały się z brokerem. Do tego czasu program ich w ogóle nie liczy. Gdy zapisy dłużej się nie zgadzają, niewyjaśnione pieniądze zasłaniają stratę najwyżej przez 5 minut od wpłaty albo od zamknięcia ostatniej stratnej transakcji.
+- Wpłata nie jest zyskiem: o tyle samo rosną początek dnia i szczyt. Terminal pokazuje nowe saldo i koniec transakcji jedno po drugim, więc pieniądze, których nie tłumaczy żadna transakcja, są wpłatą dopiero po minucie, w której nic się nie zmieniło, a zapisy zgadzały się z brokerem. Do tego czasu program ich w ogóle nie liczy. Gdy zapisy dłużej się nie zgadzają, niewyjaśnione pieniądze zasłaniają stratę najwyżej przez 5 minut od wpłaty, od zamknięcia ostatniej stratnej transakcji albo od ponownego startu programu.
 - Pieniądze, które znikły poza transakcjami, liczą się jako strata.
 - Inny rachunek liczy limity od swojego kapitału. Trwająca blokada zostaje.
 
@@ -144,7 +144,7 @@ Gdy strategii brakuje historii tylko na części rynków, nie szuka ona tam sygn
 | Limit obsunięcia albo brak miejsca na następną transakcję przed nim | zamykane | zablokowane | człowiek: `desk resume` |
 | Godzina zamknięcia dnia | zamykane | do następnego dnia | samo |
 | 10 minut przed NFP, CPI, FOMC, także według innego terminu z ForexFactory albo strony Fed | zamykane | 30 minut po publikacji (90 po FOMC) | samo |
-| Zmiana trybu | zamykane | do zamknięcia ostatniej | samo |
+| Zmiana trybu | zamykane | do zamknięcia ostatniej i do odpowiedzi na ostatnie zlecenie | samo |
 | Utrata połączenia | chroni je stop u brokera | zablokowane | samo |
 | Terminal nie odpowiada od 10 minut (od 3, gdy coś jest otwarte) albo odpowiada samymi błędami | chroni je stop u brokera | zablokowane | nadzorca zamyka terminal, a program otwiera go od nowa |
 | Ceny rynku nie przychodzą albo są stare | bez zmian | na tym rynku zablokowane, po 15 minutach wiadomość na telefon | samo |

@@ -7,6 +7,7 @@ the trader posted a while ago is marked as old.
 from __future__ import annotations
 
 import re
+import sqlite3
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -252,14 +253,13 @@ def halted(db: Database, mode: Mode) -> str:
     return str(row["halted"]) if row else ""
 
 
-def unsettled(db: Database, mode: Mode, before: datetime | None = None) -> dict[str, str]:
-    """States of the trades which are open or in doubt: all of them, or those begun before a moment."""
-    sql = "SELECT id, state FROM intents WHERE mode = ? AND state IN ('SENT', 'UNKNOWN', 'OPEN', 'CLOSING')"
+def unsettled(db: Database, mode: Mode, before: datetime | None = None) -> list[sqlite3.Row]:
+    """Trades which are open or in doubt: all of them, or those begun before a moment."""
+    open_states = "state IN ('SENT', 'UNKNOWN', 'OPEN', 'CLOSING')"
+    sql = f"SELECT id, symbol, state FROM intents WHERE mode = ? AND {open_states}"  # noqa: S608
     if before is None:
-        rows = db.query(sql, (mode.value,))
-    else:
-        rows = db.query(f"{sql} AND created < ?", (mode.value, iso(before)))
-    return {row["id"]: row["state"] for row in rows}
+        return db.query(sql, (mode.value,))
+    return db.query(f"{sql} AND created < ?", (mode.value, iso(before)))
 
 
 def problems(db: Database, start: datetime, end: datetime) -> Iterator[Event]:

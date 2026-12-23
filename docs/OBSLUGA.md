@@ -71,6 +71,7 @@ Alarmy i ostrzeżenia są też w panelu, na stronie Alerty. Nie ma tam podsumowa
 | Wiadomość | Co znaczy | Co zrobić |
 |---|---|---|
 | `pozycje zostaly otwarte`, `na rachunku demo sa otwarte pozycje`, `NIE UDALO SIE zamknac` albo `POZYCJA PROBY MOZE BYC OTWARTA` | Program kończył pracę i nie zdołał czegoś zamknąć. Pilnuje tego tylko stop loss u brokera. | Zamknij tę pozycję ręcznie, w terminalu albo w aplikacji MetaTrader 5 na telefonie. |
+| `… nie wiadomo, czy cos jest otwarte na rachunku demo` | Program kończył pracę, a coś blokowało bazę danych, więc nikt nie sprawdził, czy wszystko jest zamknięte. | Zajrzyj do aplikacji MetaTrader 5 na telefonie. Jeśli jest w niej pozycja systemu, zamknij ją. |
 | `zlecenie bez odpowiedzi moze jeszcze otworzyc pozycje` albo `… moglo otworzyc pozycje` | Broker nie odpowiedział na zlecenie, a program właśnie się zatrzymał albo nie ma połączenia, więc nie widzi, co się z nim stało. Stop loss idzie do brokera razem ze zleceniem. | Zajrzyj do aplikacji MetaTrader 5 na telefonie teraz, po kilku minutach i jeszcze raz po godzinie. Jeśli na tym rynku jest pozycja, zamknij ją. Działający program znajdzie ją sam. |
 | `pozycja … nie jest jeszcze zamknieta, zamknij ja teraz …` | Broker nie zamyka pozycji, a jej rynek może się skończyć za kilka minut. Program próbuje dalej. | Zamknij ją teraz, w terminalu albo w aplikacji MetaTrader 5 na telefonie. |
 | `na rachunku u brokera sa otwarte pozycje systemu … W trybie DRY_RUN nikt ich nie pilnuje` | System pracuje w symulacji, a na demo została jego pozycja, na przykład po przywróceniu kopii. | Zamknij ją w terminalu. |
@@ -106,7 +107,7 @@ Alarmy i ostrzeżenia są też w panelu, na stronie Alerty. Nie ma tam podsumowa
 | `nie udalo sie zrobic kopii bazy: …` (w podsumowaniu dnia) | Po tej sesji nie ma kopii. Handel działa dalej. | Sprawdź wolne miejsce, potem wpisz `desk backup`. |
 | `powiadomienie na telefon: nie dochodzi (…)` (w podsumowaniu dnia) | Przez jakiś czas nic nie docierało na telefon. Końca kłopotu nie ma ani w podsumowaniu, ani na stronie Alerty. Jeśli to podsumowanie przyszło na telefon, wiadomości znowu docierają. | Zaległe wiadomości przyjdą same. Gdy wpis wraca codziennie, porównaj adres w `.env` z nazwą w aplikacji ntfy. |
 | `nie moge przyjac wynikow badania …` (w podsumowaniu dnia) | Plik z wynikami badania jest uszkodzony albo ktoś go zmienił. Działają poprzednie wyniki. | Wpisz `git -C C:\desk checkout -- research`. System wczyta plik następnego dnia handlowego. `update.ps1` tego nie naprawi, bo zachowuje pliki zmienione na serwerze. Jeśli wpis wróci, prześlij go osobie, która poprawia program. |
-| `trader zatrzymany przez blad …` albo `nadzorca, …` | Błąd w programie. Przy pierwszym pozycje zostały zamknięte, a handel startuje od nowa. | Prześlij treść razem z plikami z `C:\desk\var\logs` osobie, która poprawia program. |
+| `trader zatrzymany przez blad …` albo `nadzorca, …` | Błąd w programie. Przy pierwszym koniec wiadomości mówi, co z pozycjami, a handel startuje od nowa. Gdy błąd wraca z tą samą treścią, telefon dzwoni najwyżej co pół godziny. | Jeśli na końcu stoi `NIE UDALO SIE zamknac` albo `zlecenie bez odpowiedzi`, zrób najpierw to, co w części [Działaj od razu](#działaj-od-razu). Prześlij treść razem z plikami z `C:\desk\var\logs` osobie, która poprawia program. |
 | `liczba procesow, ktore nadal dzialaja` | System jest wyłączony, ale coś po nim zostało. | Uruchom serwer ponownie. |
 
 ### Nic nie musisz robić
@@ -114,7 +115,7 @@ Alarmy i ostrzeżenia są też w panelu, na stronie Alerty. Nie ma tam podsumowa
 | Wiadomość | Co znaczy |
 |---|---|
 | `Wynik dnia: …` | Podsumowanie po każdej sesji. |
-| `desk uruchomiony`, `desk zatrzymany` | System wstał albo został wyłączony. Jeśli nikt tego nie robił, zajrzyj do alarmów w panelu. Dopisek `pozycje sa zamkniete, wynik trafi do zapisow przy nastepnym starcie` znaczy, że na koniec nie było wiadomo, która godzina jest na serwerze brokera; nic nie trzeba robić. Po `install.ps1 -Stop` wiadomość `desk zatrzymany` nie przychodzi. |
+| `desk uruchomiony`, `desk zatrzymany` | System wstał albo został wyłączony. Jeśli nikt tego nie robił, zajrzyj do alarmów w panelu. Dopisek `pozycje sa zamkniete, wynik trafi do zapisow przy nastepnym starcie` znaczy, że pozycje zamknięto bez zajrzenia do zapisów, bo nie było wiadomo, która godzina jest na serwerze brokera, albo program zatrzymał błąd; nic nie trzeba robić. Po `install.ps1 -Stop` wiadomość `desk zatrzymany` nie przychodzi. |
 | `… dzis nic juz nie otworze` | Strata dnia doszła do limitu i wszystko zostało zamknięte. Handel wraca sam z następnym dniem handlowym. |
 | `proces nie daje znaku zycia, zatrzymany` albo `proces zakonczyl sie sam` | Część programu zawisła albo padła kilka razy z rzędu. Nadzorca uruchamia ją od nowa, a gdy handel zawiśnie drugi raz w ciągu godziny, także terminal. Przy powtórkach zajrzyj do `C:\desk\var\logs`. |
 | `znowu pracuje`, `polaczenie z brokerem wrocilo`, `baza danych znowu odpowiada`, `wylacznik awaryjny zwolniony`, `znowu mozna otwierac pozycje`, `historii cen wystarcza juz wszystkim strategiom` | Wcześniejszy kłopot minął. |
@@ -130,6 +131,7 @@ Niektóre ostrzeżenia nie przychodzą osobno na telefon, tylko w podsumowaniu d
 - `terminal nie odpowiada …`, a po nim `zamknieto program MetaTrader`: gdy MetaTrader przez kilka minut nie wpuszcza programu, system sam go zamyka i otwiera. Jeśli chcesz dłużej pracować w terminalu, zatrzymaj najpierw system. Gdy zamiast tego widzisz `program MetaTrader nie daje sie zamknac`, uruchom serwer ponownie.
 - `zamykam wszystkie pozycje (…): …`: ślad po wyłączniku, limicie dnia, blokadzie albo zmianie trybu. Powód stoi na końcu.
 - `zlecenia … nie wyslano na czas …`: baza danych nie odpowiadała, więc przepadł jeden sygnał. Nic się nie otworzyło.
+- `u brokera jest nadal pozycja, ktora byla uznana za zamknieta: …`: terminal pokazał ją dopiero jakiś czas po starcie. Program pilnuje jej dalej.
 - `zatrzymano proces, ktory przetrwal poprzedniego nadzorce` albo `plik swiec z … jest uszkodzony, pobieram ten miesiac od nowa`: program sam posprzątał po awarii.
 - `w kalendarzu programu zabraknie …`: kończą się zapisane terminy publikacji. Zaktualizuj program.
 - `notowania z sesji … niepelne`: w zapisanych cenach z tego dnia brakuje około trzech godzin albo więcej. Przychodzi raz, zwykle 6–12 godzin po końcu sesji. W lokalne święto to normalne. W zwykły dzień sprawdź, czy serwer i terminal działały. Dopisek `podejrzane, skok ceny na jedna minute` znaczy, że cena na minutę uciekła daleko i wróciła. Porównaj ją z wykresem w terminalu.

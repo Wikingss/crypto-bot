@@ -945,15 +945,83 @@ def test_stopping_with_an_open_position_on_the_demo_account_reaches_the_phone(de
     intent(desk.db, mode="DEMO", state="CLOSING")  # left from before the simulation was chosen
     desk.supervisor.stop()
     (message,) = desk.internet.messages
-    assert "otwarte pozycje: 1" in message
+    assert "otwarte pozycje: XAUUSD" in message
     assert "stop loss" in message
+
+
+def test_the_words_about_an_open_position_reach_the_phone_also_after_a_flood(desk):
+    """The owner has heard the alarms and stops the desk some minutes later."""
+    desk.run(30)
+    for number in range(20):
+        desk.db.log("trader", "error", {"message": f"{number}"}, now=desk.clock.now(), severity="critical")
+        desk.step()
+    intent(desk.db, mode="DEMO", state="CLOSING")
+    desk.supervisor.stop()
+    assert "otwarte pozycje: XAUUSD" in desk.internet.messages[-1]
+    assert desk.internet.requests[-1].headers["priority"] == "urgent"
+
+
+@pytest.mark.parametrize("readable", [True, False, None], ids=["readable", "not readable", "later readable"])
+@pytest.mark.parametrize("writable", [True, False], ids=["writable", "not writable"])
+def test_the_farewell_is_not_silent_beside_a_database_that_is_out_of_reach(
+    desk, monkeypatch, readable, writable
+):
+    def broken(*_: object, **__: object) -> None:
+        if readable is None:
+            monkeypatch.setattr(Database, "query", query)
+        raise sqlite3.OperationalError("database is locked")
+
+    desk.run(30)
+    intent(desk.db, mode="DEMO")
+    query = Database.query
+    if not readable:
+        monkeypatch.setattr(Database, "query", broken)
+    if not writable:
+        monkeypatch.setattr(Database, "write", broken)
+    desk.supervisor.stop()
+    [message] = desk.internet.messages
+    if readable:
+        assert "otwarte pozycje: XAUUSD" in message
+    else:
+        assert message.endswith("nie wiadomo, czy cos jest otwarte na rachunku demo")
+    assert desk.internet.requests[-1].headers["priority"] == "urgent"
+
+
+def test_the_farewell_does_not_wait_again_and_again_for_the_same_database(desk):
+    """Whoever stops the desk may end it by force, and then nobody hears anything."""
+    desk.run(30)
+    with contextlib.closing(sqlite3.connect(desk.db.path)) as other:
+        desk.db.hurry(2)
+        other.execute("BEGIN EXCLUSIVE")
+        started = time.monotonic()
+        desk.supervisor.stop()
+        assert time.monotonic() - started < 6
+    [message] = desk.internet.messages
+    assert "baza danych nie odpowiada" in message
+
+
+@pytest.mark.parametrize("first", ["CLOSED", "OPEN"])
+def test_only_the_last_note_about_closed_positions_counts(desk, first):
+    """The first one was settled since then, or it was a mistake and somebody has corrected it."""
+    trades = [intent(desk.db, mode="DEMO", state="CLOSING"), intent(desk.db, mode="DEMO", symbol="EURUSD")]
+    for trade in trades:
+        note = {"message": "trader zatrzymany", "trades": [trade]}
+        desk.db.log("trader", "system", note, now=desk.clock.now(), ref=board.CLOSED)
+    with desk.db.write() as con:
+        con.execute("UPDATE intents SET state = ? WHERE id = ?", (first, trades[0]))
+    desk.supervisor.stop()
+    [message] = desk.internet.messages
+    if first == "CLOSED":
+        assert "pozycje sa zamkniete" in message
+    else:
+        assert "otwarte pozycje: XAUUSD;" in message
 
 
 def test_an_open_position_is_mentioned_even_if_the_clock_was_set_back(desk):
     intent(desk.db, mode="DEMO", opened=NOW + timedelta(hours=1))
     desk.supervisor.stop()
     (message,) = desk.internet.messages
-    assert "otwarte pozycje: 1" in message
+    assert "otwarte pozycje: XAUUSD" in message
 
 
 def test_an_open_position_is_mentioned_even_if_the_system_does_not_list_its_processes(desk, monkeypatch):
@@ -965,7 +1033,7 @@ def test_an_open_position_is_mentioned_even_if_the_system_does_not_list_its_proc
     monkeypatch.setattr(supervisor, "left_behind", broken)
     desk.supervisor.stop()
     assert all(c.asked for c in desk.born)
-    assert any("otwarte pozycje: 1" in text for text in desk.internet.messages)
+    assert any("otwarte pozycje: XAUUSD" in text for text in desk.internet.messages)
     assert any("odmowa dostepu" in text for text in desk.internet.messages)
 
 
@@ -990,7 +1058,8 @@ def test_a_position_that_is_closed_but_not_yet_booked_is_not_called_open(desk, m
     """The trader could close it and not read its result, because it did not know the time of the server."""
     switches.set_mode(desk.db, Mode.DEMO, actor="cli", now=NOW, reason="x")
     desk.run(30)
-    trader, trades = desk["trader"], [intent(desk.db, mode="DEMO") for _ in range(open_trades)]
+    markets = ["XAUUSD", "EURUSD"][:open_trades]
+    trader, trades = desk["trader"], [intent(desk.db, mode="DEMO", symbol=symbol) for symbol in markets]
 
     def leave() -> None:
         payload = {"message": "trader zatrzymany, nic nie jest otwarte", "trades": trades[:1]}
@@ -1004,7 +1073,7 @@ def test_a_position_that_is_closed_but_not_yet_booked_is_not_called_open(desk, m
         assert "przy nastepnym starcie" in message
         assert "priority" not in desk.internet.requests[-1].headers
     else:
-        assert "otwarte pozycje: 1;" in message
+        assert "otwarte pozycje: EURUSD;" in message
 
 
 @pytest.mark.parametrize("state", ["SENT", "UNKNOWN"])
@@ -1025,9 +1094,9 @@ def test_an_order_without_an_answer_is_not_called_a_position(desk, monkeypatch, 
     monkeypatch.setattr(trader, "ask", leave)
     desk.supervisor.stop()
     [message] = desk.internet.messages
-    assert "zlecenie bez odpowiedzi moglo otworzyc pozycje" in message
+    assert message.endswith("zlecenie bez odpowiedzi moglo otworzyc pozycje albo jeszcze to zrobi: EURUSD")
+    assert ("otwarte pozycje: XAUUSD;" in message) is not closed
     assert ("otwarte pozycje" in message) is not closed
-    assert "otwarte pozycje: 2" not in message
     assert desk.internet.requests[-1].headers["priority"] == "urgent"
 
 

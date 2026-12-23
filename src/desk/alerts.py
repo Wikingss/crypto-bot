@@ -23,6 +23,9 @@ from desk.store.db import Database, Event, dumps, iso, parse
 #: Most messages in any `WINDOW`. A phone that rings all night gets switched off.
 LIMIT = 10
 WINDOW = timedelta(minutes=10)
+#: While something is open, a trader that keeps dying comes back within a minute. With the same last words
+#: the phone rings only this often, and all of them stand in the journal.
+SAME = timedelta(minutes=30)
 #: Beginning of `ref` of a journal entry that goes to the phone although it is no alarm.
 PHONE = "phone:"
 TIMEOUT = httpx.Timeout(5)
@@ -113,33 +116,47 @@ class Alerts:
         """Last event that needs no sending any more; `None` until it was read."""
         self._sent: list[datetime] = []
         self._unsaved = False
+        self._deaths: dict[str, datetime] = {}
+        """Last words of the trader that the phone has rung for, and when it said them."""
 
     def say(self, text: str, *, urgent: bool = False) -> bool:
         """Send at once, past the journal and the limit: for a moment in which the journal is out of reach."""
         return bool(self._phone.url) and not self._phone.call("POST", **self._message(text, urgent=urgent))
 
-    def flush(self, now: datetime) -> None:
-        """Deliver what waits in the journal; cheap enough to be called every few seconds."""
+    def flush(self, now: datetime, *, last: bool = False) -> None:
+        """Deliver what waits in the journal; cheap enough to be called every few seconds.
+
+        The `last` time one message leaves in any case, because nobody would send it before the next start.
+        """
         position = self._load()
         if self._unsaved:
             self._save(now)
-        if self._phone.url and not self._free(now):
+        if self._phone.url and not self._free(now) and not last:
             return
         newest = int(self._db.query("SELECT COALESCE(MAX(id), 0) FROM events")[0][0])
-        waiting = self._waiting(position, newest)
-        if waiting and not self._phone.url:
+        found = self._waiting(position, newest)
+        if found and not self._phone.url:
             self._moved(newest, now)
             return
-        while waiting:
+        while waiting := [event for event in found if not self._rung(event)]:
             # the last message that may leave speaks for all the others
-            batch = waiting if self._free(now) == 1 else waiting[:1]
+            batch = waiting if self._free(now) <= 1 else waiting[:1]
             text, urgent = _wording(batch, now)
             if not self._phone.attempt(now, "POST", **self._message(text, urgent=urgent)):
                 return
             self._sent.append(now)
+            rung = self._deaths | {describe(event): event.ts for event in batch if _is_death(event)}
+            self._deaths = {text: ts for text, ts in rung.items() if not passed(ts, batch[-1].ts, SAME)}
             self._moved(batch[-1].id, now)
-            waiting = waiting[len(batch) :]
+            found = [event for event in found if event.id > batch[-1].id]
+        if found:  # nor does the next supervisor ring for them
+            self._moved(newest, now)
         self._position = newest
+
+    def _rung(self, event: Event) -> bool:
+        """Has the phone rung a short time ago for a trader that has ended with the same words?"""
+        before = self._deaths.get(describe(event)) if _is_death(event) else None
+        return before is not None and not passed(before, event.ts, SAME)
 
     def _free(self, now: datetime) -> int:
         """How many messages may leave now."""
@@ -201,6 +218,11 @@ class Alerts:
                 (_KEY, value, iso(now)),
             )
         self._unsaved = False
+
+
+def _is_death(event: Event) -> bool:
+    """Are these the last words of a trader that has ended by an error of the program?"""
+    return "traceback" in event.payload
 
 
 def _wording(batch: Sequence[Event], now: datetime) -> tuple[str, bool]:

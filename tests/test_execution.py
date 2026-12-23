@@ -858,14 +858,15 @@ def test_who_leaves_does_not_wait_until_a_refused_closing_is_due(rig):
     assert rig.api.positions_get() == ()
 
 
-def test_who_leaves_does_not_repeat_an_order_that_may_be_on_its_way(rig):
+def test_who_leaves_does_not_close_twice_what_may_be_closed_already(rig):
+    """The server of a hedging account knows the ticket, so there another order does no harm."""
     rig.open()
     rig.api.script(retcode=10012, fills_after=8)
     rig.desk.close(rig.desk.holdings[0], ExitReason.KILL)
     rig.desk.hurry()
     rig.wait(9)
     assert rig.api.positions_get() == ()
-    assert len(rig.api.sent) == 2
+    assert len(rig.api.sent) == (3 if rig.broker.hedging else 2)
 
 
 def test_who_leaves_does_not_repeat_an_order_that_was_filled(rig):
@@ -1052,7 +1053,7 @@ def test_the_books_of_the_other_mode_are_left_alone(one):
 def test_the_emergency_exit_needs_no_books(one):
     one.open()
     one.foreign(symbol="EURUSD")
-    assert Exit(one.broker, MAGIC, one.clock).step() == []
+    assert Exit(one.broker, MAGIC, one.clock).step() == {}
     [left] = one.api.positions_get()
     assert left.symbol == "EURUSD"
 
@@ -1060,7 +1061,7 @@ def test_the_emergency_exit_needs_no_books(one):
 def test_the_books_know_later_that_the_emergency_exit_was_the_desks_own(one):
     one.open()
     one.clock.advance(seconds=5)
-    assert Exit(one.broker, MAGIC, one.clock).step() == []
+    assert Exit(one.broker, MAGIC, one.clock).step() == {}
     one.wait(1)
     assert (one.intent["state"], one.intent["exit_reason"]) == ("CLOSED", "KILL")
     [event] = one.db.events(kind="trade")
@@ -1077,8 +1078,9 @@ def test_the_emergency_exit_waits_between_its_orders_like_any_other(one, answer,
     for _ in range(5):
         one.api.script(**answer)
     way_out, begun, sent, seen = Exit(one.broker, MAGIC, one.clock), one.clock.now(), len(one.api.sent), []
+    [ticket] = [p.ticket for p in one.api.positions_get()]
     while left := way_out.step():
-        assert "XAUUSD" in left[0]
+        assert "XAUUSD" in left[ticket]
         if len(one.api.sent) > sent:
             sent = len(one.api.sent)
             seen.append((one.clock.now() - begun).total_seconds())
@@ -1093,14 +1095,14 @@ def test_the_emergency_exit_knows_what_a_process_before_may_have_sent(rig):
     way_out, sent = Exit(rig.broker, MAGIC, rig.clock, begun=begun), len(rig.api.sent)
     left = way_out.step()
     if rig.broker.hedging:  # the server knows the ticket, so nothing can be closed twice
-        assert left == []
+        assert left == {}
         return
-    assert "XAUUSD" in left[0]
+    assert "XAUUSD" in left[rig.intent["position_ticket"]]
     rig.clock.advance(seconds=54)
     assert way_out.step() == left
     assert len(rig.api.sent) == sent
     rig.clock.advance(seconds=1)
-    assert way_out.step() == []
+    assert way_out.step() == {}
 
 
 def test_the_emergency_exit_of_somebody_who_leaves_tries_at_once(one):
@@ -1113,7 +1115,7 @@ def test_the_emergency_exit_of_somebody_who_leaves_tries_at_once(one):
         one.clock.advance(seconds=1)
     assert one.api.positions_get() != ()
     way_out.hurry()
-    assert way_out.step() == []
+    assert way_out.step() == {}
 
 
 def test_the_emergency_exit_does_not_believe_a_terminal_without_its_server(one):
@@ -1134,7 +1136,7 @@ def test_the_emergency_exit_sends_nothing_while_the_terminal_has_no_server(one):
         way_out.step()
     assert len(one.api.sent) == sent
     one.api.reconnect()
-    assert way_out.step() == []
+    assert way_out.step() == {}
 
 
 def test_the_emergency_exit_hands_on_every_order_and_every_answer(one):
@@ -1174,7 +1176,8 @@ def test_the_emergency_exit_does_not_forget_an_order_in_whose_middle_it_was_stop
     for _ in range(8):
         left = way_out.step()
         rig.clock.advance(seconds=1)
-    assert (left, len(rig.api.sent), rig.api._open) == ([], sent, [])
+    assert (left, rig.api._open) == ({}, [])
+    assert rig.broker.hedging or len(rig.api.sent) == sent  # with a ticket nothing is closed twice
 
 
 def test_the_emergency_exit_tries_every_position(one):
@@ -1184,7 +1187,7 @@ def test_the_emergency_exit_tries_every_position(one):
     order = OrderRequest("b", "XAGUSD", Side.LONG, 0.01, 39.0, 0.0, 100, MAGIC, **wanted)
     assert one.broker.send(order).code == 10009
     one.api.script(retcode=10021)
-    [left] = Exit(one.broker, MAGIC, one.clock).step()
+    [left] = Exit(one.broker, MAGIC, one.clock).step().values()
     assert "XAUUSD" in left
     assert len(one.api.positions_get()) == 1
 

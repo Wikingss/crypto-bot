@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -120,9 +120,11 @@ class _Attempts:
         """Is it time for the next one?"""
         return now - self.last >= self.pause
 
-    def hurried(self) -> _Attempts:
-        """As after the first order, unless the last one is in doubt."""
-        return self if self.doubtful else _Attempts(1, self.last, timedelta(seconds=_PAUSES[0]))
+    def hurried(self, *, hedging: bool) -> _Attempts:
+        """As after the first order, unless the last one is in doubt and could be carried out twice."""
+        if self.doubtful and not hedging:
+            return self
+        return _Attempts(1, self.last, timedelta(seconds=_PAUSES[0]))
 
     @classmethod
     def of_others(cls, last: datetime, *, hedging: bool) -> _Attempts:
@@ -179,6 +181,8 @@ class Executor:
         self._troubles: dict[str, _Trouble] = {}
         self._present: dict[str, tuple[_Trouble, str]] = {}
         self._attempts: dict[str, _Attempts] = {}
+        self.closings = 0
+        """How many orders to close something have left."""
         self._unwritten: list[str] = []
         """Reasons to stop that the database has not taken yet. Nobody else knows them."""
         # the program has just started, so whatever the books say, nothing is being sent now
@@ -259,23 +263,30 @@ class Executor:
 
     def hurry(self) -> None:
         """The program is about to end, so what was refused does not wait until its turn comes."""
-        self._attempts = {name: attempts.hurried() for name, attempts in self._attempts.items()}
+        hedging = self._broker.hedging
+        self._attempts = {name: a.hurried(hedging=hedging) for name, a in self._attempts.items()}
 
     def learn(self, way_out: Exit) -> None:
         """Take over what this process has tried without the books.
 
         That was because nobody knew the time of the server, and perhaps somebody has set the clock right
-        since then. So the pause after an order in doubt begins now.
+        since then. So the pause after an order that could be carried out twice begins now.
         """
-        now = self._clock.now()
+        now, hedging = self._clock.now(), self._broker.hedging
         for row in self._rows("OPEN", "CLOSING"):
             if (tried := way_out.tried(row["position_ticket"])) is not None:
-                self._attempts[row["id"]] = replace(tried, last=now) if tried.doubtful else tried
+                twice = tried.doubtful and not hedging
+                self._attempts[row["id"]] = replace(tried, last=now) if twice else tried
 
     def unsure(self, name: str) -> bool:
         """The last order to close this trade may still be on its way, as far as this process can tell."""
         attempts = self._attempts.get(name)
         return attempts is None or attempts.doubtful
+
+    def under_way(self) -> dict[int, datetime]:
+        """Positions whose last closing order from here has had no clear answer, and when that was."""
+        tried = [(h.position, self._attempts.get(h.id)) for h in self.holdings]
+        return {p.identifier: a.last for p, a in tried if p is not None and a is not None and a.doubtful}
 
     def _leave(self, name: str, position: Position, **values: Any) -> None:
         """Send a closing order. Its time stays in the books, for a process that comes after this one."""
@@ -285,10 +296,13 @@ class Executor:
         before, hedging = self._attempts.get(name), self._broker.hedging
         if not hedging:  # whoever is stopped before the answer has an order that may be on its way
             self._attempts[name] = _Attempts.after(before, _BEGUN, self._clock.now(), hedging=hedging)
+        self.closings += 1
         answer = _ask(self._broker.send, request)
         self._attempts[name] = _Attempts.after(before, answer, self._clock.now(), hedging=hedging)
         self._judge(request, answer)
         self._note("close", request, answer)
+        if answer.outcome is Outcome.UNKNOWN:  # it may have taken a minute, and the pause begins only now
+            self._set(name, state="CLOSING")
 
     def _look_for(self, name: str) -> None:
         """The terminal shows a new position after a moment, and its stop has to be seen there."""
@@ -638,26 +652,30 @@ class Exit:
         self._begun = begun or {}
         self._tried: dict[int, tuple[_Attempts, OrderResult]] = {}
         self._trouble: _Trouble | None = None
+        self.empty = 0
+        """How often in a row it has found nothing open."""
 
     def hurry(self) -> None:
         """As in `Executor`."""
-        self._tried = {ticket: (a.hurried(), answer) for ticket, (a, answer) in self._tried.items()}
+        hedging = self._broker.hedging
+        self._tried = {n: (a.hurried(hedging=hedging), answer) for n, (a, answer) in self._tried.items()}
 
     def tried(self, ticket: int) -> _Attempts | None:
         return self._tried[ticket][0] if ticket in self._tried else None
 
-    def step(self) -> list[str]:
-        """Try every position whose turn it is, and name those still open with the last answer to each."""
+    def step(self) -> dict[int, str]:
+        """Try every position whose turn it is. Returns those still open with the last answer to each."""
         online(self._broker)  # else the list is an old one or empty, and the next try would come late
-        left = []
+        left = dict[int, str]()
         for position in self._broker.positions(to_close=True):
             if position.magic != self._magic:
                 continue
             answer = self._try(position)
             if answer.outcome is not Outcome.FILLED:
-                left.append(f"{position.symbol} {position.volume:g}: {answer.message}")
+                left[position.identifier] = f"{position.symbol} {position.volume:g}: {answer.message}"
         if not left:
             online(self._broker)
+        self.empty = 0 if left else self.empty + 1
         return left
 
     def _try(self, position: Position) -> OrderResult:
@@ -680,7 +698,7 @@ class Exit:
         self._heard(request, answer)
         return answer
 
-    def mind(self, left: Sequence[str], call: Callable[[str], None]) -> None:
+    def mind(self, left: Collection[str], call: Callable[[str], None]) -> None:
         """Call the owner when positions do not close."""
         now = self._clock.now()
         self._trouble = (self._trouble or _Trouble(now, _SLOW)) if left else None
