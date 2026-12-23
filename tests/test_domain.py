@@ -92,6 +92,15 @@ def test_the_move_of_a_price_is_counted_in_whole_points(price, point, side, move
     assert dataclasses.replace(order, expires=None).outdated(later, point, now)  # nobody has said until when
 
 
+def test_an_entry_that_was_called_off_must_not_leave_any_more():
+    now = datetime(2026, 11, 10, 15, tzinfo=UTC)
+    entry = OrderRequest("a", "X", Side.LONG, 1.0, 1.0, 0.0, 30, 7, price=100.0, expires=now)
+    called_off = dataclasses.replace(entry, called_off=lambda: "wylacznik awaryjny")
+    assert called_off.outdated(100.0, 0.01, now) == "nie wyslano, wylacznik awaryjny"
+    assert dataclasses.replace(called_off, close_ticket=5).outdated(100.0, 0.01, now) == ""
+    assert called_off == entry  # it is the same order
+
+
 def test_side_knows_its_direction_and_opposite():
     assert Side.LONG * 5 == 5
     assert Side.SHORT * 5 == -5

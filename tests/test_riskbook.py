@@ -39,7 +39,8 @@ def open_risk(risk=2.5) -> Exposure:
 def settled(b: RiskBook, balance: float, now=NOW, **more) -> None:
     """A minute in which nothing changes, while the books of the trader agree with the broker."""
     for second in (0, 60):
-        b.update(balance, balance, now + timedelta(seconds=second), settled=True, **more)
+        moment = now + timedelta(seconds=second)
+        b.update(balance, balance, moment, settled=moment, **more)
 
 
 def ended(db, net: float) -> None:
@@ -264,14 +265,14 @@ def test_money_paid_in_is_no_profit(db):
 
 
 def test_money_that_nobody_has_explained_yet_is_not_there_to_be_risked(db):
-    b = book(db)
+    b, paid = book(db), NOW + timedelta(minutes=1)
     settled(b, 1000.0)
-    b.update(1500.0, 1490.0, NOW + timedelta(minutes=1), settled=True)
+    b.update(1500.0, 1490.0, paid, settled=paid)
     state = b.state(())
     assert (state.balance, state.equity, state.day_start) == (1000.0, 990.0, 1000.0)
-    b.update(1500.0, 1490.0, NOW + timedelta(minutes=1, seconds=59), settled=True)
+    b.update(1500.0, 1490.0, paid + timedelta(seconds=59), settled=paid + timedelta(seconds=59))
     assert b.state(()).balance == 1000.0
-    b.update(1500.0, 1490.0, NOW + timedelta(minutes=2), settled=True)
+    b.update(1500.0, 1490.0, paid + timedelta(seconds=60), settled=paid + timedelta(seconds=60))
     state = b.state(())
     assert (state.balance, state.equity, state.day_start) == (1500.0, 1490.0, 1500.0)
     [row] = db.query("SELECT balance, equity FROM equity ORDER BY ts DESC LIMIT 1")
@@ -295,7 +296,7 @@ def test_a_day_begins_when_it_is_clear_whose_money_it_is(db):
     b.update(1005.0, 1005.0, later)
     assert b.state(()).over  # it is still yesterday
     ended(db, 5.0)
-    b.update(1005.0, 1005.0, later + timedelta(seconds=1), settled=True)
+    b.update(1005.0, 1005.0, later + timedelta(seconds=1), settled=later + timedelta(seconds=1))
     assert (b.state(()).day_start, b.state(()).over) == (1005.0, "")
 
 
@@ -320,7 +321,7 @@ def test_a_payment_at_the_turn_of_the_day_is_counted_once(db):
 def test_the_result_of_a_trade_is_not_taken_for_a_payment(db):
     b = book(db)
     settled(b, 1000.0)
-    b.update(1005.0, 1005.0, NOW, settled=True)  # the target is hit, and the books hear of it a moment later
+    b.update(1005.0, 1005.0, NOW, settled=NOW)  # the target is hit, and the books hear of it a moment later
     assert b.state(()).peak == 1000.0  # nobody knows yet what it is
     ended(db, 5.0)
     settled(b, 1005.0, NOW + timedelta(seconds=1))
@@ -338,7 +339,8 @@ def test_a_trade_and_its_money_that_come_apart_are_no_payment(db, first):
         ended(db, 5.0)
     shown = 1005.0 if first == "the balance" else 1000.0
     for second in range(120, 175):
-        b.update(shown, shown, NOW + timedelta(seconds=second), settled=True)
+        moment = NOW + timedelta(seconds=second)
+        b.update(shown, shown, moment, settled=moment)
     if first == "the balance":
         ended(db, 5.0)
     settled(b, 1005.0, NOW + timedelta(minutes=3))
@@ -347,12 +349,44 @@ def test_a_trade_and_its_money_that_come_apart_are_no_payment(db, first):
     assert said(db) == []
 
 
-def test_a_clock_that_was_set_back_does_not_hold_up_a_payment(db):
-    b = book(db)
+@pytest.mark.parametrize("pause", [1, 14, 45, 90, 600])
+def test_a_payment_is_recognised_however_seldom_somebody_looks(db, pause):
+    """The terminal is slow. Every look reads the account first and then compares the books with it."""
+    b, compared, begun = book(db), None, NOW + timedelta(minutes=5)
     settled(b, 1000.0)
-    b.update(1500.0, 1500.0, NOW + timedelta(minutes=2), settled=True)
-    settled(b, 1500.0, NOW + timedelta(minutes=2) - timedelta(hours=1))
+    for look in range(200):
+        now = begun + timedelta(seconds=look * pause)
+        b.update(1500.0, 1500.0, now, settled=compared)
+        compared = now + timedelta(seconds=min(pause / 2, 5))
+        if b.state(()).day_start == 1500.0:
+            break
     assert b.state(()).day_start == 1500.0
+    assert now - begun <= timedelta(seconds=60 + 2 * pause)
+
+
+def test_only_a_comparison_from_after_the_money_came_says_whose_it_is(db):
+    """The books were compared, a target was hit, and then the terminal took its time for one answer."""
+    b, hit = book(db), NOW + timedelta(minutes=5)
+    settled(b, 1000.0)
+    b.update(1005.0, 1005.0, hit, settled=hit - timedelta(seconds=1))
+    b.update(1005.0, 1005.0, hit + timedelta(minutes=3), settled=hit + timedelta(seconds=1))
+    assert (b.state(()).day_start, said(db)) == (1000.0, [])
+
+
+def test_a_clock_that_was_set_back_does_not_hold_up_a_payment(db):
+    b, paid = book(db), NOW + timedelta(minutes=2)
+    settled(b, 1000.0)
+    b.update(1500.0, 1500.0, paid, settled=paid)
+    settled(b, 1500.0, paid - timedelta(hours=1))
+    assert b.state(()).day_start == 1500.0
+
+
+def test_a_comparison_by_a_clock_that_was_fast_says_nothing(db):
+    b, now = book(db), NOW + timedelta(minutes=5)
+    settled(b, 1000.0)
+    b.update(1005.0, 1005.0, now, settled=now + timedelta(hours=1))
+    b.update(1005.0, 1005.0, now + timedelta(seconds=1), settled=now + timedelta(hours=1))
+    assert (b.state(()).day_start, said(db)) == (1000.0, [])
 
 
 def test_costs_that_are_taken_at_the_entry_are_no_payment_later(db):
@@ -378,7 +412,7 @@ def test_a_payment_during_a_trade_is_counted_in_full(db):
 def test_while_the_books_are_in_doubt_nothing_is_a_payment(db):
     b = book(db)
     settled(b, 1000.0)
-    b.update(1005.0, 1005.0, NOW, settled=True)
+    b.update(1005.0, 1005.0, NOW, settled=NOW)
     for second in range(5):
         b.update(1005.0, 1005.0, NOW + timedelta(seconds=second))
     assert b.state(()).day_start == 1000.0
@@ -402,6 +436,62 @@ def test_money_that_nobody_explains_does_not_hide_a_loss_for_long(db, lost, halt
     assert bool(state.halted) is halted
     settled(b, 1100.0, paid + timedelta(minutes=6))
     assert (b.state(()).day_start, b.state(()).peak) == (1100.0, 1100.0)
+
+
+def look_by_look(db, b: RiskBook, results: dict[int, float], until: int) -> int | None:
+    """300 are paid in at the tenth second, while the books are in doubt for another reason.
+
+    Every result is in the balance at its second, and the books hear of it two seconds later. Returns when
+    the day is over.
+    """
+    balance = 1000.0
+    for second in range(until):
+        balance += (300.0 if second == 10 else 0.0) + results.get(second, 0.0)
+        if (net := results.get(second - 2)) is not None:
+            ended(db, net)
+        b.update(balance, balance, NOW + timedelta(minutes=5, seconds=second))
+        if b.state(()).over:
+            return second
+    return None
+
+
+@pytest.mark.parametrize(
+    "more", [{}, {750: -0.5}, {750: -0.5, 1020: -0.5}, {500 + n * 60: -0.5 for n in range(20)}]
+)
+def test_trades_that_end_do_not_help_a_payment_to_hide_a_loss(db, more):
+    """Each of them changes for a moment how much money nobody can explain."""
+    b = book(db)
+    settled(b, 1000.0)
+    noticed = look_by_look(db, b, {240: -6.0, 480: -6.0} | more, 1500)
+    assert noticed is not None
+    assert noticed - 480 <= 302
+
+
+def test_a_profit_beside_an_old_payment_does_not_end_the_day(db):
+    """The equity had it already, the balance has it now, and the books hear of it a moment later."""
+    b, begun = book(db), NOW + timedelta(minutes=5)
+    settled(b, 1000.0)
+    ended(db, -12.0)
+    for second in range(0, 400, 10):
+        b.update(1288.0, 1294.0, begun + timedelta(seconds=second))
+    b.update(1294.0, 1294.0, begun + timedelta(seconds=400))
+    ended(db, 6.0)
+    b.update(1294.0, 1294.0, begun + timedelta(seconds=401))
+    state = b.state(())
+    assert (state.over, state.equity) == ("", 994.0)
+
+
+def test_a_second_payment_hides_a_loss_no_longer_than_the_first(db):
+    b, begun = book(db), NOW + timedelta(minutes=5)
+    settled(b, 1000.0)
+    for second in range(0, 1000, 5):
+        paid = 300.0 + (200.0 if second >= 400 else 0.0)
+        b.update(
+            1000.0 + paid, 1000.0 + paid - (12.0 if second >= 500 else 0.0), begun + timedelta(seconds=second)
+        )
+        if b.state(()).over:
+            break
+    assert second == 700
 
 
 def test_a_profit_that_the_books_learn_of_late_does_not_count_and_does_no_harm(db):

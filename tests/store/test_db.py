@@ -1,6 +1,7 @@
 """Operational database: append-only hash-chained journal, controls, unique trade intents."""
 
 import sqlite3
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -222,6 +223,19 @@ def test_a_file_that_is_no_database_is_let_go_at_once(tmp_path: Path, monkeypatc
     assert len(made) == 1
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):  # Windows would keep the file locked
         made[0].execute("SELECT 1")
+
+
+def test_whoever_is_in_a_hurry_does_not_wait_long_for_the_others(tmp_path: Path):
+    path = tmp_path / "desk.db"
+    with Database(path) as db, closing(sqlite3.connect(path, isolation_level=None)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        db.hurry(0.2)
+        begun = time.monotonic()
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            db.set_control("kill", "on", actor="panel", now=T0)
+        assert 0.1 < time.monotonic() - begun < 5
+        other.execute("ROLLBACK")
+        db.set_control("kill", "on", actor="panel", now=T0)
 
 
 def test_a_copy_of_a_locked_database_is_given_up(tmp_path: Path):

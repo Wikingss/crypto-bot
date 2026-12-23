@@ -65,8 +65,8 @@ _OUTAGE = timedelta(minutes=2)
 #: Whoever stops the desk waits fifteen seconds for it. A terminal that took all of them to answer once is
 #: still asked a few times, and who is alive after that has the time for another try.
 _FAREWELL, _PATIENCE, _LAST_LOOKS = timedelta(seconds=12), timedelta(seconds=15), 4
-#: So long the last comparison with the broker tells whose the money on the account is.
-_COMPARED = timedelta(seconds=10)
+#: And so many of these seconds a busy database may take at a time.
+_HURRY = 2.0
 #: Enough for the usual spread and the hours of a market, whatever its strategies need.
 _LEAST_DAYS = 40
 #: What did not work is tried again after this long, so that it does not hold up everything else.
@@ -79,6 +79,8 @@ _ASLEEP = timedelta(seconds=60)
 _CALENDARS = ("forexfactory", "fed")
 #: Trades that are not finished, whether or not anybody knows their fate.
 _UNFINISHED = ("SENT", "UNKNOWN", "OPEN", "CLOSING")
+#: Of these the ones that may have no position yet.
+_UNANSWERED = ("SENT", "UNKNOWN")
 _MODE_CHANGE = "zmiana trybu pracy"
 #: What a replay begins with unless the settings say something else.
 _REPLAY_BALANCE = 1000.0
@@ -86,6 +88,9 @@ _REPLAY_BALANCE = 1000.0
 _SET_BACK = timedelta(minutes=1)
 #: How closing without the books has ended, and what it may have left open when nobody can tell.
 _FLAT, _UNKNOWN = "nic nie jest otwarte", "nie wiadomo jakich"
+#: What an order without an answer means while the broker shows no position, and while nobody can ask him.
+_MAY = "zlecenie bez odpowiedzi moze jeszcze otworzyc pozycje"
+_MIGHT = "zlecenie bez odpowiedzi moglo otworzyc pozycje"
 
 
 @dataclass(frozen=True)
@@ -142,8 +147,8 @@ class Trader:
         self._books: _Books | None = None
         self._introduced = False
         """The board says with which account this process works."""
-        self._settled, self._compared = False, datetime.min.replace(tzinfo=UTC)
-        """The last comparison of the books with the broker has left nothing open to doubt, and its time."""
+        self._settled: datetime | None = None
+        """When the books were last compared with the broker, if that has left nothing open to doubt."""
         self._day: _Day | None = None
         self._day_trouble, self._day_again = "", datetime.min.replace(tzinfo=UTC)
         self._reached = False
@@ -169,8 +174,8 @@ class Trader:
         """Closes what has to go although that time is not known."""
         self._gone = False
         """It has closed everything. The books do not know that yet."""
-        self._answers: list[tuple[datetime, OrderRequest, OrderResult]] = []
-        """What the broker has said to it, as long as that is not in the journal."""
+        self._answers: list[tuple[datetime, OrderRequest, OrderResult | None]] = []
+        """Its orders and what the broker has said to them, as long as that is not in the books."""
         self._outage: datetime | None = None
         self._posted: datetime | None = None
         self._seen = datetime.min.replace(tzinfo=UTC)
@@ -206,7 +211,7 @@ class Trader:
     def _forget_the_clock(self, now: datetime) -> None:
         """It was fast, perhaps by hours, and has been set right. Whatever was noted by it begins now."""
         self._again = self._day_again = now
-        self._lost, self._outage = self._lost and now, self._outage and now
+        self._lost, self._outage, self._settled = self._lost and now, self._outage and now, None
         self._mute, self._asked = self._mute and now, self._asked and now
         self._gate, self._unheard = (self._gate[0], now), now
         self._reasons = dict.fromkeys(self._reasons, now)
@@ -222,12 +227,12 @@ class Trader:
                 return self._trouble
             self._busy("laczenie z terminalem")
             self._reach()
-        books = self._account_side()
         try:
             online(self._market)
         except Offline as exc:
-            self._mute, self._settled = None, False
+            self._mute = self._settled = None
             return str(exc)
+        books = self._account_side()
         # the risk book has to know the account before anything can halt it
         self._read(books)
         self._compare(books)
@@ -258,12 +263,13 @@ class Trader:
 
     def _compare(self, books: _Books) -> None:
         """Lay the books beside what the broker has."""
-        self._settled = False  # and it stays so if the broker does not answer
+        self._settled, now = None, self._clock.now()  # and it stays so if the broker does not answer
         books.executor.reconcile()
         whole = all(
             h.position is None or h.position.volume >= h.volume - 1e-9 for h in books.executor.holdings
         )
-        self._settled, self._compared = whole and not books.executor.doubts, self._clock.now()
+        if whole and not books.executor.doubts:
+            self._settled = now
 
     # -- the two sides ---------------------------------------------------------------------------
 
@@ -521,16 +527,33 @@ class Trader:
         }
         return Exit(market, self._settings.broker.magic, self._clock, self._hear, begun)
 
-    def _hear(self, request: OrderRequest, answer: OrderResult) -> None:
+    def _hear(self, request: OrderRequest, answer: OrderResult | None) -> None:
+        """Into the books at once, because the answer can take longer than this process lives.
+
+        A database that has not taken the last note is not waited for again: nothing may hold up the orders.
+        """
         self._answers.append((self._clock.now(), request, answer))
+        if len(self._answers) == 1:
+            with suppress(sqlite3.Error):
+                self._write_answers()
 
     def _write_answers(self) -> None:
-        """What the broker has said about positions that were closed without the books."""
+        """What was sent to close positions without the books, and what the broker has said to it.
+
+        Whoever comes next reads there when the last order has left, as after one of the books themselves.
+        """
         while self._answers:
             now, request, answer = self._answers[0]
-            if why := riddle(request, answer):
-                RiskBook(self._db, self._settings.risk, Mode.DEMO).halt(why, now=now)
-            note(self._db, "close", request, answer, now)
+            with self._db.write() as con:
+                con.execute(
+                    "UPDATE intents SET state = 'CLOSING', updated = MAX(updated, ?) WHERE mode = ?"
+                    " AND 'p' || position_ticket = ? AND state IN ('OPEN', 'CLOSING')",
+                    (iso(now), Mode.DEMO.value, request.intent_id),
+                )
+            if answer is not None:
+                if why := riddle(request, answer):
+                    RiskBook(self._db, self._settings.risk, Mode.DEMO).halt(why, now=now)
+                note(self._db, "close", request, answer, now)
             del self._answers[0]  # not before: the database may be busy
 
     def _leaves(self, market: str, planned: datetime, now: datetime) -> datetime:
@@ -679,8 +702,6 @@ class Trader:
         """The account as it is now, for the risk manager and for the gate."""
         terminal, account, now = self._market.terminal(), books.broker.account(), self._clock.now()
         exposures, name = books.executor.exposures(), f"{account.login}@{account.server}"
-        # a replay looks only once a minute, and nobody pays anything into its account
-        recent = now - self._compared < _COMPARED or isinstance(self._market, ReplayMarket)
         try:
             books.book.update(
                 account.balance,
@@ -688,7 +709,7 @@ class Trader:
                 now,
                 account=name,
                 exposures=exposures,
-                settled=self._settled and recent,
+                settled=self._settled,
             )
         except ValueError as exc:
             raise BrokerError(str(exc)) from exc
@@ -722,7 +743,7 @@ class Trader:
     def _cut_off(self, text: str) -> str:
         """The terminal did not answer: connect again, after ever longer pauses."""
         pause = _pause(_RETRIES, self._failures)
-        self._reached, self._settled, self._failures = False, False, self._failures + 1
+        self._reached, self._settled, self._failures = False, None, self._failures + 1
         self._trouble, self._again = text, self._clock.now() + pause
         return text
 
@@ -747,17 +768,22 @@ class Trader:
 
     def _watch(self, trouble: str, now: datetime) -> None:
         """Wake the owner when nobody has been able to look after the desk for too long."""
-        held = self._unfinished(Mode.DEMO) if trouble and not self._gone else []
+        rows = self._doubtful(Mode.DEMO) if trouble and not self._gone else []
         # on Christmas many brokers switch their servers off, and that matters only to a position left over
-        if trouble and (is_market_open(now) if held else _trading(now)):
+        if trouble and (is_market_open(now) if rows else _trading(now)):
             self._lost = self._lost or now
             lasts = now - self._lost
-            if not self._lost_told and lasts >= (_ALARM_HOLDING if held else _ALARM):
+            if not self._lost_told and lasts >= (_ALARM_HOLDING if rows else _ALARM):
                 text = f"od {lasts.total_seconds() / 60:.0f} min nie ma polaczenia z brokerem: {trouble}"
-                if held:
+                if held := _names(rows, unanswered=False):
                     text += (
-                        f". Otwarte pozycje: {', '.join(held)}. Ich stop lossy sa u brokera, zamknac je"
+                        f". Otwarte pozycje: {held}. Ich stop lossy sa u brokera, zamknac je"
                         " mozna w terminalu albo w aplikacji MetaTrader 5 na telefonie"
+                    )
+                if asked := _names(rows, unanswered=True):
+                    text += (
+                        f". {_MIGHT.capitalize()}: {asked}. Sprawdz to w terminalu"
+                        " albo w aplikacji MetaTrader 5 na telefonie"
                     )
                 self._say("error", text, ref="link", severity="critical")
                 self._lost_told = True
@@ -772,8 +798,7 @@ class Trader:
 
         Without the database this raises, and `abandon` closes the positions without it.
         """
-        with suppress(sqlite3.Error):
-            self._write_answers()
+        self._db.hurry(_HURRY)
         if self._books is not None:
             self._books.executor.hurry()
         looks, end, over, trouble = 0, self._clock.now() + _FAREWELL, False, ""
@@ -801,9 +826,14 @@ class Trader:
             except BrokerError as exc:  # asked again at once, and after the second time connected anew
                 self._reached, trouble = self._reached and not trouble, f" ({exc})"
             self._clock.sleep(PAUSE / 2)
-        if real := self._unfinished(Mode.DEMO):
-            text = f"trader zatrzymany, a pozycje zostaly otwarte: {', '.join(real)}{trouble}"
-            self._say("error", text, severity="critical")
+        self._write_answers()
+        if rows := self._doubtful(Mode.DEMO):
+            held, asked = _names(rows, unanswered=False), _names(rows, unanswered=True)
+            if held:
+                text = f"a pozycje zostaly otwarte: {held}" + (f"; {_MAY}: {asked}" if asked else "")
+            else:
+                text = f"{_MIGHT}: {asked}" if trouble else f"{_FLAT}, ale {_MAY}: {asked}"
+            self._say("error", f"trader zatrzymany, {text}{trouble}", severity="critical")
         else:  # a simulated trade goes on with the next start
             text = f"w symulacji zostaje otwarte: {', '.join(left)}" if left else _FLAT
             self._say("system", f"trader zatrzymany, {text}")
@@ -820,11 +850,12 @@ class Trader:
         """Close what the broker holds for the desk, without the books, which learn it at the next start.
 
         Says how that has ended. The second part tells the supervisor which trades it has to believe closed;
-        it is empty when something may still be open.
+        it is empty when something may still be open, or may open later.
         """
         names, closed = _UNKNOWN, dict[str, Any](ref=board.CLOSED, trades=[])
         rows: list[sqlite3.Row] = []
         with suppress(sqlite3.Error):
+            self._db.hurry(_HURRY)
             rows = self._doubtful(Mode.DEMO)  # an order is written down before it leaves
             names = ", ".join(dict.fromkeys(row["symbol"] for row in rows))
             closed["trades"] = [r["id"] for r in rows if r["state"] in ("OPEN", "CLOSING")]
@@ -832,9 +863,12 @@ class Trader:
             return _FLAT, closed
         way_out = self._exit or self._way_out(self._market, rows)
         way_out.hurry()
-        text = _close_all(way_out, self._market, self._clock, until, names)
+        asked = _names(rows, unanswered=True)
+        text = _close_all(way_out, self._market, self._clock, until, names, wait=bool(asked))
         with suppress(sqlite3.Error):
             self._write_answers()
+        if text == _FLAT and asked:
+            text += f", ale {_MAY}: {asked}"
         return text, closed if text == _FLAT else {}
 
     # -- what others can see ---------------------------------------------------------------------
@@ -1077,6 +1111,12 @@ class Trader:
         return "" if now < day.tapes[market].closes(trading_day(now)) else "koniec handlu na dzisiaj"
 
 
+def _names(rows: Sequence[sqlite3.Row], *, unanswered: bool) -> str:
+    """Symbols in which the books know a position, or those with an order that nobody has answered."""
+    found = (row["symbol"] for row in rows if (row["state"] in _UNANSWERED) is unanswered)
+    return ", ".join(dict.fromkeys(found))
+
+
 def _kind(reason: Check) -> str:
     """The same as long as the reason lasts: its text can count the seconds. US500 is not US100, though."""
     return f"{reason.name}: {re.sub(r'\b\d+\b', '', reason.detail)}"
@@ -1143,11 +1183,19 @@ def _once_more(end: datetime, now: datetime) -> datetime:
     return now + _FAREWELL if now - end > _PATIENCE - _FAREWELL else end
 
 
-def _close_all(way_out: Exit, market: Broker, clock: Clock, until: datetime, names: str = _UNKNOWN) -> str:
+def _close_all(
+    way_out: Exit,
+    market: Broker,
+    clock: Clock,
+    until: datetime,
+    names: str = _UNKNOWN,
+    *,
+    wait: bool = False,
+) -> str:
     """Close every position of the desk without its books. `names`: what to call them if nobody answers.
 
     A terminal that has only just reached its broker may not have the positions yet, so one empty list is
-    not enough.
+    not enough. `wait` until the end for an order whose fate nobody knows: it may open something meanwhile.
     """
     looks = empty = 0
     while True:
@@ -1160,10 +1208,10 @@ def _close_all(way_out: Exit, market: Broker, clock: Clock, until: datetime, nam
             with suppress(BrokerError):
                 market.connect()
         looks, empty = looks + 1, 0 if left else empty + 1
-        if empty > 1:
-            return _FLAT
         if looks == 1:
             until = _once_more(until, clock.now())
+        if empty > 1 and (not wait or clock.now() >= until):
+            return _FLAT
         if left and looks >= _LAST_LOOKS and clock.now() >= until:
             return f"NIE UDALO SIE zamknac pozycji: {left}"
         clock.sleep(PAUSE)

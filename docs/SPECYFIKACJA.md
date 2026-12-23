@@ -70,11 +70,11 @@ Cztery procesy: `trader`, `collector`, `agents`, `api`. Uruchamia je i pilnuje `
 3. Risk Manager liczy wielkość ze stopu. Zaokrągla w dół. Gdy najmniejsza pozycja jest za duża, transakcji nie ma.
 4. Trade Gate sprawdza wszystkie warunki z punktu 6 i zapisuje odpowiedź, także odmowną.
 5. Zamiar trafia do bazy.
-6. Tuż przed wysłaniem program patrzy jeszcze raz. Gdy cena uciekła od tej z decyzji o więcej niż jedną dziesiątą odległości stopu, notowanie ma ponad 10 sekund albo sygnał ponad 60 sekund, zlecenie nie wychodzi. Tak samo, gdy ktoś w tej chwili wcisnął wyłącznik albo zmienił tryb.
+6. Tuż przed wysłaniem program patrzy jeszcze raz. Gdy cena uciekła od tej z decyzji o więcej niż jedną dziesiątą odległości stopu, notowanie ma ponad 10 sekund albo sygnał ponad 60 sekund, zlecenie nie wychodzi. Na samym końcu, już po wszystkich pytaniach do terminala, sprawdza, czy ktoś w tej chwili nie wcisnął wyłącznika albo nie zmienił trybu.
 7. Terminal jest pytany, czy to na pewno rachunek demo z ustawień. Zlecenie wychodzi raz, razem ze stopem i celem.
 8. Odpowiedź jest zapisywana, a stan porównywany z pozycjami u brokera.
 9. Pozycja zamyka się przez stop, cel, sygnał, koniec czasu, koniec dnia albo zabezpieczenie.
-10. Gdy broker odmawia zamknięcia, program próbuje dalej: po 2, 5, 10 i 30 sekundach, potem co minutę. Po minucie dzwoni na telefon. Gdy ma się właśnie zatrzymać, nie czeka na swoją kolej, tylko próbuje od razu. Na rachunku typu netting po odpowiedzi, z której nic nie wynika, zawsze czeka minutę, także po ponownym uruchomieniu, bo spóźnione pierwsze zlecenie i drugie razem otworzyłyby pozycję odwrotną.
+10. Gdy broker odmawia zamknięcia, program próbuje dalej: po 2, 5, 10 i 30 sekundach, potem co minutę. Po minucie dzwoni na telefon. Gdy ma się właśnie zatrzymać, nie czeka na swoją kolej, tylko próbuje od razu. Na rachunku typu netting po odpowiedzi, z której nic nie wynika, zawsze czeka minutę, także po ponownym uruchomieniu, bo spóźnione pierwsze zlecenie i drugie razem otworzyłyby pozycję odwrotną. Dlatego zlecenie zamknięcia jest zapisywane, zanim wyjdzie. Tylko awaryjne zamykanie nie czeka na zablokowaną bazę dłużej niż 2 sekundy.
 
 ## 6. Warunki wejścia (Trade Gate)
 

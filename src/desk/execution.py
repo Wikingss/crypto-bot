@@ -216,11 +216,10 @@ class Executor:
             magic=self._magic,
             price=verdict.price,
             expires=signal.bar_close + SIGNAL_AGE,
+            called_off=self._stopped,
         )
         self._busy(f"zlecenie {request.symbol}")
         answer = self._check(request)
-        if answer.outcome is Outcome.FILLED and (why := self._stopped()):
-            answer = OrderResult(Outcome.REJECTED, 0, f"nie wyslano, {why}")
         if answer.outcome is Outcome.FILLED:
             self._set(name, state="SENT")
             answer = _ask(self._broker.send, request)
@@ -610,10 +609,10 @@ class Exit:
         broker: Broker,
         magic: int,
         clock: Clock,
-        heard: Callable[[OrderRequest, OrderResult], None] = lambda *_: None,
+        heard: Callable[[OrderRequest, OrderResult | None], None] = lambda *_: None,
         begun: Mapping[int, datetime] | None = None,
     ) -> None:
-        """`heard` gets every answer of the broker.
+        """`heard` gets every order right before it leaves, and once more with the broker's answer.
 
         `begun` says when somebody else has last tried to close a position, by its identifier.
         """
@@ -628,24 +627,34 @@ class Exit:
 
     def step(self) -> list[str]:
         """Try every position whose turn it is, and name those still open with the last answer to each."""
-        left, hedging = [], self._broker.hedging
+        online(self._broker)  # else the list is an old one or empty, and the next try would come late
+        left = []
         for position in self._broker.positions(to_close=True):
             if position.magic != self._magic:
                 continue
-            before, answer = self._tried.get(position.identifier, (None, _BEGUN))
-            if before is None and (last := self._begun.get(position.identifier)):
-                before = _Attempts.of_others(last, hedging=hedging)
-            if before is None or before.due(self._clock.now()):
-                request = _closing(f"p{position.identifier}", position, self._magic)
-                answer = _ask(self._broker.send, request)
-                attempts = _Attempts.after(before, answer, self._clock.now(), hedging=hedging)
-                self._tried[position.identifier] = attempts, answer
-                self._heard(request, answer)
+            answer = self._try(position)
             if answer.outcome is not Outcome.FILLED:
                 left.append(f"{position.symbol} {position.volume:g}: {answer.message}")
-        if not left:  # a terminal that has not reached its broker yet lists nothing either
+        if not left:
             online(self._broker)
         return left
+
+    def _try(self, position: Position) -> OrderResult:
+        """Send the closing order if its turn has come. Returns the last answer."""
+        ticket, hedging = position.identifier, self._broker.hedging
+        before, answer = self._tried.get(ticket, (None, _BEGUN))
+        if before is None and (last := self._begun.get(ticket)):
+            before = _Attempts.of_others(last, hedging=hedging)
+        if before is not None and not before.due(self._clock.now()):
+            return answer
+        request = _closing(f"p{ticket}", position, self._magic)
+        self._heard(request, None)
+        # whoever is stopped before the answer has an order that may be on its way
+        self._tried[ticket] = _Attempts.after(before, _BEGUN, self._clock.now(), hedging=hedging), _BEGUN
+        answer = _ask(self._broker.send, request)
+        self._tried[ticket] = _Attempts.after(before, answer, self._clock.now(), hedging=hedging), answer
+        self._heard(request, answer)
+        return answer
 
     def mind(self, left: Sequence[str], call: Callable[[str], None]) -> None:
         """Call the owner when positions do not close."""

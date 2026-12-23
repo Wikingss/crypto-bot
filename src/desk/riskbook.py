@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
@@ -22,8 +23,8 @@ from desk.store.db import Database, insert, iso, log, parse
 
 type _Ask = Callable[[str, Sequence[Any]], sqlite3.Row | None]
 
-#: The terminal shows a new balance and the end of the trade behind it one after the other. For so long
-#: nothing may change before money counts as paid in.
+#: The terminal shows a new balance and the end of the trade behind it one after the other. Only when the
+#: books agree with the broker this long after new money, it counts as paid in.
 _CALM = timedelta(minutes=1)
 #: Money that nobody has explained hides a loss this long at most, also while the books are in doubt.
 _HIDES = timedelta(minutes=5)
@@ -41,8 +42,8 @@ class _Look:
     """The balance without the results of the desk's own trades."""
     certain: bool
     """`paid_in` is not off by a trade that has just ended, and that the books or the balance lack yet."""
-    stands: bool
-    """`paid_in` has not changed for `_HIDES`, whatever the books say."""
+    stood: float
+    """The least money that nobody could explain at any moment of the last `_HIDES`."""
     flat: bool
     """Nothing is open, so `paid_in` does not lack costs that the broker has taken at an entry."""
 
@@ -84,8 +85,8 @@ class RiskBook:
         """As it was at the last look."""
         self._since = datetime.min.replace(tzinfo=UTC)
         """It has been like that from here on, and the books have agreed with the broker all the time."""
-        self._same = self._since
-        """It has been like that from here on."""
+        self._strange: deque[tuple[datetime, float]] = deque()
+        """Money that nobody can explain, and since when it has been so much. The first one may be old."""
         self._written: datetime | None = None
         """Minute of the last write."""
 
@@ -97,26 +98,28 @@ class RiskBook:
         *,
         account: str = "",
         exposures: Sequence[Exposure] = (),
-        settled: bool = False,
+        settled: datetime | None = None,
     ) -> None:
         """Take in the account as it is now. Call often: the peak and the halts depend on it.
 
-        `settled` says that the books agreed with the broker when they were last compared. Money that no
-        trade has earned counts as paid in after `_CALM`, and the limits then start from the larger account.
-        Until then it is no profit either, and after `_HIDES` no loss is weighed against it any more.
-        Money that is missing counts as lost.
+        `settled` is when the books were last compared with the broker, or None when they did not agree.
+        Money that no trade has earned counts as paid in when they agree `_CALM` after it has come, and the
+        limits then start from the larger account. Until then it is no profit either, and after `_HIDES` no
+        loss is weighed against it any more. Money that is missing counts as lost.
         """
         if not all(math.isfinite(x) and x > 0 for x in (balance, equity)):
             raise ValueError(f"niepoprawne saldo rachunku: {balance}, kapital {equity}")
         paid_in = untraded(self._db, self._mode, balance)
-        if paid_in != self._paid_in or now < self._since:
-            self._paid_in, self._since, self._same = paid_in, now, now
-        elif not settled:
-            self._since = now
-        certain, stands = now - self._since >= _CALM, now - self._same >= _HIDES
+        if settled is not None and settled > now:
+            settled = None  # by a clock that was fast
+        if paid_in != self._paid_in or now < self._since or settled is None:
+            self._paid_in, self._since = paid_in, now
+        certain = settled is not None and settled - self._since >= _CALM
         name, day = _name(account, self._limits), trading_day(now).isoformat()
-        look = _Look(name, day, balance, equity, paid_in, certain, stands, flat=not exposures)
         minute, old = now.replace(second=0, microsecond=0), self._recall(self._db.one)
+        explained = old.paid_in if old is not None and old.account == name else paid_in
+        stood = self._stood(max(paid_in - explained, 0.0), now)
+        look = _Look(name, day, balance, equity, paid_in, certain, stood, flat=not exposures)
         memory, _ = self._next(old, None, look)
         if minute != self._written or memory != old:  # every write waits for the disk
             with self._db.write() as con:
@@ -138,6 +141,20 @@ class RiskBook:
         self.beyond = memory.beyond
         strange = max(paid_in - memory.paid_in, 0.0)  # nobody knows yet where it comes from
         self._balance, self._equity = balance - self.beyond - strange, equity - self.beyond - strange
+
+    def _stood(self, strange: float, now: datetime) -> float:
+        """How much of the money that nobody can explain has been there for all of `_HIDES`.
+
+        A trade that ends changes the sum for a moment, because the balance has its result before the books.
+        """
+        amounts = self._strange
+        if amounts and now < amounts[-1][0]:  # the clock was fast
+            amounts.clear()
+        if not amounts or amounts[-1][1] != strange:
+            amounts.append((now, strange))
+        while len(amounts) > 1 and now - amounts[1][0] >= _HIDES:
+            amounts.popleft()
+        return min(amount for _, amount in amounts) if now - amounts[0][0] >= _HIDES else 0.0
 
     def _next(
         self, old: _Memory | None, known: sqlite3.Row | None, look: _Look
@@ -171,7 +188,7 @@ class RiskBook:
             start, over = equity, ""
         else:  # the clock was wrong for a while, and this day had begun before
             start, over = max(known["start"], equity), known["over"]
-        sure = equity - (strange if look.stands else 0.0)
+        sure = equity - min(strange, look.stood)
         loss, limit = start - sure, self._limits.daily_loss * start
         if not over and loss >= limit > 0:  # of a part that is gone nothing can be lost
             over = f"strata dnia {loss:.2f} przekroczyla dzienny limit {limit:.2f}"

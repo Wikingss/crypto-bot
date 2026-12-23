@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import IntEnum, StrEnum
@@ -235,6 +236,8 @@ class OrderRequest:
     """For an entry: the price for which its volume was worked out."""
     expires: datetime | None = None
     """For an entry: later it must not leave any more."""
+    called_off: Callable[[], str] = field(default=lambda: "", compare=False, repr=False)
+    """For an entry: why nothing may be opened any more, or an empty text. It is asked last of all."""
 
     def worse(self, price: float, point: float) -> int:
         """By how many points the price is worse than the one the volume was worked out for."""
@@ -252,7 +255,7 @@ class OrderRequest:
             return "nie wyslano, bo minal czas tego sygnalu"
         if abs(self.worse(price, point)) > self.max_deviation_points:
             return f"nie wyslano, bo cena uciekla z {self.price:.10g} na {price:.10g}"
-        return ""
+        return f"nie wyslano, {why}" if (why := self.called_off()) else ""
 
 
 @dataclass(frozen=True, slots=True)

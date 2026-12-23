@@ -280,6 +280,24 @@ def test_a_broker_that_refuses_is_not_asked_again(one):
     assert len(questions) == 1
 
 
+def test_an_entry_does_not_leave_when_the_switch_is_pressed_during_the_very_last_question(one, monkeypatch):
+    """The prices and the account are asked for once more, right before the order."""
+    send, account, sending, pressed = one.broker.send, one.api.account_info, [], []
+
+    def asked():
+        pressed.extend(sending)
+        return account()
+
+    monkeypatch.setattr(one.broker, "send", lambda request: sending.append(True) or send(request))
+    monkeypatch.setattr(one.api, "account_info", asked)
+    one.restart(stopped=lambda: "wylacznik awaryjny (panel): boje sie" if pressed else "")
+    one.open()
+    assert pressed
+    assert one.api.sent == []
+    assert one.intent["state"] == "REJECTED"
+    assert "boje sie" in one.intent["message"]
+
+
 @pytest.mark.parametrize("silent", [False, True], ids=["a slow answer", "no answer"])
 def test_an_entry_does_not_leave_after_the_switch_was_pressed(one, monkeypatch, silent):
     """The terminal has taken its time for the questions that come before an order."""
@@ -1107,15 +1125,56 @@ def test_the_emergency_exit_does_not_believe_a_terminal_without_its_server(one):
         Exit(one.broker, MAGIC, one.clock).step()
 
 
-def test_the_emergency_exit_hands_on_every_answer(one):
+def test_the_emergency_exit_sends_nothing_while_the_terminal_has_no_server(one):
+    """It still shows its old list, and a refusal would only cost the time until the next attempt."""
+    one.open()
+    one.api.disconnect()
+    way_out, sent = Exit(one.broker, MAGIC, one.clock), len(one.api.sent)
+    with pytest.raises(BrokerError, match="nie ma polaczenia z serwerem"):
+        way_out.step()
+    assert len(one.api.sent) == sent
+    one.api.reconnect()
+    assert way_out.step() == []
+
+
+def test_the_emergency_exit_hands_on_every_order_and_every_answer(one):
     one.open()
     one.api.script(retcode=10018)
-    heard = []
-    way_out = Exit(one.broker, MAGIC, one.clock, lambda request, answer: heard.append(answer.code))
+    heard, sent = [], len(one.api.sent)
+
+    def hear(request, answer) -> None:
+        heard.append((len(one.api.sent) - sent, answer and answer.code))
+
+    way_out = Exit(one.broker, MAGIC, one.clock, hear)
     way_out.step()
     one.clock.advance(seconds=2)
     way_out.step()
-    assert heard == [10018, 10009]
+    assert heard == [(0, None), (1, 10018), (1, None), (2, 10009)]
+
+
+def test_the_emergency_exit_does_not_forget_an_order_in_whose_middle_it_was_stopped(rig, monkeypatch):
+    """The request to stop comes while the order is under way, and the list is a few seconds old."""
+    rig.open()
+    send = rig.api.order_send
+
+    def stopped(order):
+        send(order)
+        raise KeyboardInterrupt
+
+    rig.api.lag = 3.0
+    rig.clock.advance(seconds=5)
+    rig.api.positions_get()
+    monkeypatch.setattr(rig.api, "order_send", stopped)
+    way_out = Exit(rig.broker, MAGIC, rig.clock)
+    with pytest.raises(KeyboardInterrupt):
+        way_out.step()
+    monkeypatch.setattr(rig.api, "order_send", send)
+    way_out.hurry()
+    sent = len(rig.api.sent)
+    for _ in range(8):
+        left = way_out.step()
+        rig.clock.advance(seconds=1)
+    assert (left, len(rig.api.sent), rig.api._open) == ([], sent, [])
 
 
 def test_the_emergency_exit_tries_every_position(one):

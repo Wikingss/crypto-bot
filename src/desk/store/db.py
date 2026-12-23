@@ -73,7 +73,7 @@ class Database:
 
     def __init__(self, path: Path | str, *, patience: float = 15) -> None:
         """`patience`: seconds to wait while another process holds the file."""
-        self.path, self._patience = Path(path), patience
+        self.path, self.patience = Path(path), patience
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
         self._all: list[sqlite3.Connection] = []
@@ -90,7 +90,7 @@ class Database:
         con: sqlite3.Connection | None = getattr(self._local, "con", None)
         if con is None:
             con = sqlite3.connect(
-                self.path, timeout=self._patience, isolation_level=None, check_same_thread=False
+                self.path, timeout=self.patience, isolation_level=None, check_same_thread=False
             )
             con.row_factory = sqlite3.Row
             try:
@@ -112,6 +112,11 @@ class Database:
                 con.close()
             self._all.clear()
         self._local = threading.local()
+
+    def hurry(self, seconds: float) -> None:
+        """From now on this thread waits only so long for whoever holds the file."""
+        self.patience = seconds
+        self._connection().execute(f"PRAGMA busy_timeout = {round(seconds * 1000)}")
 
     def __enter__(self) -> Self:
         return self
