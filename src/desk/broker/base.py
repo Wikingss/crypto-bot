@@ -7,12 +7,13 @@ and doubt is expressed as `Outcome.UNKNOWN`, never as an exception that could be
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from datetime import datetime
+from collections.abc import Callable, Sequence
+from datetime import datetime, timedelta
 from typing import Protocol
 
 import polars as pl
 
+from desk.clock import Clock
 from desk.domain import (
     QUOTE_AGE,
     Account,
@@ -25,6 +26,9 @@ from desk.domain import (
     SymbolSpec,
     Terminal,
 )
+
+#: How often an entry is prepared, the seconds in between, and how long its answers may take.
+_TRIES, _TRY_PAUSE, _QUICK = 5, 0.5, timedelta(seconds=3)
 
 
 class BrokerError(RuntimeError):
@@ -42,11 +46,43 @@ class NoClock(BrokerError):
     """Connected, but the time of the server is not known: only questions without a time are answered."""
 
 
+class Offline(BrokerError):
+    """The terminal answers, but it has lost its broker: nothing can be closed, and no list is up to date."""
+
+
+def online(market: Market) -> None:
+    """Raises `Offline` when the terminal says so."""
+    if not market.terminal().connected:
+        raise Offline("terminal nie ma polaczenia z serwerem brokera")
+
+
 def fresh(quote: Quote, now: datetime) -> Quote:
     """The quote for an entry that leaves now. An old one is no answer yet: the terminal may have hung."""
     if quote.age(now) > QUOTE_AGE:
         raise BrokerError(f"notowanie {quote.symbol} sprzed {quote.age(now).total_seconds():.0f} s", -1)
     return quote
+
+
+def prepare[T](ask: Callable[[], T], clock: Clock, until: datetime | None) -> T:
+    """What `ask` returns, for an entry that can leave this very moment.
+
+    Nothing has left yet, so everything is simply asked again when a question got no answer, and also when
+    the answers took long, because the price among them is an old one by then.
+    """
+    problem = BrokerError("nie wyslano, bo terminal odpowiada za wolno i cena w zleceniu bylaby stara")
+    for _ in range(_TRIES):
+        begun = clock.now()
+        try:
+            order = ask()
+        except BrokerError as exc:
+            if exc.code >= 0 or (until and clock.now() > until):
+                raise
+            problem = exc
+        else:
+            if timedelta() <= clock.now() - begun <= _QUICK:
+                return order
+        clock.sleep(_TRY_PAUSE)
+    raise problem
 
 
 class Market(Protocol):

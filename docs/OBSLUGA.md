@@ -29,6 +29,8 @@ Potem sprawdź, czy nic nie zostało:
 desk status
 ```
 
+Zlecenie, które w tej samej chwili było już w drodze do brokera, może jeszcze otworzyć pozycję. Program zamknie ją zaraz potem.
+
 Każda pozycja ma stop loss u brokera, więc jest chroniona także wtedy, gdy cały serwer nie działa.
 
 Po wciśnięciu wyłącznika healthchecks.io też przyśle alarm. To normalne, bo zatrzymany system celowo przestaje meldować, że wszystko jest w porządku.

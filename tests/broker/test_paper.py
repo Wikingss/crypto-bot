@@ -3,6 +3,7 @@
 from collections import deque
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from itertools import count, takewhile
 
 import polars as pl
 import pytest
@@ -13,7 +14,7 @@ from desk.broker.paper import PaperBroker
 from desk.broker.replay import ReplayClock, ReplayMarket
 from desk.data.barstore import BarStore
 from desk.data.schema import BAR_SCHEMA
-from desk.domain import OrderRequest, Outcome, Side
+from desk.domain import OrderRequest, OrderResult, Outcome, Side
 from desk.store.db import Database
 from tests.broker.fake_mt5 import CHOSEN, FakeMt5, ManualClock
 
@@ -440,6 +441,66 @@ def test_the_simulation_asks_again_like_the_other_adapter(world, monkeypatch):
 
     monkeypatch.setattr(w.market, "quote", answer)
     assert w.broker.send(request).outcome is Outcome.FILLED
+
+
+#: Everything that the simulation can ask the terminal about.
+QUESTIONS = ("account_info", "symbol_info", "symbol_info_tick", "copy_rates_range", "positions_get")
+QUESTIONS += ("order_calc_margin", "order_calc_profit", "symbols_get", "terminal_info")
+
+
+def entry(folder, nth: int, trouble) -> tuple[str, OrderResult] | None:
+    """The n-th question of this entry and what has come of it. None when it does not ask so much.
+
+    `trouble` happens during that question and says whether it is answered at all. The answer is the one
+    from before the trouble.
+    """
+    w, asked = Live(folder / str(nth), [FLAT] * 3, commission_bp={"XAUUSD": 0.5}), []
+    request = w.order()
+
+    def meddle(name, whole):
+        def ask(*args, **more):
+            asked.append(name)
+            answer = whole(*args, **more)
+            return w.api._fail(-10005) if len(asked) == nth + 1 and not trouble(w) else answer
+
+        return ask
+
+    for name in QUESTIONS:
+        setattr(w.api, name, meddle(name, getattr(w.api, name)))
+    end = w.broker.send(request)
+    w.db.close()
+    return (asked[nth], end) if len(asked) > nth else None
+
+
+def every_question(folder, trouble) -> list[tuple[str, OrderResult]]:
+    ends = list(takewhile(bool, (entry(folder, nth, trouble) for nth in count())))
+    assert len(ends) >= 10
+    return ends
+
+
+def test_no_lost_answer_costs_a_simulated_entry(tmp_path):
+    ends = every_question(tmp_path, lambda w: False)
+    assert [(name, end.message) for name, end in ends if end.outcome is not Outcome.FILLED] == []
+
+
+@pytest.mark.parametrize(
+    ("seconds", "move", "says"), [(4, 0.5, ""), (40, 3.0, "cena uciekla"), (70, 0.0, "minal czas")]
+)
+def test_no_simulated_entry_has_a_price_from_before_a_slow_answer(tmp_path, seconds, move, says):
+    """An order for the broker is prepared anew then. Here it would be filled at a price that is gone."""
+
+    def slow(w: Live) -> bool:
+        w.clock.advance(seconds=seconds)
+        w.api.price("XAUUSD", 4000.0 + move)
+        return True
+
+    for name, end in every_question(tmp_path, slow):
+        if says:  # and with a code that no broker has given
+            assert end.outcome is Outcome.REJECTED, name
+            assert end.code <= 0, name
+            assert says in end.message or "notowanie XAUUSD sprzed 70 s" in end.message, name
+        else:
+            assert (end.outcome, end.price) == (Outcome.FILLED, pytest.approx(4001.0)), (name, end)
 
 
 def test_the_simulation_does_not_ask_for_longer_than_the_signal_lives(world, monkeypatch):

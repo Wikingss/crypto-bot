@@ -15,10 +15,11 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from datetime import datetime, timedelta
 from functools import partial
+from typing import Any
 
 import polars as pl
 
-from desk.broker.base import BrokerError, Market, fresh
+from desk.broker.base import BrokerError, Market, fresh, prepare
 from desk.clock import Clock
 from desk.domain import (
     Account,
@@ -37,8 +38,6 @@ from desk.store.db import Database, insert, iso, parse
 
 #: No position is closed at a price older than this.
 _OLDEST_PRICE = timedelta(seconds=60)
-#: How often an entry is asked about again when there was no answer, and the seconds in between.
-_TRIES, _TRY_PAUSE = 4, 0.5
 # answers with the numbers that MetaTrader uses for the same thing
 DONE, INVALID, INVALID_VOLUME, INVALID_STOPS, CLOSED = 10009, 10013, 10014, 10016, 10018
 NO_MONEY, POSITION_CLOSED = 10019, 10036
@@ -196,20 +195,18 @@ class PaperBroker:
 
     def check(self, request: OrderRequest) -> OrderResult:
         try:
-            return self._examine(request)
+            price = self._price(request)
         except BrokerError as exc:
-            return OrderResult(Outcome.REJECTED, exc.code or INVALID, str(exc))
+            return OrderResult(Outcome.REJECTED, exc.code, str(exc))
+        return OrderResult(Outcome.FILLED, 0, "", price=price, volume=request.volume)
 
     def send(self, request: OrderRequest) -> OrderResult:
-        answer = self.check(request)
-        for _ in range(_TRIES if request.expires else 0):
-            if answer.code >= 0 or (request.expires and self._clock.now() > request.expires):
-                break
-            self._clock.sleep(_TRY_PAUSE)
-            answer = self.check(request)
-        if answer.outcome is not Outcome.FILLED:
-            return self._write_off(request) or answer
-        return self._leave(request, answer) if request.close_ticket else self._enter(request, answer)
+        try:
+            if request.close_ticket:
+                return self._leave(request, self._price(request))
+            return self._enter(prepare(lambda: self._entry(request), self._clock, request.expires))
+        except BrokerError as exc:
+            return self._write_off(request) or OrderResult(Outcome.REJECTED, exc.code, str(exc))
 
     def _write_off(self, request: OrderRequest) -> OrderResult | None:
         """End a position whose symbol the broker does not offer any more, without a result."""
@@ -224,77 +221,72 @@ class PaperBroker:
                 )
         return None
 
-    def _examine(self, request: OrderRequest) -> OrderResult:
-        def no(code: int, why: str) -> OrderResult:
-            return OrderResult(Outcome.REJECTED, code, why)
-
+    def _price(self, request: OrderRequest) -> float:
+        """What the order is filled at. A `BrokerError` says why it is not."""
         side, spec, quote = request.side, self.spec(request.symbol), self.quote(request.symbol)
         if request.close_ticket:
             age = quote.age(self._clock.now())
             if age > _OLDEST_PRICE:
-                return no(CLOSED, f"notowanie sprzed {age.total_seconds():.0f} s, rynek zamkniety")
+                raise BrokerError(f"notowanie sprzed {age.total_seconds():.0f} s, rynek zamkniety", CLOSED)
             held = {r["identifier"]: r for r in self._open()}
             if request.close_ticket not in held:
-                return no(POSITION_CLOSED, _GONE)
+                raise BrokerError(_GONE, POSITION_CLOSED)
             if side == held[request.close_ticket]["side"]:
-                return no(INVALID, "zamkniecie musi miec przeciwny kierunek")
-            return OrderResult(Outcome.FILLED, 0, "", price=quote.entry_price(side), volume=request.volume)
+                raise BrokerError("zamkniecie musi miec przeciwny kierunek", INVALID)
+            return quote.entry_price(side)
 
         fresh(quote, self._clock.now())
         if why := request.outdated(quote.entry_price(side), spec.point, self._clock.now()):
-            return no(0, why)
+            raise BrokerError(why)
         steps = request.volume / spec.volume_step
         if not spec.volume_min <= request.volume <= spec.volume_max or abs(steps - round(steps)) > 1e-6:
-            return no(INVALID_VOLUME, f"niedozwolona wielkosc {request.volume:g}")
+            raise BrokerError(f"niedozwolona wielkosc {request.volume:g}", INVALID_VOLUME)
         price = quote.entry_price(side) + side * self._fills.entry_slippage * quote.spread
         if request.sl <= 0 or (quote.exit_price(side) - request.sl) * side <= 0:
-            return no(INVALID_STOPS, f"stop {request.sl:g} po zlej stronie ceny {price:g}")
+            raise BrokerError(f"stop {request.sl:g} po zlej stronie ceny {price:g}", INVALID_STOPS)
         if request.tp and (request.tp - price) * side <= 0:
-            return no(INVALID_STOPS, f"cel {request.tp:g} po zlej stronie ceny {price:g}")
+            raise BrokerError(f"cel {request.tp:g} po zlej stronie ceny {price:g}", INVALID_STOPS)
         margin, free = self.margin(request.symbol, side, request.volume, price), self.account().margin_free
         if margin > free:
-            return no(NO_MONEY, f"depozyt {margin:.2f}, wolne srodki {free:.2f}")
-        return OrderResult(Outcome.FILLED, 0, "", price=price, volume=request.volume)
+            raise BrokerError(f"depozyt {margin:.2f}, wolne srodki {free:.2f}", NO_MONEY)
+        return price
 
-    def _enter(self, request: OrderRequest, answer: OrderResult) -> OrderResult:
-        now, side, volume = self._clock.now(), request.side, request.volume
-        commission = self._commission.get(request.symbol, 0.0) * 1e-4 * answer.price
-        costs = self.spec(request.symbol).loss_per_lot(commission) * volume if commission else 0.0
+    def _entry(self, request: OrderRequest) -> dict[str, Any]:
+        """The new position, with the answers to every question about it."""
+        price, now, side = self._price(request), self._clock.now(), request.side
+        commission = self._commission.get(request.symbol, 0.0) * 1e-4 * price
+        costs = self.spec(request.symbol).loss_per_lot(commission) * request.volume if commission else 0.0
         minute = now.replace(second=0, microsecond=0)
         if not _reaching(self.minutes(request.symbol, minute, now), side, request.sl, request.tp).is_empty():
             # it was there before the entry, and later nobody can tell whether it has come back
             minute += timedelta(minutes=1)
-        with self._db.write() as con:
-            identifier = insert(
-                con,
-                "paper",
-                {
-                    "symbol": request.symbol,
-                    "side": int(side),
-                    "volume": volume,
-                    "price_open": answer.price,
-                    "sl": request.sl,
-                    "tp": request.tp,
-                    "time_open": iso(now),
-                    "magic": request.magic,
-                    "comment": request.intent_id,
-                    "since": iso(minute),
-                    "costs": -costs,
-                },
-            )
-        return OrderResult(
-            Outcome.FILLED, DONE, "symulacja", identifier, 2 * identifier, answer.price, volume
-        )
+        return {
+            "symbol": request.symbol,
+            "side": int(side),
+            "volume": request.volume,
+            "price_open": price,
+            "sl": request.sl,
+            "tp": request.tp,
+            "time_open": iso(now),
+            "magic": request.magic,
+            "comment": request.intent_id,
+            "since": iso(minute),
+            "costs": -costs,
+        }
 
-    def _leave(self, request: OrderRequest, answer: OrderResult) -> OrderResult:
+    def _enter(self, position: Mapping[str, Any]) -> OrderResult:
+        with self._db.write() as con:
+            ticket = insert(con, "paper", position)
+        price, volume = position["price_open"], position["volume"]
+        return OrderResult(Outcome.FILLED, DONE, "symulacja", ticket, 2 * ticket, price, volume)
+
+    def _leave(self, request: OrderRequest, price: float) -> OrderResult:
         row = next((r for r in self._open() if r["identifier"] == request.close_ticket), None)
         if row is None:  # a level was reached in this very moment
             return OrderResult(Outcome.REJECTED, POSITION_CLOSED, _GONE)
-        self._finish(row, answer.price, self._clock.now(), "EXPERT")
-        ticket = row["identifier"]
-        return OrderResult(
-            Outcome.FILLED, DONE, "symulacja", ticket, 2 * ticket + 1, answer.price, row["volume"]
-        )
+        self._finish(row, price, self._clock.now(), "EXPERT")
+        ticket, volume = row["identifier"], row["volume"]
+        return OrderResult(Outcome.FILLED, DONE, "symulacja", ticket, 2 * ticket + 1, price, volume)
 
     # -- stops and targets -----------------------------------------------------------------------
 

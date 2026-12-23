@@ -20,7 +20,7 @@ from desk.config import BrokerSettings, Secrets, Settings
 from desk.context import Context
 from desk.data.barstore import BROKER, BarStore
 from desk.data.schema import BAR_SCHEMA
-from desk.domain import Mode
+from desk.domain import Mode, Outcome
 from desk.execution import Executor
 from desk.lab.simulate import FillModel, Minutes, simulate
 from desk.markets import MARKETS
@@ -1020,6 +1020,29 @@ def two(make) -> Rig:
     return made
 
 
+@pytest.mark.parametrize("why", ["the switch", "the mode"])
+def test_nothing_is_opened_that_was_called_off_while_it_waited_for_an_answer(rig, monkeypatch, why):
+    """The gate has let it pass, and then the terminal takes its time."""
+    rig.until(T)
+    check, asked = Mt5Broker.check, []
+
+    def slow(self, request):
+        asked.append(request)
+        rig.clock.advance(seconds=5)
+        if len(asked) == 2 and why == "the switch":
+            (rig.ctx.state_dir / "KILL").touch()
+        elif len(asked) == 2:
+            switches.set_mode(rig.db, Mode.DRY_RUN, actor="cli", now=rig.clock.now(), reason="koniec")
+        answer = check(self, request)
+        return answer if len(asked) > 2 else replace(answer, outcome=Outcome.REJECTED, code=-10005)
+
+    monkeypatch.setattr(Mt5Broker, "check", slow)
+    rig.wait(60)
+    assert len(asked) == 2
+    assert rig.api.sent == []
+    assert rig.trade["state"] == "REJECTED"
+
+
 def test_the_kill_switch_works_while_the_history_of_deals_is_silent(two):
     two.api.broken["history_deals_get"] = -1  # Terminal: Call failed
     two.api.price("XAUUSD", 3590.0)  # the stop at the broker ends the gold trade
@@ -1236,12 +1259,197 @@ def test_a_closing_that_comes_late_is_not_doubled_without_the_time(make, kind):
     assert seen == {held, ()}
 
 
+def halted(rig: Rig) -> str:
+    return RiskBook(rig.db, RiskLimits(), Mode.DEMO).state(()).halted
+
+
+def answered(rig: Rig) -> list[int]:
+    """What the broker has said about orders, by the journal, newest first."""
+    return [e.payload["code"] for e in rig.db.events(kind="order")]
+
+
+def close_with_a_riddle(rig: Rig) -> None:
+    """The switch is pressed, and the look that closes the position gets an answer that nobody knows."""
+    rig.api.script(retcode=10099, fills_after=0)
+    (rig.ctx.state_dir / "KILL").touch()
+    sent = len(rig.api.sent)
+    while len(rig.api.sent) == sent:
+        rig.clock.sleep(1)
+        rig.trader.step()
+    assert rig.held() == []
+
+
 def test_an_answer_that_nobody_understands_stops_the_desk_also_without_the_time(timeless):
+    close_with_a_riddle(timeless)
+    timeless.wait(2)
+    assert "nierozpoznana odpowiedz" in halted(timeless)
+    assert answered(timeless)[0] == 10099
+
+
+def test_an_answer_that_nobody_understands_is_not_lost_when_the_desk_leaves(timeless):
+    """In the same second the terminal answers everything again, so nothing is closed without the books."""
+    close_with_a_riddle(timeless)
+    heal(timeless)
+    timeless.trader.leave()
+    assert "nierozpoznana odpowiedz" in halted(timeless)
+    assert 10099 in answered(timeless)
+
+
+def test_an_answer_that_nobody_understands_in_the_last_seconds_is_not_lost(timeless):
     timeless.api.script(retcode=10099, fills_after=0)
+    timeless.trader.leave()
+    assert timeless.held() == []
+    assert "nierozpoznana odpowiedz" in halted(timeless)
+    assert answered(timeless)[0] == 10099
+
+
+def test_an_answer_that_nobody_understands_waits_until_the_database_is_free(timeless, monkeypatch):
+    close_with_a_riddle(timeless)
+    (timeless.ctx.state_dir / "KILL").unlink()
+    write, end = Database.write, timeless.clock.now() + timedelta(seconds=20)
+
+    def locked(self):
+        if timeless.clock.now() < end:
+            timeless.clock.advance(seconds=5)
+            raise sqlite3.OperationalError("database is locked")
+        return write(self)
+
+    monkeypatch.setattr(Database, "write", locked)
+    timeless.wait(40)
+    assert "nierozpoznana odpowiedz" in halted(timeless)
+    assert answered(timeless)[0] == 10099
+
+
+def test_what_has_been_closed_without_the_time_is_not_called_open_later(timeless):
+    """The books still know nothing of it, and now the terminal does not answer at all."""
     (timeless.ctx.state_dir / "KILL").touch()
     timeless.wait(5)
     assert timeless.held() == []
-    assert "nierozpoznana odpowiedz" in RiskBook(timeless.db, RiskLimits(), Mode.DEMO).state(()).halted
+    timeless.api.broken.update(account_info=-10005, positions_get=-10005)
+    timeless.wait(1200, every=5)
+    assert [a for a in timeless.alarms() if "XAUUSD" in a] == []
+
+
+@pytest.mark.parametrize("wish", [{"hold": "15:00", "leave": "11:00"}, {"hold": "11:00"}], ids=str)
+def test_a_trade_that_only_waits_for_its_result_takes_no_other_with_it(make, wish):
+    """It has been closed, and the broker had not shown its deal yet when the terminal was started anew."""
+    rig = make()
+    rig.study(
+        trial(Wish(at="10:00", **wish), name="a"),
+        trial(Wish(at="10:00", hold="15:00", stop=0.002), name="b", market="EURUSD"),
+    )
+    rig.demo()
+    rig.start()
+    rig.until(at("10:59"), every=5)
+    assert sorted(rig.held()) == ["EURUSD", "XAUUSD"]
+    rig.api.broken["history_deals_get"] = -1
+    rig.until(at("11:00"), every=1)
+    rig.wait(5)
+    assert (rig.held(), rig.trades()[0]["state"]) == (["EURUSD"], "CLOSING")
+    a_wrong_clock(rig)
+    rig.api.kill()
+    rig.wait(120)
+    assert rig.held() == ["EURUSD"]
+    assert not [text for text in rig.said("warning") if "zamykam" in text]
+
+
+def test_what_has_begun_without_the_time_goes_on_when_its_reason_is_gone(timeless):
+    """As with the books: a position that was told to leave does not stay after all."""
+    switch = timeless.ctx.state_dir / "KILL"
+    for _ in range(3):
+        timeless.api.script(retcode=10021)
+    switch.touch()
+    timeless.wait(2)
+    switch.unlink()
+    timeless.wait(60)
+    assert timeless.held() == []
+
+
+@pytest.mark.parametrize("way", ["a look", "leaving", "a mistake"])
+def test_nobody_believes_a_terminal_without_its_server_that_nothing_is_open(timeless, way):
+    """Started anew it shows no positions until it has reached the broker."""
+    positions, before = timeless.api.positions_get, timeless.alarms()
+    timeless.api.disconnect()
+    timeless.api.positions_get = lambda **_: ()
+    (timeless.ctx.state_dir / "KILL").touch()
+    if way == "a look":
+        timeless.wait(130)
+    elif way == "leaving":
+        timeless.trader.leave()
+    else:
+        timeless.trader.abandon(RuntimeError("proba"))
+    news = [text for text in timeless.alarms() if text not in before and "XAUUSD" in text]
+    assert news != []
+    if way != "a look":
+        assert "nie ma polaczenia z serwerem" in news[-1]
+    else:
+        timeless.api.positions_get = positions
+        timeless.api.reconnect()
+        timeless.wait(70)
+        assert timeless.held() == []
+
+
+@pytest.mark.parametrize("way", ["leaving", "a mistake"])
+def test_whoever_ends_does_not_believe_the_first_empty_list(timeless, way):
+    """A terminal that has reached its broker a moment ago may not have the positions yet."""
+    whole, asked = timeless.api.positions_get, []
+
+    def late(**more):
+        asked.append(more)
+        return whole(**more) if len(asked) > 1 else ()
+
+    timeless.api.positions_get = late
+    if way == "leaving":
+        timeless.trader.leave()
+    else:
+        timeless.trader.abandon(RuntimeError("proba"))
+    assert timeless.held() == []
+
+
+@pytest.mark.parametrize("before", ["a refusal", "no clear answer"])
+def test_after_a_mistake_only_an_order_that_may_be_on_its_way_is_not_repeated(make, before):
+    """On a netting account, where a second one opens an opposite position when both are carried out."""
+    rig = make()
+    rig.api.account["margin_mode"] = 0
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=5))
+    for _ in range(4):
+        rig.api.script(
+            **({"retcode": 10018} if before == "a refusal" else {"retcode": 10012, "fills_after": 40})
+        )
+    (rig.ctx.state_dir / "KILL").touch()
+    rig.wait(20)
+    sent = len(rig.api.sent)
+    rig.trader.abandon(RuntimeError("proba"))
+    assert rig.held() == ([] if before == "a refusal" else ["XAUUSD"])
+    assert len(rig.api.sent) == sent + (before == "a refusal")
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["the time is known", "no time"])
+@pytest.mark.parametrize("why", ["the switch", "the mode"])
+def test_on_a_netting_account_a_new_process_does_not_double_a_closing(make, why, known):
+    """The answer to the first order was a timeout, and the server carries it out forty seconds later."""
+    rig = make()
+    rig.api.account["margin_mode"] = 0
+    rig.study(trial(Wish(at="10:00")))
+    rig.demo()
+    rig.start()
+    rig.until(T + timedelta(minutes=5))
+    rig.api.script(retcode=10012, fills_after=40)
+    if why == "the switch":
+        (rig.ctx.state_dir / "KILL").touch()
+    else:
+        switches.set_mode(rig.db, Mode.DRY_RUN, actor="cli", now=rig.clock.now(), reason="koniec")
+    rig.wait(5)
+    if not known:
+        a_wrong_clock(rig)
+        rig.api.kill()
+    rig.start()
+    rig.wait(600, every=5)
+    assert rig.held() == []
+    assert len(rig.api.sent) == 2
 
 
 def test_a_closing_that_had_begun_goes_on_without_the_time(make):
@@ -1442,6 +1650,78 @@ def test_the_profit_of_half_a_position_closed_by_hand_is_no_payment(make):
     assert not [text for text in rig.said("info") if "przybylo" in text]
 
 
+def test_a_payment_hides_no_loss_while_half_a_position_lives(make):
+    """As long as the books do not agree with the broker, nobody can say whose money it is."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00", hold="15:00")))
+    rig.demo()
+    rig.start()
+    rig.until(T)
+    rig.wait(5)
+    [position] = rig.api.positions_get()
+    half = {"symbol": "XAUUSD", "volume": position.volume / 2, "position": position.ticket}
+    order = {"action": 1, "type": 1, "type_filling": 0, "magic": 0, "comment": "", "sl": 0.0}
+    assert rig.api.order_send(half | order).retcode == 10009
+    rig.wait(60)
+    rig.api.account["balance"] += 100
+    rig.wait(60)
+    intent(rig.db, rig.clock.now(), net=-60.0, mode="DEMO", strategy_id="x", symbol="DE40")
+    rig.api.account["balance"] -= 60
+    rig.wait(5 * 60, every=5)
+    assert rig.held() == []
+    [alarm] = rig.alarms()
+    assert "obsuniecie" in alarm
+    assert any("strata dnia" in text for text in rig.said("warning"))
+
+
+def busy_for(rig: Rig, monkeypatch, seconds: float) -> None:
+    """Another process holds the database, and everybody waits for it as long as the settings say."""
+    write, end = Database.write, rig.clock.now() + timedelta(seconds=seconds)
+
+    def locked(self):
+        if rig.clock.now() < end:
+            rig.clock.advance(seconds=15)
+            raise sqlite3.OperationalError("database is locked")
+        return write(self)
+
+    monkeypatch.setattr(Database, "write", locked)
+
+
+@pytest.mark.parametrize("trouble", ["a slow answer", "a busy database"])
+def test_a_profit_is_no_payment_when_nobody_looks_right_after_it(make, monkeypatch, trouble):
+    """The balance has it and the lists not yet. Then more than a minute goes by before the next look."""
+    rig = make()
+    rig.study(trial(Wish(at="10:00", target=10.0)))
+    rig.demo()
+    rig.start()
+    rig.until(T)
+    rig.wait(118)  # the next look begins a minute, so it has to write before it compares
+    rig.api.lag = 3.0
+    if trouble == "a slow answer":
+        whole, compare = rig.api.symbol_info_tick, rig.trader._compare
+
+        def slow(*args):
+            rig.api.symbol_info_tick = whole
+            rig.clock.advance(seconds=70)
+            return whole(*args)
+
+        def compared(books):
+            compare(books)
+            rig.trader._compare, rig.api.symbol_info_tick = compare, slow
+
+        rig.trader._compare = compared
+    rig.api.price("XAUUSD", 3612.0)
+    rig.trader.step()
+    rig.clock.advance(seconds=1)
+    if trouble == "a busy database":
+        busy_for(rig, monkeypatch, 70)
+    rig.wait(240)
+    assert rig.trade["exit_reason"] == "TARGET"
+    risk, account = rig.view(board.RiskView), rig.view(board.AccountView)
+    assert (risk.day_start, risk.peak) == (1000.0, account.equity)
+    assert not [text for text in rig.said("info") if "przybylo" in text]
+
+
 @pytest.mark.parametrize("trouble", ["no server", "no answer"])
 def test_a_profit_is_no_payment_when_the_connection_breaks_right_after_it(make, trouble):
     """The balance has it, the lists not yet, and then nobody can compare them for two minutes."""
@@ -1477,6 +1757,7 @@ def test_a_deposit_is_not_there_to_be_lost_on_the_same_day(make):
     rig.start()
     lose(rig, OFTEN.split()[:2])
     rig.api.account["balance"] += 1000
+    rig.wait(61)
     lose(rig, OFTEN.split()[2:])
     lost = -sum(t["net"] for t in rig.trades())
     assert 15 < lost <= 20  # one percent of 2000
@@ -2647,6 +2928,48 @@ def test_a_terminal_that_stumbles_while_the_desk_is_stopped_is_asked_again(make,
     assert rig.held() == []
     assert rig.trade["state"] == "CLOSED"
     assert rig.alarms() == []
+
+
+@pytest.fixture(params=["the time is known", "no time"])
+def trading(rig, request) -> Rig:
+    """Gold is open, whether or not anybody knows the time of the server."""
+    rig.until(T + timedelta(minutes=5))
+    if request.param == "no time":
+        a_wrong_clock(rig)
+        rig.api.kill()
+        rig.wait(20)
+    assert rig.held() == ["XAUUSD"]
+    return rig
+
+
+@pytest.mark.parametrize("since", [5, 25, 50])
+def test_who_leaves_does_not_wait_until_a_refused_closing_is_due(trading, since):
+    """The button was off for minutes. Then it is on again, and the desk is stopped within a minute."""
+    (trading.ctx.state_dir / "KILL").touch()
+    trading.api.terminal["trade_allowed"] = False
+    trading.wait(300 + since)
+    assert trading.held() == ["XAUUSD"]
+    trading.api.terminal["trade_allowed"] = True
+    trading.trader.leave()
+    assert trading.held() == []
+    assert "nic nie jest otwarte" in trading.said("info")[-1]
+
+
+def test_a_closing_order_that_took_all_the_time_is_followed_by_another(trading, monkeypatch):
+    """The package comes back only when the server has given up, and nothing has been closed."""
+    send, orders = trading.api.order_send, []
+
+    def slow(request):
+        orders.append(trading.clock.now())
+        if len(orders) == 1:
+            trading.clock.advance(seconds=180)
+            trading.api.script(retcode=10012)
+        return send(request)
+
+    monkeypatch.setattr(trading.api, "order_send", slow)
+    trading.trader.leave()
+    assert trading.held() == []
+    assert len(orders) == 2
 
 
 def test_one_missing_answer_is_no_reason_to_connect_anew(rig):

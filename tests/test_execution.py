@@ -10,7 +10,7 @@ import pytest
 
 from desk.broker.base import BrokerError
 from desk.broker.mt5 import Mt5Broker
-from desk.domain import Check, ExitReason, Mode, OrderRequest, Side, Signal
+from desk.domain import Check, ExitReason, Mode, OrderRequest, Outcome, Side, Signal
 from desk.execution import Executor, Exit
 from desk.gate import Verdict
 from desk.risk import RiskLimits
@@ -38,9 +38,15 @@ class Rig:
         self.start = self.clock.now()
         self.desk = self.restart()
 
-    def restart(self) -> Executor:
-        self.desk = Executor(self.db, self.broker, self.book, self.clock, mode=Mode.DEMO, magic=MAGIC)
+    def restart(self, **more) -> Executor:
+        self.desk = Executor(self.db, self.broker, self.book, self.clock, mode=Mode.DEMO, magic=MAGIC, **more)
         return self.desk
+
+    def new_process(self) -> None:
+        """It knows what is on the disk and nothing else."""
+        self.broker = Mt5Broker(CHOSEN, self.clock, self.api)
+        self.broker.connect()
+        self.restart()
 
     def signal(self, **changes) -> Signal:
         t = self.start
@@ -272,6 +278,26 @@ def test_a_broker_that_refuses_is_not_asked_again(one):
     one.open()
     assert one.intent["state"] == "REJECTED"
     assert len(questions) == 1
+
+
+@pytest.mark.parametrize("silent", [False, True], ids=["a slow answer", "no answer"])
+def test_an_entry_does_not_leave_after_the_switch_was_pressed(one, monkeypatch, silent):
+    """The terminal has taken its time for the questions that come before an order."""
+    pressed, check = [], one.broker.check
+
+    def slow(request):
+        pressed.append(one.clock.now())
+        answer = check(request)
+        return replace(answer, outcome=Outcome.REJECTED, code=-10005) if silent else answer
+
+    monkeypatch.setattr(one.broker, "check", slow)
+    one.restart(stopped=lambda: "wylacznik awaryjny (panel): boje sie" if pressed else "")
+    one.open()
+    assert one.api.sent == []
+    assert len(pressed) == 1
+    assert one.intent["state"] == "REJECTED"
+    if not silent:
+        assert "boje sie" in one.intent["message"]
 
 
 def test_the_intent_is_on_disk_before_the_broker_hears_of_it(one, monkeypatch):
@@ -678,6 +704,19 @@ def test_the_books_take_the_result_from_the_deals_of_the_broker(rig, bid, reason
     assert rig.desk.doubts == ()
 
 
+def test_the_owner_hears_that_another_program_has_closed_a_position(one):
+    """By its reason alone it could be the desk: every program that uses the package is an EXPERT."""
+    one.open()
+    [position] = one.api._open
+    by = {"order": one.api._ticket(), "magic": 99, "comment": "", "reason": one.api.DEAL_REASON_EXPERT}
+    price = one.api._exit_price(position.symbol, position.side)
+    one.api._reduce(position, position.volume, price, one.clock.now(), by)
+    one.wait(5)
+    [event] = one.db.events(kind="trade")
+    assert "zamkniete poza systemem (EXPERT)" in event.payload["message"]
+    assert event.severity == "warning"
+
+
 def test_a_position_closed_by_hand_is_settled_with_a_warning(one):
     one.open()
     ticket = one.api.positions_get()[0].ticket
@@ -787,6 +826,40 @@ def test_closing_waits_for_nothing_when_the_obstacle_is_gone(one):
     one.api.terminal["trade_allowed"] = True
     one.wait(61)
     assert one.api.positions_get() == ()
+
+
+def test_who_leaves_does_not_wait_until_a_refused_closing_is_due(rig):
+    """The button was off for minutes, and the desk is stopped right after somebody has switched it on."""
+    rig.open()
+    rig.api.terminal["trade_allowed"] = False
+    rig.desk.close(rig.desk.holdings[0], ExitReason.END_OF_DAY)
+    rig.wait(300)
+    rig.api.terminal["trade_allowed"] = True
+    rig.desk.hurry()
+    rig.wait(2)
+    assert rig.api.positions_get() == ()
+
+
+def test_who_leaves_does_not_repeat_an_order_that_may_be_on_its_way(rig):
+    rig.open()
+    rig.api.script(retcode=10012, fills_after=8)
+    rig.desk.close(rig.desk.holdings[0], ExitReason.KILL)
+    rig.desk.hurry()
+    rig.wait(9)
+    assert rig.api.positions_get() == ()
+    assert len(rig.api.sent) == 2
+
+
+def test_who_leaves_does_not_repeat_an_order_that_was_filled(rig):
+    """The terminal shows it a moment later."""
+    rig.open()
+    rig.wait(5)
+    rig.api.lag = 1.5
+    rig.desk.close(rig.desk.holdings[0], ExitReason.KILL)
+    rig.desk.hurry()
+    rig.wait(4, every=0.5)
+    assert rig.intent["state"] == "CLOSED"
+    assert len(rig.api.sent) == 2
 
 
 def test_closing_goes_on_when_the_clock_is_set_back(rig):
@@ -910,6 +983,43 @@ def test_closing_goes_on_after_a_restart(rig):
     assert (rig.intent["state"], rig.intent["exit_reason"]) == ("CLOSED", "SIGNAL")
 
 
+@pytest.mark.parametrize("before", [1, 3])
+def test_after_a_restart_an_order_that_may_be_on_its_way_is_not_doubled(rig, before):
+    """On a netting account the second one would open an opposite position, which has no stop."""
+    rig.open()
+    for _ in range(before - 1):
+        rig.api.script(retcode=10021)
+    rig.api.script(retcode=10012, fills_after=40)
+    rig.desk.close(rig.desk.holdings[0], ExitReason.KILL)
+    while len(rig.api.sent) <= before:
+        rig.wait(1)
+    rig.new_process()
+    rig.wait(120)
+    assert (rig.intent["state"], rig.halted) == ("CLOSED", "")
+    # with hedging the server knows the ticket, so there is nothing to wait for
+    assert len(rig.api.sent) == 1 + before + rig.broker.hedging
+
+
+def test_a_closing_that_broke_off_before_its_order_left_is_not_waited_for(rig):
+    """Another process holds the database just when the desk wants to say what it does."""
+    rig.open()
+    failed = []
+
+    def busy(_: str) -> None:
+        if not failed:
+            failed.append(True)
+            raise sqlite3.OperationalError("database is locked")
+
+    rig.restart(busy=busy)
+    rig.desk.reconcile()
+    with pytest.raises(sqlite3.OperationalError):
+        rig.desk.close(rig.desk.holdings[0], ExitReason.SIGNAL)
+    rig.desk.reconcile()
+    rig.desk.close(rig.desk.holdings[0], ExitReason.SIGNAL)
+    rig.wait(1)
+    assert (rig.intent["state"], rig.intent["exit_reason"]) == ("CLOSED", "SIGNAL")
+
+
 def test_the_books_of_the_other_mode_are_left_alone(one):
     one.open()
     dry = Executor(one.db, one.broker, one.book, one.clock, mode=Mode.DRY_RUN, magic=MAGIC + 1)
@@ -956,6 +1066,45 @@ def test_the_emergency_exit_waits_between_its_orders_like_any_other(one, answer,
             seen.append((one.clock.now() - begun).total_seconds())
         one.clock.advance(seconds=1)
     assert seen == moments
+
+
+def test_the_emergency_exit_knows_what_a_process_before_may_have_sent(rig):
+    rig.open()
+    begun = {rig.intent["position_ticket"]: rig.clock.now()}
+    rig.clock.advance(seconds=5)
+    way_out, sent = Exit(rig.broker, MAGIC, rig.clock, begun=begun), len(rig.api.sent)
+    left = way_out.step()
+    if rig.broker.hedging:  # the server knows the ticket, so nothing can be closed twice
+        assert left == []
+        return
+    assert "XAUUSD" in left[0]
+    rig.clock.advance(seconds=54)
+    assert way_out.step() == left
+    assert len(rig.api.sent) == sent
+    rig.clock.advance(seconds=1)
+    assert way_out.step() == []
+
+
+def test_the_emergency_exit_of_somebody_who_leaves_tries_at_once(one):
+    one.open()
+    for _ in range(5):
+        one.api.script(retcode=10018)
+    way_out = Exit(one.broker, MAGIC, one.clock)
+    for _ in range(60):
+        way_out.step()
+        one.clock.advance(seconds=1)
+    assert one.api.positions_get() != ()
+    way_out.hurry()
+    assert way_out.step() == []
+
+
+def test_the_emergency_exit_does_not_believe_a_terminal_without_its_server(one):
+    """One that has been started anew may show no positions before it has reached the broker."""
+    one.open()
+    one.api.disconnect()
+    one.api.positions_get = lambda **_: ()
+    with pytest.raises(BrokerError, match="nie ma polaczenia z serwerem"):
+        Exit(one.broker, MAGIC, one.clock).step()
 
 
 def test_the_emergency_exit_hands_on_every_answer(one):

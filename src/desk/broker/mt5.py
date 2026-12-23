@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from desk.broker.base import BrokerError, NoClock, fresh
+from desk.broker.base import BrokerError, NoClock, fresh, prepare
 from desk.clock import (
     MAX_CALIBRATION_ERROR,
     Clock,
@@ -165,8 +165,6 @@ _CHUNK = timedelta(days=28)
 _DOWNLOAD_TRIES, _DOWNLOAD_PATIENCE, _DOWNLOAD_PAUSE = 30, 4, 2.0
 _LISTEN_SECONDS = 10
 _FIRST_QUOTE_SECONDS = 5
-#: How often an entry is prepared, the seconds in between, and how long its answers may take.
-_TRIES, _TRY_PAUSE, _QUICK = 5, 0.5, timedelta(seconds=3)
 #: The list of positions can lag behind an order, and the order behind its answer. After this time what
 #: the list shows is believed again.
 _LIST_DELAY = timedelta(minutes=1)
@@ -461,28 +459,10 @@ class Mt5Broker:
         return listed
 
     def _ready(self, request: OrderRequest) -> dict[str, Any]:
-        """The order as it can leave this very moment.
-
-        Nothing has left yet, so an entry is simply prepared again when a question got no answer, and also
-        when the answers took long, because its price is an old one by then. Whoever closes a position
-        repeats the order anyway.
-        """
+        """The order as it can leave this very moment. Whoever closes a position repeats it anyway."""
         if request.close_ticket is not None:
             return self._order(request)
-        problem = BrokerError("nie wyslano, bo terminal odpowiada za wolno i cena w zleceniu bylaby stara")
-        for _ in range(_TRIES):
-            begun = self._clock.now()
-            try:
-                order = self._order(request)
-            except BrokerError as exc:
-                if exc.code >= 0 or (request.expires and self._clock.now() > request.expires):
-                    raise
-                problem = exc
-            else:
-                if timedelta() <= self._clock.now() - begun <= _QUICK:
-                    return order
-            self._clock.sleep(_TRY_PAUSE)
-        raise problem
+        return prepare(lambda: self._order(request), self._clock, request.expires)
 
     def _order(self, request: OrderRequest) -> dict[str, Any]:
         """The request in the package's words, for the demo account and nothing else.

@@ -25,6 +25,8 @@ type _Ask = Callable[[str, Sequence[Any]], sqlite3.Row | None]
 #: The terminal shows a new balance and the end of the trade behind it one after the other. For so long
 #: nothing may change before money counts as paid in.
 _CALM = timedelta(minutes=1)
+#: Money that nobody has explained hides a loss this long at most, also while the books are in doubt.
+_HIDES = timedelta(minutes=5)
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +41,8 @@ class _Look:
     """The balance without the results of the desk's own trades."""
     certain: bool
     """`paid_in` is not off by a trade that has just ended, and that the books or the balance lack yet."""
+    stands: bool
+    """`paid_in` has not changed for `_HIDES`, whatever the books say."""
     flat: bool
     """Nothing is open, so `paid_in` does not lack costs that the broker has taken at an entry."""
 
@@ -80,6 +84,8 @@ class RiskBook:
         """As it was at the last look."""
         self._since = datetime.min.replace(tzinfo=UTC)
         """It has been like that from here on, and the books have agreed with the broker all the time."""
+        self._same = self._since
+        """It has been like that from here on."""
         self._written: datetime | None = None
         """Minute of the last write."""
 
@@ -97,16 +103,19 @@ class RiskBook:
 
         `settled` says that the books agreed with the broker when they were last compared. Money that no
         trade has earned counts as paid in after `_CALM`, and the limits then start from the larger account.
-        Until then it is no profit either. Money that is missing counts as lost.
+        Until then it is no profit either, and after `_HIDES` no loss is weighed against it any more.
+        Money that is missing counts as lost.
         """
         if not all(math.isfinite(x) and x > 0 for x in (balance, equity)):
             raise ValueError(f"niepoprawne saldo rachunku: {balance}, kapital {equity}")
         paid_in = untraded(self._db, self._mode, balance)
-        if not settled or paid_in != self._paid_in or now < self._since:
-            self._paid_in, self._since = paid_in, now
-        certain = now - self._since >= _CALM
+        if paid_in != self._paid_in or now < self._since:
+            self._paid_in, self._since, self._same = paid_in, now, now
+        elif not settled:
+            self._since = now
+        certain, stands = now - self._since >= _CALM, now - self._same >= _HIDES
         name, day = _name(account, self._limits), trading_day(now).isoformat()
-        look = _Look(name, day, balance, equity, paid_in, certain, flat=not exposures)
+        look = _Look(name, day, balance, equity, paid_in, certain, stands, flat=not exposures)
         minute, old = now.replace(second=0, microsecond=0), self._recall(self._db.one)
         memory, _ = self._next(old, None, look)
         if minute != self._written or memory != old:  # every write waits for the disk
@@ -162,21 +171,22 @@ class RiskBook:
             start, over = equity, ""
         else:  # the clock was wrong for a while, and this day had begun before
             start, over = max(known["start"], equity), known["over"]
-        loss, limit = start - equity, self._limits.daily_loss * start
+        sure = equity - (strange if look.stands else 0.0)
+        loss, limit = start - sure, self._limits.daily_loss * start
         if not over and loss >= limit > 0:  # of a part that is gone nothing can be lost
             over = f"strata dnia {loss:.2f} przekroczyla dzienny limit {limit:.2f}"
             ref = f"phone:day:{self._mode.value}:{day}"
             news.append(_News(f"{over}, dzis nic juz nie otworze", ref, "warning"))
 
         peak, halted, fallen = max(old.high_water + gift, equity - strange), old.halted, old.fallen
-        fall = peak - equity
+        fall = peak - sure
         if not fallen and fall >= self._limits.drawdown * peak:
             reason = f"obsuniecie {fall:.2f} od szczytu {peak:.2f}, limit {self._limits.drawdown:.1%}"
             halted, fallen = f"{halted}; {reason}" if halted else reason, 1
             news.append(self._halting(reason))
         half = EASE_FROM * self._limits.drawdown * peak
         # it goes up and down around the border, and unexplained money hides the loss for a minute
-        eased = old.eased if fall + strange > half / 2 else 0
+        eased = old.eased if peak - equity + strange > half / 2 else 0
         if not eased and not halted and fall >= half:
             text = f"obsuniecie {fall:.2f} od szczytu {peak:.2f}: transakcja ryzykuje teraz o polowe mniej"
             text += ". Na malym rachunku miesci sie wtedy niewiele transakcji"

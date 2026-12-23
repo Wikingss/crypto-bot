@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from desk import audit, board, gate, recordings, registry, scanner, switches
-from desk.broker.base import Broker, BrokerError, NoClock
+from desk.broker.base import Broker, BrokerError, NoClock, Offline, online
 from desk.broker.choose import choose
 from desk.broker.mt5 import RES_E_FAIL, RES_E_INTERNAL_FAIL, RES_E_NO_MEMORY, Mt5Broker
 from desk.broker.paper import PaperBroker
@@ -62,8 +62,10 @@ _NO_TERMINAL, _NO_ANSWER = RES_E_INTERNAL_FAIL, {RES_E_FAIL, RES_E_NO_MEMORY}
 #: The database may be out of reach this long before the positions are closed without it.
 _OUTAGE = timedelta(minutes=2)
 #: Whoever stops the desk waits fifteen seconds for it. A terminal that took all of them to answer once is
-#: still asked a few times.
-_FAREWELL, _LAST_LOOKS = timedelta(seconds=12), 4
+#: still asked a few times, and who is alive after that has the time for another try.
+_FAREWELL, _PATIENCE, _LAST_LOOKS = timedelta(seconds=12), timedelta(seconds=15), 4
+#: So long the last comparison with the broker tells whose the money on the account is.
+_COMPARED = timedelta(seconds=10)
 #: Enough for the usual spread and the hours of a market, whatever its strategies need.
 _LEAST_DAYS = 40
 #: What did not work is tried again after this long, so that it does not hold up everything else.
@@ -139,8 +141,8 @@ class Trader:
         self._books: _Books | None = None
         self._introduced = False
         """The board says with which account this process works."""
-        self._settled = False
-        """The last comparison of the books with the broker has left nothing open to doubt."""
+        self._settled, self._compared = False, datetime.min.replace(tzinfo=UTC)
+        """The last comparison of the books with the broker has left nothing open to doubt, and its time."""
         self._day: _Day | None = None
         self._day_trouble, self._day_again = "", datetime.min.replace(tzinfo=UTC)
         self._reached = False
@@ -215,9 +217,11 @@ class Trader:
             self._busy("laczenie z terminalem")
             self._reach()
         books = self._account_side()
-        if not self._market.terminal().connected:
+        try:
+            online(self._market)
+        except Offline as exc:
             self._mute, self._settled = None, False
-            return "terminal nie ma polaczenia z serwerem brokera"
+            return str(exc)
         # the risk book has to know the account before anything can halt it
         self._read(books)
         self._compare(books)
@@ -248,7 +252,7 @@ class Trader:
         whole = all(
             h.position is None or h.position.volume >= h.volume - 1e-9 for h in books.executor.holdings
         )
-        self._settled = whole and not books.executor.doubts
+        self._settled, self._compared = whole and not books.executor.doubts, self._clock.now()
 
     # -- the two sides ---------------------------------------------------------------------------
 
@@ -276,11 +280,25 @@ class Trader:
         broker = self._broker(mode)
         book = RiskBook(self._db, self._settings.risk, mode)
         magic = self._settings.broker.magic
-        executor = Executor(self._db, broker, book, self._clock, mode=mode, magic=magic, busy=self._busy)
+        executor = Executor(
+            self._db,
+            broker,
+            book,
+            self._clock,
+            mode=mode,
+            magic=magic,
+            busy=self._busy,
+            stopped=self._called_off,
+        )
         if mode is Mode.DRY_RUN and not isinstance(self._market, ReplayMarket):
             self._look_for_forgotten(self._market, magic)
         self._books, self._posted = _Books(mode, broker, book, executor), None
         return self._books
+
+    def _called_off(self) -> str:
+        """Why nothing may be opened any more, although the gate has agreed a moment ago."""
+        changed = self._books is not None and self._books.mode is not self._mode()
+        return switches.killed(self._db, self._ctx.state_dir) or (_MODE_CHANGE if changed else "")
 
     def _look_for_forgotten(self, market: Broker, magic: int) -> None:
         """The simulation does not look at the broker's account, and books from a copy know nothing of it."""
@@ -451,23 +469,46 @@ class Trader:
             return
         why = _MODE_CHANGE if self._mode() is not Mode.DEMO else ""
         why = why or self._stopped(RiskBook(self._db, self._settings.risk, Mode.DEMO))
-        if not why and any(r["state"] == "CLOSING" for r in rows):
-            why = "zamykanie bylo juz zaczete"
-        if not why and any(now >= self._leaves(r["market"], parse(r["hold_until"]), now) for r in rows):
-            why = "minal czas pozycji"
-        if not why:
-            return
+        if not why and (self._exit is None or self._gone):
+            why = self._overdue(self._market, rows, now)
+            if not why:
+                return
         names = ", ".join(dict.fromkeys(r["symbol"] for r in rows))
         if self._exit is None:
             text = f"zamykam wszystkie pozycje ({names}) mimo nieznanego czasu serwera brokera: {why}"
             self._say("risk", text, severity="warning")
-            self._exit = Exit(self._market, self._settings.broker.magic, self._clock, self._hear)
+            self._exit = self._way_out(self._market, rows)
         try:
             left = self._exit.step()
         except BrokerError as exc:
             left = [] if self._gone else [f"{names}: {exc}"]
         self._gone = not left
         self._exit.mind(left, lambda text: self._say("risk", text, severity="critical"))
+
+    def _overdue(self, market: Broker, rows: Sequence[sqlite3.Row], now: datetime) -> str:
+        """Why a position has to go that the books and the broker have. Empty as long as he does not answer.
+
+        One that has gone already only waits for its result, and the books cannot learn it now.
+        """
+        begun = [r for r in rows if r["state"] == "CLOSING"]
+        late = [r for r in rows if now >= self._leaves(r["market"], parse(r["hold_until"]), now)]
+        if not begun and not late:
+            return ""
+        there: set[int | None] = {None}  # an order without an answer has no ticket yet
+        with suppress(BrokerError):
+            there |= {p.identifier for p in market.positions(to_close=True)}
+        if any(r["position_ticket"] in there for r in begun):
+            return "zamykanie bylo juz zaczete"
+        return "minal czas pozycji" if any(r["position_ticket"] in there for r in late) else ""
+
+    def _way_out(self, market: Broker, rows: Sequence[sqlite3.Row]) -> Exit:
+        """It repeats no order of the books that may still be on its way."""
+        begun = {
+            r["position_ticket"]: parse(r["updated"])
+            for r in rows
+            if r["state"] == "CLOSING" and (self._books is None or self._books.executor.unsure(r["id"]))
+        }
+        return Exit(market, self._settings.broker.magic, self._clock, self._hear, begun)
 
     def _hear(self, request: OrderRequest, answer: OrderResult) -> None:
         self._answers.append((self._clock.now(), request, answer))
@@ -627,6 +668,8 @@ class Trader:
         """The account as it is now, for the risk manager and for the gate."""
         terminal, account, now = self._market.terminal(), books.broker.account(), self._clock.now()
         exposures, name = books.executor.exposures(), f"{account.login}@{account.server}"
+        # a replay looks only once a minute, and nobody pays anything into its account
+        recent = now - self._compared < _COMPARED or isinstance(self._market, ReplayMarket)
         try:
             books.book.update(
                 account.balance,
@@ -634,7 +677,7 @@ class Trader:
                 now,
                 account=name,
                 exposures=exposures,
-                settled=self._settled,
+                settled=self._settled and recent,
             )
         except ValueError as exc:
             raise BrokerError(str(exc)) from exc
@@ -718,11 +761,18 @@ class Trader:
 
         Without the database this raises, and `abandon` closes the positions without it.
         """
-        end, over, trouble = self._clock.now() + _FAREWELL, False, ""
+        with suppress(sqlite3.Error):
+            self._write_answers()
+        if self._books is not None:
+            self._books.executor.hurry()
+        looks, end, over, trouble = 0, self._clock.now() + _FAREWELL, False, ""
         while (left := self._unfinished(Mode.DEMO) or self._unfinished(Mode.DRY_RUN)) and not over:
-            over = self._clock.now() >= end
+            if looks == 1:
+                end = _once_more(end, self._clock.now())
+            looks, over = looks + 1, self._clock.now() >= end
             try:
                 self._reach()
+                online(self._market)
                 executor = self._account_side().executor
                 executor.reconcile()
                 for holding in executor.holdings:
@@ -735,6 +785,8 @@ class Trader:
                 severity = "info" if closed else "critical"
                 self._say("system", f"trader zatrzymany, {text}", severity=severity, **closed)
                 return
+            except Offline as exc:
+                trouble = f" ({exc})"
             except BrokerError as exc:  # asked again at once, and after the second time connected anew
                 self._reached, trouble = self._reached and not trouble, f" ({exc})"
             self._clock.sleep(PAUSE / 2)
@@ -760,13 +812,15 @@ class Trader:
         it is empty when something may still be open.
         """
         names, closed = _UNKNOWN, dict[str, Any](ref=board.CLOSED, trades=[])
+        rows: list[sqlite3.Row] = []
         with suppress(sqlite3.Error):
             rows = self._doubtful(Mode.DEMO)  # an order is written down before it leaves
             names = ", ".join(dict.fromkeys(row["symbol"] for row in rows))
             closed["trades"] = [r["id"] for r in rows if r["state"] in ("OPEN", "CLOSING")]
         if not names or isinstance(self._market, ReplayMarket):
             return _FLAT, closed
-        way_out = self._exit or Exit(self._market, self._settings.broker.magic, self._clock, self._hear)
+        way_out = self._exit or self._way_out(self._market, rows)
+        way_out.hurry()
         text = _close_all(way_out, self._market, self._clock, until, names)
         with suppress(sqlite3.Error):
             self._write_answers()
@@ -1045,20 +1099,33 @@ def _terminal(settings: Settings, clock: Clock) -> Mt5Broker:
     return Mt5Broker(settings.broker, clock, gold=settings.symbols.get("XAUUSD", ""))
 
 
+def _once_more(end: datetime, now: datetime) -> datetime:
+    """Until when positions are closed, after the first look. One answer may have taken all the time."""
+    return now + _FAREWELL if now - end > _PATIENCE - _FAREWELL else end
+
+
 def _close_all(way_out: Exit, market: Broker, clock: Clock, until: datetime, names: str = _UNKNOWN) -> str:
-    """Close every position of the desk without its books. `names`: what to call them if nobody answers."""
-    looks = 0
+    """Close every position of the desk without its books. `names`: what to call them if nobody answers.
+
+    A terminal that has only just reached its broker may not have the positions yet, so one empty list is
+    not enough.
+    """
+    looks = empty = 0
     while True:
         try:
             left = "; ".join(way_out.step())
+        except Offline as exc:
+            left = f"{names} ({exc})"
         except BrokerError as exc:  # perhaps it was never connected, or is not any more
             left = f"{names} ({exc})"
             with suppress(BrokerError):
                 market.connect()
-        looks += 1
-        if not left:
+        looks, empty = looks + 1, 0 if left else empty + 1
+        if empty > 1:
             return _FLAT
-        if looks >= _LAST_LOOKS and clock.now() >= until:
+        if looks == 1:
+            until = _once_more(until, clock.now())
+        if left and looks >= _LAST_LOOKS and clock.now() >= until:
             return f"NIE UDALO SIE zamknac pozycji: {left}"
         clock.sleep(PAUSE)
 

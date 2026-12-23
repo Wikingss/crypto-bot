@@ -387,6 +387,37 @@ def test_while_the_books_are_in_doubt_nothing_is_a_payment(db):
     assert (b.state(()).day_start, b.state(()).peak) == (1000.0, 1005.0)
 
 
+@pytest.mark.parametrize(("lost", "halted"), [(12.0, False), (60.0, True)], ids=["the day", "the drawdown"])
+def test_money_that_nobody_explains_does_not_hide_a_loss_for_long(db, lost, halted):
+    """Somebody has closed half of a position by hand, so the books are in doubt until the rest has gone."""
+    b, paid = book(db), NOW + timedelta(minutes=2)
+    settled(b, 1000.0)
+    b.update(1100.0, 1100.0, paid)
+    b.update(1100.0, 1100.0 - lost, paid + timedelta(minutes=4, seconds=59))
+    state = b.state(())
+    assert (state.over, state.halted, state.equity) == ("", "", 1000.0 - lost)
+    b.update(1100.0, 1100.0 - lost, paid + timedelta(minutes=5))
+    state = b.state(())
+    assert f"strata dnia {lost:.2f}" in state.over
+    assert bool(state.halted) is halted
+    settled(b, 1100.0, paid + timedelta(minutes=6))
+    assert (b.state(()).day_start, b.state(()).peak) == (1100.0, 1100.0)
+
+
+def test_a_profit_that_the_books_learn_of_late_does_not_count_and_does_no_harm(db):
+    b = book(db)
+    settled(b, 1000.0)
+    ended(db, -8.0)
+    settled(b, 992.0, NOW + timedelta(minutes=1))
+    for minute in range(2, 20):
+        b.update(998.0, 998.0, NOW + timedelta(minutes=minute))
+    state = b.state(())
+    assert (state.over, state.halted, state.day_start, state.peak) == ("", "", 1000.0, 1000.0)
+    ended(db, 6.0)
+    settled(b, 998.0, NOW + timedelta(minutes=20))
+    assert (b.state(()).equity, b.state(()).day_start, b.state(()).peak) == (998.0, 1000.0, 1000.0)
+
+
 def test_money_that_is_gone_is_a_loss_and_hides_no_payment(db):
     b = book(db)
     settled(b, 1000.0)
