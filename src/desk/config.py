@@ -105,7 +105,10 @@ def load(path: Path) -> Settings:
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise ConfigError(f"{path.name}: niepoprawny plik TOML: {exc}") from exc
     except ValidationError as exc:
-        problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+        ours = "Value error, "  # in front of every sentence of this program
+        problems = "; ".join(
+            f"{'.'.join(map(str, e['loc']))}: {e['msg'].removeprefix(ours)}" for e in exc.errors()
+        )
         raise ConfigError(f"{path.name}: {problems}") from exc
 
 

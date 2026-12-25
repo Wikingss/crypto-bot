@@ -4265,6 +4265,11 @@
             "type": "integer",
             "title": "Positions Limit",
             "description": "Najwięcej pozycji otwartych jednocześnie"
+          },
+          "risky": {
+            "type": "boolean",
+            "title": "Risky",
+            "description": "Tryb ryzykowny: w grze jest całe konto"
           }
         },
         "additionalProperties": false,
@@ -4287,7 +4292,8 @@
           "trades_today",
           "trades_limit",
           "positions",
-          "positions_limit"
+          "positions_limit",
+          "risky"
         ],
         "title": "Risk",
         "description": "Every limit in money next to its use, for the worst case: all stops are hit."

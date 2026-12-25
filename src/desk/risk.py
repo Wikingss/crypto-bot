@@ -3,9 +3,19 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from desk.domain import Check, Side, SymbolSpec
 
@@ -17,6 +27,32 @@ EASE_FROM = 0.5
 EASED_RISK = 0.5
 
 
+#: No settings file can go beyond these shares.
+HIGHEST: Mapping[str, float] = {
+    "per_trade": 0.01,
+    "open_total": 0.02,
+    "daily_loss": 0.03,
+    "drawdown": 0.10,
+    "margin": 0.5,
+}
+#: The same for the risky mode, which the owner of the desk has asked for. It can lose the whole account.
+HIGHEST_RISKY: Mapping[str, float] = {
+    "per_trade": 0.10,
+    "open_total": 0.35,
+    "daily_loss": 0.35,
+    "drawdown": 1.0,
+    "margin": 0.9,
+}
+#: What the risky mode does as long as the file says nothing else: a third of the account in a day.
+RISKY: Mapping[str, float] = {
+    "per_trade": 0.10,
+    "open_total": 0.30,
+    "daily_loss": 0.30,
+    "drawdown": 1.0,
+    "margin": 0.9,
+}
+
+
 class RiskLimits(BaseModel):
     """Shares of capital. The upper bounds are hard: no configuration file can go beyond them."""
 
@@ -24,13 +60,31 @@ class RiskLimits(BaseModel):
 
     capital: float | None = Field(None, ge=100)
     """Money that the desk plays with, in the currency of the account. None: with all that is there."""
-    per_trade: float = Field(0.0025, gt=0, le=0.01)
-    open_total: float = Field(0.005, gt=0, le=0.02)
-    daily_loss: float = Field(0.01, gt=0, le=0.03)
-    drawdown: float = Field(0.05, gt=0, le=0.10)
-    """Fall from the highest equity that stops trading until a person has looked at it."""
+    risky: StrictBool = False
+    """The numbers of `RISKY` instead of the careful ones below, and higher bounds."""
+    per_trade: float = Field(0.0025, gt=0)
+    open_total: float = Field(0.005, gt=0)
+    daily_loss: float = Field(0.01, gt=0)
+    drawdown: float = Field(0.05, gt=0)
+    """Fall from the highest equity that stops trading until a person has looked at it. With 1 none does."""
+    margin: float = Field(0.5, gt=0)
+    """Share of the free margin that one position may block."""
     positions: int = Field(4, ge=1, le=8)
     trades_per_day: int = Field(12, ge=1, le=40)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _of_the_mode(cls, given: Any) -> Any:
+        return {**RISKY, **given} if isinstance(given, dict) and given.get("risky") else given
+
+    @field_validator(*HIGHEST)
+    @classmethod
+    def _bounded(cls, value: float, info: ValidationInfo) -> float:
+        risky = info.data.get("risky", False)
+        highest = (HIGHEST_RISKY if risky else HIGHEST)[str(info.field_name)]
+        if value > highest:
+            raise ValueError(f"najwyzej {highest:g}{'' if risky else ' (bez risky = true)'}")
+        return value
 
     @model_validator(mode="after")
     def _nested(self) -> RiskLimits:
@@ -86,15 +140,24 @@ def allowance(state: RiskState, limits: RiskLimits) -> float:
 
 
 def assess(
-    state: RiskState, limits: RiskLimits, spec: SymbolSpec, stop_distance: float, *, bet: str
+    state: RiskState,
+    limits: RiskLimits,
+    spec: SymbolSpec,
+    stop_distance: float,
+    *,
+    bet: str,
+    most: float = math.inf,
 ) -> Assessment:
-    """Size a new position and check it against every limit. The size is never rounded up."""
+    """Size a new position and check it against every limit. The size is never rounded up.
+
+    `most` is the largest volume that anything but its risk allows.
+    """
     numbers = (state.balance, state.equity, state.day_start, state.peak, stop_distance)
     if not all(math.isfinite(x) and x > 0 for x in numbers):
         return Assessment(0.0, 0.0, (Check("numbers", False, "niepoprawny stan rachunku albo stop loss"),))
 
     capital, budget = min(state.balance, state.equity), allowance(state, limits)
-    volume = spec.volume_for(budget, stop_distance)
+    volume = spec.volume_for(budget, stop_distance, most)
     risk = volume * spec.loss_per_lot(stop_distance)
     open_risk = sum(max(e.risk, 0.0) for e in state.exposures)
     worst = state.balance - open_risk - risk

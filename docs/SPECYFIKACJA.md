@@ -106,7 +106,7 @@ Każdy musi być spełniony. Nazwy są takie jak w dzienniku i w panelu.
 | `positions`, `trades_today` | limity liczby pozycji i transakcji |
 | `broker` | kalkulator brokera odpowiada (pojawia się tylko, gdy milczy) |
 | `money` | strata przy stopie według tego kalkulatora zgadza się z naszą co do 5% |
-| `margin` | depozyt zajmuje najwyżej połowę wolnych środków |
+| `margin` | depozyt zajmuje najwyżej połowę wolnych środków (w trybie ryzykownym 90%); za duża pozycja jest najpierw zmniejszana, a odmowa zapada, gdy nie mieści się nawet najmniejsza |
 
 Gdy przeszkadza tylko coś, co może minąć samo w kilka sekund (`connection`, `books`, `quote`, `spread`, `stop_distance`, `broker`), pytanie jest powtarzane, dopóki sygnał żyje. System czeka też na pozycję, która właśnie się zamyka. Każda inna odmowa jest ostateczna i ma swój wpis, także sygnał, o którym program dowiedział się za późno.
 
@@ -116,15 +116,18 @@ Gdy strategii brakuje historii tylko na części rynków, nie szuka ona tam sygn
 
 ## 7. Ryzyko
 
-| Limit | Domyślnie | Najwięcej, na ile pozwala kod |
-|---|---|---|
-| Strata jednej transakcji przy stopie | 0,25% kapitału | 1% |
-| Suma otwartego ryzyka | 0,50% | 2% |
-| Strata dnia | 1%: zamknięcie wszystkiego, koniec dnia | 3% |
-| Obsunięcie od szczytu | 5%: zamknięcie wszystkiego, blokada do decyzji człowieka | 10% |
-| Połowa ryzyka na transakcję | po połowie dozwolonego obsunięcia, z wiadomością na telefon | – |
-| Otwarte pozycje | 4 | 8 |
-| Transakcje dziennie | 12 | 40 |
+| Limit | Domyślnie | Najwięcej, na ile pozwala kod | Tryb ryzykowny | Najwięcej w tym trybie |
+|---|---|---|---|---|
+| Strata jednej transakcji przy stopie | 0,25% kapitału | 1% | 10% | 10% |
+| Suma otwartego ryzyka | 0,50% | 2% | 30% | 35% |
+| Strata dnia: zamknięcie wszystkiego, koniec dnia | 1% | 3% | 30% | 35% |
+| Obsunięcie od szczytu: zamknięcie wszystkiego, blokada do decyzji człowieka | 5% | 10% | bez blokady | – |
+| Depozyt jednej pozycji, część wolnych środków | 50% | 50% | 90% | 90% |
+| Połowa ryzyka na transakcję, z wiadomością na telefon | po połowie dozwolonego obsunięcia | – | po stracie 50% od szczytu | – |
+| Otwarte pozycje | 4 | 8 | 4 | 8 |
+| Transakcje dziennie | 12 | 40 | 12 | 40 |
+
+**Tryb ryzykowny** (`risky = true`) właściciel zamówił 25 grudnia 2026 dla demo: strata dnia do jednej trzeciej konta, pozycje 0,02–0,04 lota na złocie. Włącza go tylko plik ustawień, nie AI ani panel. Wszystkie pozostałe zasady działają bez zmian: tylko rachunek demo, stop loss na każdej pozycji, zamykanie na koniec dnia, wyłącznik awaryjny. Suma otwartego ryzyka nie przekracza 35%. Dzięki temu nawet strata na wszystkich stopach naraz zostawia kapitał większy niż połowa zajętego depozytu, a dopiero przy połowie brokerzy w Unii sami zamykają pozycje.
 
 - Kapitał to cały rachunek albo jego część wpisana w ustawieniach (`capital`). Resztą system się nie zajmuje: nie liczy jej do limitów, wielkości pozycji, depozytu ani wyników. Część ustala się raz, przy pierwszym spojrzeniu na rachunek, i nie jest dopełniana. Od nowa odlicza się ją tylko po zmianie `capital` albo rachunku oraz po `desk resume`, gdy z części nic już nie zostało.
 - Straty liczone są tak, jakby wszystkie otwarte stopy zadziałały jednocześnie.

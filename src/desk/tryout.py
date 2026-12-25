@@ -20,7 +20,7 @@ from desk.clock import is_market_open
 from desk.context import Context
 from desk.domain import QUOTE_AGE, Account, Check, ExitReason, Mode, Quote, Side, Signal, SymbolSpec
 from desk.execution import Executor, Exit, Holding, intent_id
-from desk.gate import MARGIN, MONEY, SLIP, Verdict
+from desk.gate import MONEY, SLIP, Verdict
 from desk.markets import MARKETS, match
 from desk.reports import unsettled
 from desk.riskbook import RiskBook
@@ -205,7 +205,7 @@ class _Trial:
         price = quote.entry_price(Side.LONG)
         plan = _Plan(market, spec, price, spec.round_price(price - widest))
         margin = self._broker.margin(symbol, Side.LONG, spec.volume_min, price)
-        if margin > MARGIN * account.margin_free:
+        if margin > limits.margin * account.margin_free:
             raise _Stop(f"depozyt {margin:.2f} {account.currency} to za duzo na ten rachunek")
         return plan
 

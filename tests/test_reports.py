@@ -494,6 +494,17 @@ def test_a_gate_that_is_shut_needs_attention_unless_only_the_day_is_over(db, ctx
     assert line.startswith(" ") is calm
 
 
+def test_the_status_says_that_the_desk_plays_for_high_stakes(db, ctx):
+    working(db)
+    board.post(db, limits(over=""), NOW)
+    assert "RYZYKOWNY" not in reports.status(ctx, NOW)
+    numbers = {"risky": True, "per_trade": 100, "day_limit": 300}
+    board.post(db, limits(over="").model_copy(update=numbers), NOW)
+    text = reports.status(ctx, NOW)
+    assert "  Ryzyko: TRYB RYZYKOWNY, do 100.00 na transakcje i 300.00 straty dziennie" in text.splitlines()
+    assert marked(text) == []
+
+
 def test_a_halt_of_the_other_mode_is_not_mixed_in(db, ctx):
     working(db)
     halt(db, "obsuniecie 5 procent", mode="DEMO")

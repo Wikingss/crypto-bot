@@ -186,6 +186,8 @@ class _Stake:
     part: float
     """Its share of the balance."""
     beyond: float
+    free: float
+    """Its margin that no position blocks."""
     limit: float
     """Money that one trade may risk now."""
     eased: bool
@@ -239,10 +241,11 @@ class _Exam:
 
     def config(self) -> str:
         risk = self._ctx.settings.risk
-        return (
-            f"ryzyko {risk.per_trade:.2%} na transakcje, najwyzej {risk.daily_loss:.1%} straty dziennie"
-            f" i {risk.drawdown:.0%} od szczytu"
-        )
+        each, day = f"{risk.per_trade:.2%} na transakcje", f"najwyzej {risk.daily_loss:.1%} straty dziennie"
+        text = f"{'uwaga: TRYB RYZYKOWNY:' if risk.risky else 'ryzyko'} {each}, {day}"
+        if risk.drawdown < 1:
+            return f"{text} i {risk.drawdown:.0%} od szczytu"
+        return f"{text}, zadna strata od szczytu go nie zatrzyma, wiec moze przepasc cale konto"
 
     def disk(self) -> str:
         free = min(self._probe.free_bytes(p) for p in (self._ctx.settings.data_dir, self._ctx.state_dir))
@@ -400,6 +403,7 @@ class _Exam:
             begun=known is not None,
             part=own.balance,
             beyond=beyond,
+            free=own.margin_free,
             limit=max(limit, 0.0),
             eased=limit < usual,
         )
@@ -510,31 +514,43 @@ class _Exam:
             raise _Problem(f"{symbol}: za krotka historia, by ocenic zmiennosc")
         return spec.min_risk(average)
 
-    def _fitting(self, limit: float) -> tuple[dict[str, float], float, list[str]]:
+    def _blocks(self, market: str) -> float:
+        """Margin of the smallest position."""
+        symbol = self._choices[market].symbol
+        price = float(self._hours(market).bars.c[-1])
+        return self._market.margin(symbol, Side.LONG, self._market.spec(symbol).volume_min, price)
+
+    def _fitting(self, limit: float, free: float) -> tuple[dict[str, float], float, list[str], list[str]]:
         """Which share of the studied signals the smallest position can follow within this limit, for every
-        market, how many a month they are together, and the markets of which nobody can say it."""
-        shares, monthly, unknown = dict[str, float](), 0.0, list[str]()
-        known = self._measured
+        market, how many a month they are together, the markets of which nobody can say it, and those in
+        which that position blocks more than the `free` margin."""
+        shares, monthly = dict[str, float](), 0.0
+        unknown, heavy, known = list[str](), list[str](), self._measured
         for market in self._needed:
             signals = [s for s in known.signals if s.symbol == market] if known else []
             offered = sum(s.monthly for s in signals)
             if not offered or market not in self._choices:
                 continue
             try:
-                reach = limit / self._swing(market)
+                reach, blocked = limit / self._swing(market), self._blocks(market)
             except (BrokerError, _Problem) as exc:
                 unknown.append(f"{market} ({exc})")
                 continue
+            if blocked > free:
+                shares[self._name(market)] = 0.0
+                heavy.append(f"{self._name(market)} {blocked:.2f}")
+                continue
             fitting = sum(s.monthly * s.share(reach) for s in signals)
             shares[self._name(market)], monthly = fitting / offered, monthly + fitting
-        return shares, monthly, unknown
+        return shares, monthly, unknown, heavy
 
     def symbols(self) -> str:
         spec = self._market.spec(self._gold)
         if not spec.tradable:
             raise _Problem(f"{spec.name}: broker nie pozwala teraz otwierac pozycji")
         stake = self._stake
-        shares, monthly, unknown = self._fitting(stake.limit)
+        free = self._ctx.settings.risk.margin * stake.free
+        shares, monthly, unknown, heavy = self._fitting(stake.limit, free)
         text = (
             f"zloto to {spec.name}, najmniejsza pozycja {spec.volume_min:g} lota"
             f" ({spec.volume_min * spec.contract_size:g} oz), limit na transakcje"
@@ -551,6 +567,8 @@ class _Exam:
             larger = "wieksze capital w desk.toml" if stake.beyond else "wieksze saldo konta demo"
             rest = "reszta bedzie odrzucana, " if monthly else ""
             parts.append(f"{rest}pomoze mniejszy kontrakt albo {larger}")
+        if heavy and stake.limit:
+            parts.append(f"za duzy depozyt za najmniejsza pozycje (dozwolone {free:.2f}): {', '.join(heavy)}")
         if lacking:
             parts.append(f"broker nie ma: {', '.join(lacking)}")
         if unknown:

@@ -32,7 +32,7 @@ from desk.doctor import Probe, examine
 from desk.domain import Check, Mode, OrderRequest, Side, SymbolSpec
 from desk.lab import report, stops
 from desk.lab.universe import Unit, trials
-from desk.risk import RiskLimits
+from desk.risk import RISKY, RiskLimits
 from tests import wishes
 from tests.ai.doubles import Claude, error
 from tests.broker.fake_mt5 import CONSTANTS, FakeMt5, ManualClock
@@ -214,6 +214,34 @@ def test_nothing_the_computer_does_can_stop_the_examination(desk):
 
 def test_the_limits_in_force_are_shown(desk):
     assert "0.25%" in desk.checks()["config"].detail
+
+
+def test_the_risky_mode_is_told_before_the_demo_begins(desk):
+    desk.configure("risk", **RISKY, risky=True)
+    check = desk.checks()["config"]
+    assert check.ok
+    assert check.detail == (
+        "uwaga: TRYB RYZYKOWNY: 10.00% na transakcje, najwyzej 30.0% straty dziennie, zadna strata"
+        " od szczytu go nie zatrzyma, wiec moze przepasc cale konto"
+    )
+    desk.configure("risk", drawdown=0.6)
+    assert desk.checks()["config"].detail.endswith("30.0% straty dziennie i 60% od szczytu")
+
+
+def test_a_market_whose_smallest_position_blocks_too_much_money_does_not_fit(desk):
+    """With high stakes the margin decides: at 1:20 one lot of an index for 26 000 costs 1300 dollars."""
+    publish(desk, "EXPERIMENT", markets=["SPXUSD"])
+    measured(desk, SPXUSD=[0.01, 0.01])
+    desk.api.add("US500", 26_000.0, contract=100.0)  # from 0.01 lot
+    desk.api.account["balance"] = 1000.0
+    desk.configure("risk", **RISKY, risky=True)
+    detail = desk.checks()["symbols"].detail
+    assert "miesci sie w nim: SPXUSD (US500) 0% sygnalow" in detail
+    assert "za duzy depozyt za najmniejsza pozycje (dozwolone 900.00): SPXUSD (US500) 1" in detail
+    desk.api.account["balance"] = 1500.0
+    assert "depozyt" not in desk.checks()["symbols"].detail
+    desk.configure("risk", capital=1000.0)  # the other 500 dollars are not the desk's
+    assert "(dozwolone 900.00)" in desk.checks()["symbols"].detail
 
 
 def test_a_journal_changed_behind_the_back_of_the_program_is_found(desk):

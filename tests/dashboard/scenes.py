@@ -505,6 +505,16 @@ def normal(ctx: Context) -> None:
     beats(ctx)
 
 
+def risky(ctx: Context) -> None:
+    """The mode of the owner in which a third of the account may be lost in a day."""
+    normal(ctx)
+    seen = board.read(ctx.db, board.RiskView)
+    assert seen is not None
+    shares = {"per_trade": 0.10, "open_limit": 0.30, "day_limit": 0.30, "drawdown_limit": 1.0}
+    amounts = {name: share * seen.value.day_start for name, share in shares.items()}
+    board.post(ctx.db, seen.value.model_copy(update={**amounts, "risky": True}), seen.time)
+
+
 def empty(ctx: Context) -> None:
     """A desk that was just installed: only the panel runs."""
     beats(ctx, trader=None, collector=None, agents=None, supervisor=None)
@@ -663,7 +673,7 @@ SCENES = {
     f.__name__: f
     for f in (
         *(normal, empty, starting, started, silent, cut_off, killed, replay, losing, lost_day),
-        *(extreme, weekend, evening, to_demo, from_demo),
+        *(extreme, weekend, evening, to_demo, from_demo, risky),
     )
 }
 #: Scenes that do not take place at `NOW`.

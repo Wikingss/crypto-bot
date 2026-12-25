@@ -145,6 +145,8 @@ class RiskView(_View):
     trades_limit: int
     positions: int
     positions_limit: int
+    risky: bool = False
+    """The mode in which the whole account is at stake."""
 
 
 class SymbolView(_View):

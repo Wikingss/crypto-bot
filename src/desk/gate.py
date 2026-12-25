@@ -9,13 +9,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 
 from desk.broker.base import BrokerError, Market
 from desk.domain import QUOTE_AGE, Account, Check, Mode, Quote, Signal, SymbolSpec, Terminal
 from desk.markets import bet
 from desk.registry import Entry
 from desk.releases import Window
-from desk.risk import RiskLimits, RiskState, assess
+from desk.risk import Assessment, RiskLimits, RiskState, assess
 
 #: A signal lives this long. Later the price has moved on and the lab knows nothing about the result.
 SIGNAL_AGE = timedelta(seconds=60)
@@ -25,8 +26,6 @@ SPREAD = 3.0
 CHEAP = 0.02
 #: Largest disagreement between the published contract terms and the broker's calculator.
 MONEY = 0.05
-#: Share of the free margin that one position may block.
-MARGIN = 0.5
 #: Slippage accepted at an entry, as a share of the distance to the stop.
 SLIP = 0.1
 #: Conditions that may pass by themselves within the life of a signal.
@@ -144,13 +143,33 @@ def examine(
     target = signal.target_distance
     tp = spec.round_price(price + side * target) if target else 0.0
 
-    size = assess(desk.risk, limits, spec, signal.stop_distance, bet=bet(place.market, side))
+    size = _size(desk, place, signal, limits, price, broker)
     checks = [*standing(desk), *_market(desk, place, signal, entry)]
     checks += [c for c in size.checks if c.name != "halt"]
     if size.volume > 0:
-        checks += _money(desk, place, signal, size.volume, size.risk, price, sl, broker)
+        checks += _money(desk, place, signal, size, limits, price, sl, broker)
     slip = max(1, round(SLIP * signal.stop_distance / spec.point))
     return Verdict(tuple(checks), size.volume, size.risk, price, sl, tp, slip)
+
+
+def _size(
+    desk: Desk, place: Place, signal: Signal, limits: RiskLimits, price: float, broker: Market
+) -> Assessment:
+    """As large as its risk allows, and smaller when the broker would block too much money for it."""
+    size_up = partial(
+        assess, desk.risk, limits, place.spec, signal.stop_distance, bet=bet(place.market, signal.side)
+    )
+    size, free = size_up(), limits.margin * desk.account.margin_free
+    if size.volume <= 0 or free <= 0:
+        return size
+    try:
+        margin = broker.margin(place.spec.name, signal.side, size.volume, price)
+    except BrokerError:
+        return size  # `_money` asks again and tells it
+    if margin <= free:
+        return size
+    smaller = size_up(most=size.volume * free / margin)
+    return smaller if smaller.volume > 0 else size
 
 
 def _market(desk: Desk, place: Place, signal: Signal, entry: Entry) -> list[Check]:
@@ -212,20 +231,20 @@ def _money(
     desk: Desk,
     place: Place,
     signal: Signal,
-    volume: float,
-    risk: float,
+    size: Assessment,
+    limits: RiskLimits,
     price: float,
     sl: float,
     broker: Market,
 ) -> Sequence[Check]:
     """Ask the broker's own calculator. Published contract terms have been seen ten times wrong."""
-    name, side = place.spec.name, signal.side
+    name, side, volume, risk = place.spec.name, signal.side, size.volume, size.risk
     try:
         loss = broker.loss(name, side, volume, price, sl)
         margin = broker.margin(name, side, volume, price)
     except BrokerError as exc:
         return [Check("broker", False, f"kalkulator brokera nie odpowiada: {exc}")]
-    free = MARGIN * desk.account.margin_free
+    free = limits.margin * desk.account.margin_free
     return [
         Check(
             "money",

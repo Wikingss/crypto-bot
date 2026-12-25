@@ -1,6 +1,6 @@
 # Co działa, a co nie
 
-Stan na 23 grudnia 2026.
+Stan na 25 grudnia 2026.
 
 **W skrócie:** program jest gotowy i sprawdzony wszędzie tam, gdzie dało się to zrobić bez Twojego serwera i rachunku. **Nie przeszło jeszcze ani jedno zlecenie przez prawdziwy terminal z rachunkiem**, a model Claude nie dał jeszcze ani jednej prawdziwej odpowiedzi. Żadna strategia nie ma dowodu, że zarabia.
 
@@ -47,6 +47,7 @@ Liczby i sposób sprawdzania: [TESTY.md](TESTY.md).
 
 - Strategie handlują na czterech rynkach: złoto, S&P 500, Nasdaq 100 i DAX. Program zbiera i porównuje też srebro i 8 par walut, ale na nich nie handluje. Waluty traciły w badaniu w obu okresach. Srebro też: w latach 2010–2023 wszystkie 27 sprawdzonych ustawień, w latach 2024–2026 25 z 27. Kryptowalut nie ma.
 - Na 1000 USD przechodzi tylko część transakcji, u zwykłego brokera około 13% i żadna na złocie. Dlatego wybór brokera jest ważniejszy niż wszystko inne w tym projekcie: [INSTALACJA.md](INSTALACJA.md#wybór-brokera).
+- W [trybie ryzykownym](INSTALACJA.md#tryb-ryzykowny) zwykły broker wystarcza, ale może przepaść całe konto. Większość miesięcy od 2020 roku skończyłaby się w nim stratą, a średnią ratuje kilka bardzo dobrych: [liczby](BADANIE.md#tryb-ryzykowny).
 - Miesiąc pokaże, czy system działa bez awarii. Nie pokaże, czy strategia zarabia: [BADANIE.md](BADANIE.md#czego-można-się-spodziewać-na-demo).
 - Prowizja brokera nie wchodzi do limitu jednej transakcji. Na złocie dodaje do straty około 0,7%, na walutach do 5%.
 - Gdy terminal pokaże nowe saldo o chwilę wcześniej niż koniec pozycji, ta sama strata liczy się przez moment dwa razy. Limit dnia może wtedy zadziałać trochę za wcześnie, nigdy za późno.

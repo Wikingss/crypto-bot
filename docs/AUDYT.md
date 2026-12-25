@@ -229,6 +229,8 @@ Ocena rynku zależy od kosztu w stosunku do typowego ruchu i od tego, jak żywy 
 | 5% obsunięcia | dobre jako bezpiecznik, złe jako ocena strategii | po 2,5% połowa ryzyka, po 5% stop do decyzji człowieka |
 | Bez martingale i uśredniania | dobre | program nie umie dołożyć do pozycji |
 
+25 grudnia 2026 właściciel poprosił o osobny tryb ryzykowny dla demo, z wyższymi granicami. Domyślnie jest wyłączony, a liczby są w [SPECYFIKACJA.md](SPECYFIKACJA.md#7-ryzyko).
+
 Dodatkowe zabezpieczenia:
 
 | Zdarzenie | Reakcja |

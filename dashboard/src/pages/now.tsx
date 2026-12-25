@@ -437,6 +437,12 @@ function Limits({ overview, old }: { overview: Overview; old: Old }) {
         <Empty>Limity pojawią się, gdy program handlowy odczyta rachunek.</Empty>
       ) : (
         <div className={old([risk])}>
+          {risk.risky && (
+            <p>
+              <Tag tone="warn">Tryb ryzykowny:</Tag> w jeden dzień może przepaść {cash(risk.day_limit)}, a z czasem
+              całe konto.
+            </p>
+          )}
           <p className="note">
             Kwoty{currency && ` w ${currency}`} na najgorszy przypadek: gdy zadziałają wszystkie stop lossy.
           </p>

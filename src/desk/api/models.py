@@ -218,6 +218,7 @@ class Risk(Seen):
     trades_limit: int = Field(description="Najwięcej transakcji w ciągu dnia")
     positions: int = Field(description="Otwarte pozycje")
     positions_limit: int = Field(description="Najwięcej pozycji otwartych jednocześnie")
+    risky: bool = Field(description="Tryb ryzykowny: w grze jest całe konto")
 
 
 class Process(_Part):

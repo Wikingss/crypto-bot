@@ -75,9 +75,10 @@ class SymbolSpec:
         """Smallest amount that can be risked with this stop: the minimum lot decides."""
         return self.loss_per_lot(stop_distance) * self.volume_min
 
-    def volume_for(self, risk_money: float, stop_distance: float) -> float:
-        """Largest volume risking at most `risk_money`; zero when even the minimum lot is too big."""
-        raw = risk_money / self.loss_per_lot(stop_distance)
+    def volume_for(self, risk_money: float, stop_distance: float, most: float = math.inf) -> float:
+        """Largest volume up to `most` risking at most `risk_money`; zero when even the minimum lot is too
+        big."""
+        raw = min(risk_money / self.loss_per_lot(stop_distance), most)
         steps = math.floor(min(raw, self.volume_max) / self.volume_step + 1e-9)
         volume = round(steps * self.volume_step, 8)
         return volume if volume >= self.volume_min - 1e-12 else 0.0

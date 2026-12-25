@@ -415,7 +415,10 @@ class Trader:
             m: Tape(self._market, symbols[m], m, days=wanted) for m, wanted in days.items() if m in symbols
         }
         absent = {m: wanted for m, wanted in days.items() if m not in symbols}
-        text = f"tryb {books.mode.value}, strategie: {', '.join(e.id for e in entries) or 'zadna'}"
+        limits = self._settings.risk
+        stakes = f", RYZYKOWNY ({limits.per_trade:.0%} na transakcje, {limits.daily_loss:.0%} dziennie)"
+        text = f"tryb {books.mode.value}{stakes if limits.risky else ''}"
+        text += f", strategie: {', '.join(e.id for e in entries) or 'zadna'}"
         text += f"; rynki: {', '.join(f'{m} jako {symbols[m]}' for m in unread) or 'zaden'}"
         if absent:
             text += f"; na razie bez instrumentu: {', '.join(absent)}"

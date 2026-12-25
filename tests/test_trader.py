@@ -323,6 +323,25 @@ def test_beside_another_demo_account_the_simulation_begins_anew(make, login):
     assert rig.alarms() == []
 
 
+def test_the_risky_mode_trades_gold_of_an_ordinary_broker_until_a_third_of_the_account_is_lost(make):
+    """With 100 ounces per lot the usual mode finds no position small enough for 1000 dollars."""
+    rig = make(risk=RiskLimits(risky=True))
+    rig.api.add("XAUUSD", 3600.0, contract=100.0)
+    rig.study(trial(Wish(at="10:00 10:30 11:00 11:30 12:00", stop=22.0)))
+    rig.demo()
+    rig.start()
+    told = [text for text in rig.said("info") if "strategie: " in text]
+    assert "tryb DEMO, RYZYKOWNY (10% na transakcje, 30% dziennie), strategie: " in told[-1]
+    lose(rig, ["10:00", "10:30", "11:00", "11:30", "12:00"])
+    trades = rig.trades()
+    assert [t["volume"] for t in trades] == [0.04, 0.04, 0.03]  # 10% of what is left, over a stop of 22
+    balance = rig.view(board.AccountView).balance
+    assert 700 < balance < 760  # one more loss would be more than 300 dollars
+    assert {tuple(reasons(d)) for d in rig.decisions()[3:]} == {("daily_loss",)}
+    risk = rig.view(board.RiskView)
+    assert (risk.risky, risk.over, risk.halted) == (True, "", "")
+
+
 def test_the_simulation_begins_with_the_part_that_the_desk_will_have(make):
     rig = dry(make, {"balance": 50_000.0, "currency": "PLN"}, risk=RiskLimits(capital=10_000))
     assert rig.view(board.AccountView).balance == 10_000.0

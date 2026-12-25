@@ -89,6 +89,8 @@ Liczy się też spread, czyli różnica między ceną kupna i sprzedaży. Badani
 
 Otwórz rachunek **demo** z saldem 1000 USD, bez bonusu. Gdy broker pyta o rodzaj rachunku, wybierz **hedging**. Zapisz numer, hasło i dokładną nazwę serwera.
 
+Chcesz [trybu ryzykownego](#tryb-ryzykowny)? Wtedy wystarczy zwykłe konto demo ze złotem od 1 uncji. Ważniejsza jest dźwignia: przy 1:20 depozyt za 0,04 lota złota to około 780 USD (cena z listopada 2026).
+
 Broker daje demo tylko z inną kwotą, na przykład 50 000 PLN? To nie szkodzi. W punkcie 5 wpiszesz, że system ma grać tylko częścią wartą 1000 USD.
 
 ### Instalacja terminala
@@ -154,6 +156,33 @@ capital = 1000.0
 - Rachunek centowy: wpisz centy, czyli `100000.0`.
 
 Reszty pieniędzy system nie rusza. Limity, wielkość pozycji i wyniki liczy tylko od swojej części, a panel pokazuje resztę osobno. Późniejsze zyski, straty i wpłaty idą na konto tej części. Ile w niej teraz jest, mówi linia `account` w `desk doctor`.
+
+### Tryb ryzykowny
+
+Domyślnie jedna transakcja ryzykuje 0,25% konta, a dzień kończy się po stracie 1%. Tryb ryzykowny gra dużo ostrzej i **może przepaść w nim całe konto**. Jest tylko na demo, jak cały system.
+
+Zdecyduj przed startem miesiąca na demo, bo zmiana w trakcie pomiesza wyniki. W części `[risk]` usuń znak `#` z początku tego wiersza:
+
+```toml
+risky = true
+```
+
+| Na koncie 1000 USD | Zwykle | W trybie ryzykownym |
+|---|---|---|
+| Strata jednej transakcji | 2,50 USD | do 100 USD |
+| Strata w ciągu dnia, potem przerwa do jutra | 10 USD | 300 USD |
+| Spadek od szczytu, po którym system staje i czeka na Ciebie | 50 USD | nie ma; po stracie połowy konta gra dwa razy mniejszymi pozycjami |
+| Typowa pozycja na złocie w 2026 roku | żadna przy złocie od 1 uncji | 0,02–0,04 lota |
+
+Kwoty to części konta, więc maleją i rosną razem z nim. Za dużą pozycję na wolny depozyt system zmniejsza.
+
+- **Spokojniej.** Dopisz `per_trade = 0.05`. Jedna transakcja ryzykuje wtedy do 50 USD, a pozycje mają zwykle 0,01–0,02 lota.
+- **Ile to daje.** W latach 2020–2026 średnio około +90 USD miesięcznie, ale 56% miesięcy kończyło się stratą, a co dwunasty zabrał po drodze ponad pół konta. Rok 2021 zostawiłby z 1000 USD około 200. [Pełne liczby](BADANIE.md#tryb-ryzykowny).
+- **Sprawdzenie.** `desk doctor` w linii `config` i `desk status` piszą `TRYB RYZYKOWNY`, a panel ma ten napis przy limitach.
+
+Żeby wrócić do zwykłych limitów, wstaw `#` z powrotem. Każda zmiana zaczyna działać po ponownym uruchomieniu instalatora, tak jak na końcu tego punktu.
+
+### Klucze i alarmy
 
 Otwórz w Notatniku plik `C:\desk\.env`:
 

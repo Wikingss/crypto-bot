@@ -37,6 +37,24 @@ Co z tego wynika:
 - Większe ryzyko powiększa wahania w obie strony. W gorszym wariancie powiększa też średnią stratę.
 - Serwer kosztuje około 20–24 USD miesięcznie. Przy 1000 USD i ryzyku 0,25% to więcej niż średni miesiąc w lepszym wariancie.
 
+### Tryb ryzykowny
+
+Na prośbę właściciela demo ma też [tryb ryzykowny](INSTALACJA.md#tryb-ryzykowny): do 10% konta na transakcję i do 30% straty w ciągu dnia. Policzyłem go na tych samych transakcjach, dla 1000 USD, dźwigni 1:20 i złota od 1 uncji (0,01 lota):
+
+| Ryzyko na transakcję | Lata | Średni miesiąc | Typowy miesiąc (mediana) | 9 na 10 miesięcy między | Miesiące na minusie | Po drodze zniknęło pół konta |
+|---|---|---|---|---|---|---|
+| 10% | 2024–2026 | +221 USD | +19 USD | −429 a +1751 USD | 49% | 6% |
+| 10% | 2010–2023 | −67 USD | −154 USD | −583 a +664 USD | 62% | 16% |
+| 5% (`per_trade = 0.05`) | 2024–2026 | +151 USD | +22 USD | −306 a +942 USD | 46% | 0% |
+| 5% (`per_trade = 0.05`) | 2010–2023 | −53 USD | −104 USD | −502 a +511 USD | 59% | 6% |
+
+- **Ryzyko nie tworzy przewagi.** Powiększa to, co strategie robią i tak: w dobrych latach zysk, w złych stratę. Od 2020 roku razem wychodzi średnio około +90 USD miesięcznie, ale typowy miesiąc jest lekko na minusie, a średnią robi kilka bardzo dobrych.
+- **400 USD miesięcznie, czyli 20 USD dziennie**, dał od 2020 roku mniej więcej co szósty miesiąc.
+- **Bez przerwy przez cały rok** z 1000 USD zostałoby około 3700 w 2020, 190 w 2021, 220 w 2022, 230 w 2023, 1600 w 2024 i 5500 w 2025 (trzy strategie, bez wstrzymanej `pullback`).
+- Tabela zakłada 0,10 USD na punkt indeksu. Gdy broker pozwala dopiero od 1 USD, transakcji jest mniej, a średnie są podobne: +240 i −73 USD przy 10%.
+- Dzienny limit 30% prawie nigdy nie działa. O wielkości pozycji decydują ryzyko jednej transakcji i depozyt.
+- Rachunek jest uproszczony: prowizja i poślizg jak w całym badaniu, a cena, która przeskoczy stop, może zabrać więcej niż 10%.
+
 **Osobno złoto.** Gdyby trend na złocie szedł dalej tak jak w 2024–2026, dawałby na 1000 USD przy ryzyku 0,25% średnio około 10 USD miesięcznie przy pozycjach od 0,01 uncji (miesiące od −20 do +47 USD) i około 8 USD przy pozycjach od 0,1 uncji (od −14 do +42 USD). Gdyby wrócił do tego, co robił w 2010–2023, traciłby średnio około 3 USD miesięcznie. Nie wiem, który wariant się powtórzy.
 
 **Sprostowanie z 22 grudnia 2026.** Pierwsza wersja tej tabeli opisywała nie te cztery strategie, ale całą regułę wyboru, która w latach 2024–2026 co kwartał trzymała inne, głównie na indeksach. Podawała przez to za małe wahania: na 1000 USD od −6 do +13 USD miesięcznie. Błąd znalazł niezależny recenzent. Strategie, transakcje i ich wyniki w R się nie zmieniły, a danych odłożonych nie otwierałem ponownie. Liczby dla samej reguły są nadal w `results.json` pod nazwą `accounts`, a dla czterech strategii pod nazwą `running`.

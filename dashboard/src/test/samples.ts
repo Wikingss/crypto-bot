@@ -86,6 +86,7 @@ export const overview = (changes: Partial<Overview> = {}): Overview => ({
     trades_limit: 6,
     positions: 1,
     positions_limit: 3,
+    risky: false,
   },
   terminal: { ...seen(), connected: true, trade_allowed: true, build: 5000, ping_ms: 24 },
   processes: [

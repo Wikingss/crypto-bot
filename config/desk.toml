@@ -17,10 +17,14 @@ magic = 26122200     # znacznik wszystkich zleceń systemu
 
 [risk]               # ułamki kapitału; górne granice są w kodzie i plik ich nie podniesie
 # capital = 1000.0   # tylko tą częścią rachunku gra system, w walucie rachunku; bez tego całym
-per_trade = 0.0025   # najwyżej 0.01
-open_total = 0.005   # najwyżej 0.02
-daily_loss = 0.01    # najwyżej 0.03
-drawdown = 0.05      # najwyżej 0.10; po przekroczeniu stop do ręcznej decyzji
+# risky = true       # TRYB RYZYKOWNY: usuń znak # z początku tej linii, a może przepaść całe konto
+
+# Własna liczba zamiast domyślnej: usuń # i wpisz ją.
+                     #  zwykle, najwyżej | w trybie ryzykownym, najwyżej
+# per_trade = 0.0025 #  0.0025  0.01     | 0.10  0.10   strata na jednej transakcji
+# open_total = 0.005 #  0.005   0.02     | 0.30  0.35   łączna strata otwartych pozycji
+# daily_loss = 0.01  #  0.01    0.03     | 0.30  0.35   strata w ciągu dnia, potem przerwa do jutra
+# drawdown = 0.05    #  0.05    0.10     | 1.0   1.0    spadek od szczytu, potem stop do ręcznej decyzji
 positions = 4
 trades_per_day = 12
 

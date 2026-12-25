@@ -576,6 +576,23 @@ def test_only_a_part_of_the_account_is_at_stake(db):
     assert [tuple(r) for r in rows] == [(1000.0, 1000.0), (991.0, 990.0)]
 
 
+def test_in_the_risky_mode_a_day_may_cost_a_third_and_no_fall_stops_the_desk(db):
+    b = RiskBook(db, RiskLimits(risky=True), Mode.DEMO)
+    b.update(1000.0, 1000.0, NOW)
+    view = b.view(())
+    assert (view.risky, view.per_trade, view.open_limit, view.day_limit) == (True, 100.0, 300.0, 300.0)
+    b.update(701.0, 701.0, NOW + timedelta(minutes=1))
+    assert b.state(()).over == ""
+    b.update(700.0, 700.0, NOW + timedelta(minutes=2))
+    assert b.state(()).over == "strata dnia 300.00 przekroczyla dzienny limit 300.00"
+    b.update(490.0, 490.0, NOW + timedelta(days=1))  # the next day begins with what is left
+    assert (b.state(()).over, b.state(()).halted) == ("", "")
+    assert (b.view(()).day_limit, b.view(()).per_trade) == (pytest.approx(147), pytest.approx(24.5))
+    b.update(20.0, 20.0, NOW + timedelta(days=2))
+    assert b.state(()).halted == ""
+    assert not RiskBook(db, LIMITS, Mode.DEMO).view(()).risky
+
+
 def test_the_part_keeps_what_it_earns_and_a_restart_does_not_refill_it(db):
     part(db).update(50_000.37, 50_000.37, NOW)
     for net, now, holds in ((100.0, NOW, 1100.0), (-140.0, NOW + timedelta(days=1), 960.0)):

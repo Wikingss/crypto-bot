@@ -154,13 +154,16 @@ def _permission(ctx: Context, now: datetime) -> Iterator[_Line]:
         yield _Line(f"Strategie bez dowodu skutecznosci: {proven}")
     else:
         yield _Line("Tryb: SYMULACJA (DRY_RUN), zlecenia nie trafiaja do brokera")
+    risk = _last_view(ctx.db, board.RiskView)
+    if risk is not None and risk.value.risky:
+        most = f"do {risk.value.per_trade:.2f} na transakcje i {risk.value.day_limit:.2f} straty dziennie"
+        yield _Line(f"Ryzyko: TRYB RYZYKOWNY, {most}")
     gate = _last_view(ctx.db, board.GateView)
     if gate is None or not _fresh(gate.time, now):
         yield _Line("Nowe pozycje: nie wiadomo, brak swiezych danych")
     elif gate.value.open:
         yield _Line("Nowe pozycje: dozwolone")
     else:
-        risk = _last_view(ctx.db, board.RiskView)
         over = {risk.value.over} if risk else set()  # that is how a bad day ends, and it ends by itself
         yield _Line(_shut(gate.value), fine=set(gate.value.blocked_by) <= over)
     if reason := switches.killed(ctx.db, ctx.state_dir):

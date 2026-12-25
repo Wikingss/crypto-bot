@@ -138,13 +138,13 @@ Niektóre ostrzeżenia nie przychodzą osobno na telefon, tylko w podsumowaniu d
 
 ## Blokady handlu
 
-**Limit dnia (1%)** mija sam. Wszystko jest zamykane, a nowe wejścia wracają następnego dnia handlowego, od 23:00 czasu polskiego. Wcześniej nie wrócą, nawet gdy kurs zawróci albo coś wpłacisz.
+**Limit dnia** (1%, w trybie ryzykownym 30%) mija sam. Wszystko jest zamykane, a nowe wejścia wracają następnego dnia handlowego, od 23:00 czasu polskiego. Wcześniej nie wrócą, nawet gdy kurs zawróci albo coś wpłacisz.
 
 Pozostałe blokady trwają, dopóki ich nie zdejmiesz:
 
 | Powód | Co się stało | Co sprawdzić |
 |---|---|---|
-| `obsuniecie … od szczytu …` | Obsunięcie doszło do 5% od szczytu albo brakuje do niego mniej, niż może stracić jedna transakcja. | Czy strata wynika ze strategii, czy z błędu albo złych warunków brokera. Przeczytaj `desk report` z ostatnich dni. To moment, żeby się zatrzymać, a nie formalność. |
+| `obsuniecie … od szczytu …` | Obsunięcie doszło do 5% od szczytu (w trybie ryzykownym tej blokady nie ma) albo brakuje do niego mniej, niż może stracić jedna transakcja. | Czy strata wynika ze strategii, czy z błędu albo złych warunków brokera. Przeczytaj `desk report` z ostatnich dni. To moment, żeby się zatrzymać, a nie formalność. |
 | `nierozpoznana odpowiedz brokera` | Broker odpowiedział na zlecenie kodem, którego program nie zna. | Czy w MetaTraderze nie ma pozycji, której nie widać w `desk status`. |
 | `pozycja … zniknela … od godziny` | Pozycji już nie ma, a broker przez godzinę nie pokazał, jak się zamknęła. Wyniku tej transakcji nie ma w zapisach. | Historię tej transakcji w terminalu. |
 | `pozycja … nie ma stop lossa` | Stop loss zniknął u brokera, więc program zamknął pozycję. | Czy ktoś nie zmienił go ręcznie. |
@@ -167,7 +167,7 @@ Gdy broker ustawi demo od nowa z mniejszą kwotą, z części systemu może nic 
 
 Symulacja ma tyle pieniędzy, ile demo miało pierwszego dnia, i żyje dalej własnym życiem. Późniejsza wpłata na demo albo większy `capital` jej nie zmienia.
 
-Limitów nie da się podnieść powyżej granic zapisanych w kodzie. Możesz je obniżyć w `config\desk.toml`.
+Limitów nie da się podnieść powyżej granic zapisanych w kodzie. Możesz je obniżyć w `config\desk.toml`. Wyższe granice ma [tryb ryzykowny](INSTALACJA.md#tryb-ryzykowny), włączany jednym wierszem w tym samym pliku. Po zmianie uruchom `install.ps1` jeszcze raz. Zmiana trybu nie zeruje dzisiejszej straty ani szczytu, a otwarte pozycje zostają takie, jakie były.
 
 ## Polecenia
 

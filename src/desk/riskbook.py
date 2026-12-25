@@ -263,6 +263,7 @@ class RiskBook:
             trades_limit=limits.trades_per_day,
             positions=len(exposures),
             positions_limit=limits.positions,
+            risky=limits.risky,
         )
 
     def _trades(self, day: date) -> int:

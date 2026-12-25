@@ -2258,6 +2258,11 @@ export interface components {
              * @description Najwięcej pozycji otwartych jednocześnie
              */
             positions_limit: number;
+            /**
+             * Risky
+             * @description Tryb ryzykowny: w grze jest całe konto
+             */
+            risky: boolean;
         };
         /** Scan */
         Scan: {

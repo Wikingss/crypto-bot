@@ -4,6 +4,8 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from desk import gate
 from desk.broker.base import BrokerError
@@ -145,7 +147,7 @@ ACCOUNT, TERMINAL, QUOTE = desk().account, desk().terminal, place().quote
         ("stop_distance", {"p": place(spec=replace(CENTS, stops_level_points=1000))}),
         ("money", {"broker": Calculator(CENTS, factor=1.06)}),
         ("money", {"broker": Calculator(CENTS, factor=0.5)}),
-        ("margin", {"broker": Calculator(CENTS, margin=0.6)}),
+        ("margin", {"broker": Calculator(CENTS, margin=14)}),  # not even for the smallest position
     ],
 )
 def test_each_condition_alone_stops_the_order(name, change):
@@ -198,6 +200,102 @@ def test_the_risk_manager_has_the_last_word_on_size():
     assert verdict.volume == 0
     # nothing is asked about an order of size zero, and that alone is no second reason
     assert not {"money", "margin"} & failed(verdict)
+
+
+RISKY = RiskLimits(risky=True)
+
+
+def risky(stop=20.0, margin=0.05, limits=RISKY, **changes):
+    """Gold of an ordinary broker, 100 ounces per lot from 0.01 lot, with a leverage of 1:20."""
+    p = place(spec=gold())
+    s, broker = signal(stop_distance=stop), Calculator(p.spec, margin=margin)
+    return gate.examine(desk(**changes), p, s, entry(), limits, broker)
+
+
+def test_the_risky_mode_trades_the_lots_that_the_owner_asked_for():
+    """100 dollars may be lost. 0.02 lot blocks 360 of the 1000 dollars, 0.04 lot 720."""
+    wide, narrow = risky(stop=40.0), risky(stop=25.0)
+    assert (wide.ok, narrow.ok) == (True, True)
+    assert (wide.volume, narrow.volume) == (pytest.approx(0.02), pytest.approx(0.04))
+    assert (wide.risk, narrow.risk) == (pytest.approx(80), pytest.approx(100))
+
+
+def test_a_position_too_large_for_the_free_margin_gets_smaller_instead_of_refused():
+    verdict = risky(stop=10.0)  # 0.10 lot by its risk, 1800 dollars of margin
+    assert verdict.ok
+    assert verdict.volume == pytest.approx(0.04)
+    assert verdict.risk == pytest.approx(40)
+    details = {c.name: c.detail for c in verdict.checks}
+    assert details["margin"] == "depozyt 720.06, dozwolony 900.00"
+    assert "0.04 lota" in details["volume"]
+
+
+def test_the_usual_mode_leaves_half_of_the_margin_free():
+    usual = RISKY.model_copy(update={"margin": RiskLimits().margin})
+    assert risky(stop=10.0, limits=usual).volume == pytest.approx(0.02)
+
+
+def test_the_margin_that_other_positions_block_is_not_free():
+    verdict = risky(stop=10.0, account=replace(ACCOUNT, margin_free=250.0))
+    assert verdict.ok
+    assert verdict.volume == pytest.approx(0.01)
+    none = risky(stop=10.0, account=replace(ACCOUNT, margin_free=190.0))
+    assert failed(none) == {"margin"}
+
+
+@pytest.mark.parametrize("free", [0.0, -50.0])
+def test_without_any_free_margin_nothing_is_opened(free):
+    assert failed(risky(account=replace(ACCOUNT, margin_free=free))) == {"margin"}
+
+
+def test_a_broker_that_blocks_nothing_gives_no_money_to_an_account_without_any():
+    assert failed(risky(margin=0.0, account=replace(ACCOUNT, margin_free=-50.0))) == {"margin"}
+
+
+def test_a_calculator_that_does_not_know_the_margin_closes_the_gate():
+    class Silent(Calculator):
+        def margin(self, symbol, side, volume, price):
+            raise BrokerError("nie odpowiada")
+
+    p = place()
+    assert failed(gate.examine(desk(), p, signal(), entry(), LIMITS, Silent(p.spec))) == {"broker"}
+
+
+@given(
+    stops=st.lists(st.floats(1, 60), min_size=4, max_size=4),
+    leverage=st.sampled_from([10, 20, 100]),
+    limits=st.sampled_from([RISKY, RiskLimits(risky=True, open_total=0.35, daily_loss=0.35)]),
+)
+def test_when_every_stop_is_hit_the_broker_still_has_no_reason_to_close_anything(stops, leverage, limits):
+    """Brokers in the EU close positions as soon as the equity falls to half of the margin."""
+    exposures, blocked, lost = [], 0.0, 0.0
+    for name, stop in zip("ABCD", stops, strict=True):
+        state = replace(desk().risk, balance=1000.0, equity=1000.0, exposures=tuple(exposures))
+        account = replace(ACCOUNT, margin_free=1000.0 - blocked)
+        verdict = risky(stop=stop, margin=1 / leverage, limits=limits, risk=state, account=account)
+        if verdict.ok:
+            exposures.append(Exposure(name, Side.LONG, verdict.risk, "another", bet=name))
+            blocked += verdict.price * 100 * verdict.volume / leverage
+            lost += verdict.risk
+    assert exposures
+    assert 1000 - lost > 0.5 * blocked
+
+
+@given(
+    stop=st.floats(1, 200),
+    leverage=st.sampled_from([10, 20, 30, 100, 500]),
+    free=st.floats(0, 1000),
+    lost=st.floats(0, 299),
+)
+def test_no_risky_order_loses_more_than_allowed_or_blocks_more_than_is_there(stop, leverage, free, lost):
+    left = 1000.0 - lost
+    state = replace(desk().risk, balance=left, equity=left)
+    account = replace(ACCOUNT, margin_free=min(free, left))
+    verdict = risky(stop=stop, margin=1 / leverage, risk=state, account=account)
+    if verdict.ok:
+        assert verdict.risk <= 0.10 * left * (1 + 1e-9)
+        assert lost + verdict.risk <= 300 * (1 + 1e-9)
+        assert verdict.price * 100 * verdict.volume / leverage <= 0.9 * account.margin_free * (1 + 1e-9)
 
 
 def test_a_position_that_bets_on_the_same_thing_closes_the_gate():
