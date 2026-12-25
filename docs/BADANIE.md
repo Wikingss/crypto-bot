@@ -52,6 +52,7 @@ Na prośbę właściciela demo ma też [tryb ryzykowny](INSTALACJA.md#tryb-ryzyk
 - **400 USD miesięcznie, czyli 20 USD dziennie**, dał od 2020 roku mniej więcej co szósty miesiąc.
 - **Bez przerwy przez cały rok** z 1000 USD zostałoby około 3700 w 2020, 190 w 2021, 220 w 2022, 230 w 2023, 1600 w 2024 i 5500 w 2025 (trzy strategie, bez wstrzymanej `pullback`).
 - Tabela zakłada 0,10 USD na punkt indeksu. Gdy broker pozwala dopiero od 1 USD, transakcji jest mniej, a średnie są podobne: +240 i −73 USD przy 10%.
+- **Ostatnie 12 pełnych miesięcy** puściłem przez cały program: średnio +8 USD miesięcznie, od −517 do +902 USD. [Tabela miesiąc po miesiącu](TESTY.md#dwanaście-miesięcy-w-trybie-ryzykownym).
 - Dzienny limit 30% prawie nigdy nie działa. O wielkości pozycji decydują ryzyko jednej transakcji i depozyt.
 - Rachunek jest uproszczony: prowizja i poślizg jak w całym badaniu, a cena, która przeskoczy stop, może zabrać więcej niż 10%.
 

@@ -1,19 +1,19 @@
 # Raport z testów
 
-Stan na 23 grudnia 2026. Co z tego wynika dla właściciela i czego nikt jeszcze nie sprawdził, mówi [STAN.md](STAN.md).
+Stan na 25 grudnia 2026. Co z tego wynika dla właściciela i czego nikt jeszcze nie sprawdził, mówi [STAN.md](STAN.md).
 
 ## Wynik
 
 | Co | Gdzie | Wynik |
 |---|---|---|
-| Testy programu | Windows Server 2025 i Ubuntu 24.04 | 4214 i 4162, wszystkie przeszły |
+| Testy programu | Windows Server 2025 i Ubuntu 24.04 | 4244 i 4192, wszystkie przeszły |
 | Testy połączenia i zleceń jeszcze raz, przez prawdziwą bibliotekę MetaTradera | Windows Server 2025 | 777, wszystkie przeszły |
 | Testy panelu | Ubuntu 24.04 | 85, wszystkie przeszły |
 | Testy skryptów instalacyjnych | Windows PowerShell 5.1 na Windows Server 2022 i 2025 | 90, wszystkie przeszły |
 | Prawdziwa instalacja: dwa razy z rzędu, praca, aktualizacja, dwie zepsute wersje, zabezpieczenie serwera, odinstalowanie | Windows Server 2022 i 2025 | przeszła |
 | Kontrola typów i stylu | Windows i Linux | bez uwag |
 
-Wszystko to uruchamia się samo na GitHubie po każdej zmianie kodu. Przebieg, z którego są te liczby: [51370443059](https://github.com/Wikingss/crypto-bot/actions/runs/51370443059).
+Wszystko to uruchamia się samo na GitHubie po każdej zmianie kodu. Przebieg, z którego są te liczby: [51828854124](https://github.com/Wikingss/crypto-bot/actions/runs/51828854124).
 
 Testy nie potrzebują MetaTradera, internetu ani klucza API. Brokera udaje w nich program napisany na podstawie dokumentacji i zgłoszeń użytkowników: odmawia, milczy, gubi odpowiedzi, wykonuje zlecenia z opóźnieniem i po części.
 
@@ -26,14 +26,14 @@ Testy nie potrzebują MetaTradera, internetu ani klucza API. Brokera udaje w nic
 | Model językowy | 461 | odpowiedzi zepsute, sprzeczne i zmyślone, limity kosztów, ponowienia |
 | Serwer panelu | 391 | każda liczba ma źródło i czas, wyłącznik awaryjny, setki milczących połączeń |
 | Strategie i laboratorium | 327 | żadna strategia nie widzi przyszłości, koszty, statystyka, sfałszowana ocena strategii |
-| Kontrola przed startem i zlecenie próbne | 248 | co zatrzymuje, a co tylko ostrzega, za drogi broker |
-| Pętla handlowa | 471 | te same transakcje co w badaniu, restart w dowolnej chwili, limity |
+| Kontrola przed startem i zlecenie próbne | 250 | co zatrzymuje, a co tylko ostrzega, za drogi broker |
+| Pętla handlowa | 472 | te same transakcje co w badaniu, restart w dowolnej chwili, limity |
 | Polecenia `desk` | 179 | każde polecenie i każda odmowa |
 | Nadzorca i alarmy | 200 | procesy, które padły, zawisły albo nie chcą się skończyć |
 | Zlecenia | 156 | podwójne wysłanie, częściowa realizacja, brak odpowiedzi, spóźniona cena |
-| Limity ryzyka i bramka | 140 | każdy warunek osobno i losowe ciągi transakcji |
+| Limity ryzyka i bramka | 151 | każdy warunek osobno i losowe ciągi transakcji |
 | Rachunek papierowy i odtwarzanie | 105 | te same zasady co na demo, sygnały obok dziennika |
-| Reszta | 374 | baza, dziennik, raporty, ustawienia, granice między częściami |
+| Reszta | 390 | baza, dziennik, raporty, ustawienia, granice między częściami |
 
 **Czy te testy coś łapią?** Sprawdzałem to, psując program celowo na kilkaset sposobów, na przykład zmieniając „mniej” na „nie więcej” albo usuwając jeden warunek. Tam, gdzie testy niczego nie zauważyły, dopisałem brakujące.
 
@@ -90,6 +90,32 @@ To nie jest dowód, że system zarabia, bo te cztery strategie wybrałem, znają
 - **System robił to samo co badanie.** Do 12 listopada wziął 359 transakcji i 358 z nich jest też w badaniu. 339 zamknęło się w tej samej minucie i z tego samego powodu, a 17 kilka minut później, bo stop loss stał w systemie o włos dalej. Zostają dwie: dziura w nagraniu z 5 grudnia i złoto z 9 grudnia, gdzie w badaniu stop loss zadziałał o 2 centy, a w systemie nie. Pozostałych 870 transakcji z badania system nie wziął: przy 718 najmniejsza możliwa pozycja ryzykowałaby więcej, niż wolno, 144 przypadły na czas po wstrzymaniu strategii, a 8 zatrzymały inne limity.
 
 Baza po roku ma 38 MB, a jej dziennik jest nienaruszony (4005 wpisów).
+
+### Dwanaście miesięcy w trybie ryzykownym
+
+Cały system przeszedł też 12 pełnych miesięcy nagrań w [trybie ryzykownym](INSTALACJA.md#tryb-ryzykowny). Każdy miesiąc zaczynał od 1000 USD, jak miesięczne demo. Dźwignia 1:20, złoto od 1 uncji (0,01 lota), indeksy od 0,10 USD na punkt, wszystkie cztery strategie.
+
+| Miesiąc | Transakcje | Wynik w USD | Najniższy stan konta |
+|---|---|---|---|
+| Listopad 2025 | 46 | −257 | 743 |
+| Grudzień | 52 | −517 | 463 |
+| Styczeń 2026 | 68 | −89 | 741 |
+| Luty | 52 | +406 | 717 |
+| Marzec | 40 | −205 | 450 |
+| Kwiecień | 54 | −331 | 568 |
+| Maj | 60 | −383 | 606 |
+| Czerwiec | 60 | +902 | 736 |
+| Lipiec | 62 | +130 | 615 |
+| Sierpień | 54 | +194 | 982 |
+| Wrzesień | 74 | +63 | 641 |
+| Październik | 63 | +181 | 658 |
+
+- **Średnio +8 USD miesięcznie**, czyli mniej niż kosztuje serwer. Sześć miesięcy na minusie, dwa powyżej 400 USD, w dwóch konto spadło po drodze poniżej połowy.
+- **Pozycje takie, jak miały być:** 78% transakcji na złocie miało 0,02–0,04 lota.
+- **Limity trzymały.** Najgorszy dzień zabrał 25% konta (388 USD z 1521), a limit to 30%. Jedna transakcja straciła najwyżej 1,3 raza tyle, ile miała ryzykować, bo cena przeskoczyła stop.
+- **Zgadza się z symulacją** z [badania](BADANIE.md#tryb-ryzykowny): dla tych samych miesięcy daje ona średnio −2 USD.
+
+Osobny sędzia ocenił też 1500 losowych przebiegów w tym trybie. Z ponad 53 000 przyjętych zleceń żadne nie wyszło ponad limit ani ponad wolny depozyt.
 
 ### Próby generalne z awariami
 

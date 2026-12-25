@@ -177,7 +177,7 @@ risky = true
 Kwoty to części konta, więc maleją i rosną razem z nim. Za dużą pozycję na wolny depozyt system zmniejsza.
 
 - **Spokojniej.** Dopisz `per_trade = 0.05`. Jedna transakcja ryzykuje wtedy do 50 USD, a pozycje mają zwykle 0,01–0,02 lota.
-- **Ile to daje.** W latach 2020–2026 średnio około +90 USD miesięcznie, ale 56% miesięcy kończyło się stratą, a co dwunasty zabrał po drodze ponad pół konta. Rok 2021 zostawiłby z 1000 USD około 200. [Pełne liczby](BADANIE.md#tryb-ryzykowny).
+- **Ile to daje.** W latach 2020–2026 średnio około +90 USD miesięcznie, ale 56% miesięcy kończyło się stratą, a co dwunasty zabrał po drodze ponad pół konta. Rok 2021 zostawiłby z 1000 USD około 200, a ostatnie 12 miesięcy dało średnio +8 USD miesięcznie. [Pełne liczby](BADANIE.md#tryb-ryzykowny).
 - **Sprawdzenie.** `desk doctor` w linii `config` i `desk status` piszą `TRYB RYZYKOWNY`, a panel ma ten napis przy limitach.
 
 Żeby wrócić do zwykłych limitów, wstaw `#` z powrotem. Każda zmiana zaczyna działać po ponownym uruchomieniu instalatora, tak jak na końcu tego punktu.

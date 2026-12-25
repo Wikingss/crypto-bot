@@ -16,7 +16,7 @@ Stan na 25 grudnia 2026.
 | Połączenie z MetaTraderem | biblioteka MetaTradera: start terminala, wszystkie pytania i odpowiedzi; sam terminal: instalacja, start, zamknięcie, odmowa bez zalogowania | terminal z rachunkiem: ceny, historia, zegar serwera |
 | Zlecenia: wysłanie, odmowa, brak odpowiedzi, uzgadnianie | biblioteka MetaTradera | terminal i broker, razem z awariami |
 | Wyłącznik awaryjny: panel, polecenie, plik | cały system pracujący naraz | broker |
-| Limity ryzyka i blokady | nagrane sesje | losowe rynki i awarie |
+| Limity ryzyka i blokady, także w trybie ryzykownym | nagrane sesje | losowe rynki i awarie |
 | Nadzorca: procesy, które padły albo zawisły | prawdziwe procesy na Windows i Linuksie | |
 | Wiadomości na telefon i zewnętrzny strażnik | ntfy i healthchecks.io | |
 | Kalendarz publikacji | strony Fed i ForexFactory | |
